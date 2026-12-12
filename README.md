@@ -15,3 +15,16 @@ Ladies' privacy: women's photos and medical notes are shown only to female staff
 No server, no external requests. Fonts: Tanker and Cabinet Grotesk (Fontshare), Estedad (OFL). QR: qrcode-generator (MIT), jsQR (Apache-2.0).
 
 Built by ATHR.
+
+## Install page (get.html), 12 Dec 2026
+
+`get.html` is the one link to share for installing the member app: `a7madshiref001-ctrl.github.io/x2-app/get.html`. The website's "Get the app" button opens it, and on computers the site shows a QR code of it. `assets/get.js` works out the device:
+
+- **iPhone or iPad in Safari:** Install opens a three-step guide with a red arrow pointing at Safari's Share button. On iOS 26 the arrow points at the ··· button. Apple allows no app installs from a website outside the App Store, so Add to Home Screen is the only route. The icon then opens `member.html` full screen with a black launch screen (`assets/img/launch/`, 12 iPhone sizes, linked from `get.html` and `member.html`).
+- **Chrome on iPhone:** the same guide, with the Share button at the top.
+- **Facebook, Instagram or Messenger browser:** these cannot install. The page offers Open in Safari (`x-safari-https:`) or Open in Chrome (an Android intent), plus Copy link.
+- **Android:** Download fetches the latest signed APK from the GitHub release and shows the three taps that follow.
+- **Computer:** shows a QR code of the page.
+- **Opened from the home-screen icon or inside the Android app:** goes straight to `member.html`.
+
+Screenshots in `assets/img/app/shot-*.webp` come from the demo member app; the Plans screen is left out because it shows demo prices.
