@@ -5,10 +5,14 @@ const N = window.N, R = N.R, ST = N.store, h = N.h, ic = N.icon;
 const S = () => ST.S;
 const root = document.getElementById('cp');
 const SK = 'x2.coach' + N.NS;
+/* two ways in: on a gym device that is connected to the server (pick your name + PIN), or in the X2 app on the
+   coach's own phone (signed in with their mobile + password on member.html, which sends coaches here with ?app=1) */
+const APP = !!(N.cloud && N.cloud.on && /[?&]app=1(&|$)/.test(location.search));
 let tab = 'today';
 
-/* the staff lock screen becomes the coach sign-in */
-N.lockScreen = pre => login(pre);
+/* the staff lock screen becomes the coach sign-in; in the app the phone's own lock is enough */
+N.lockScreen = APP ? () => { } : pre => login(pre);
+if (APP) N.lock = () => { };
 N.shell = () => { };
 N.render = () => { if (N.me && !N.locked && N.$('#cv')) draw(); };
 N.home = () => '#';
@@ -45,7 +49,7 @@ const login = pre => {
 
 /* ---------- shell ---------- */
 const app = () => {
-  N.set(root, h`<div class="mp"><header class="mp-top"><img class="mk" src="assets/img/x2-logo.webp" alt="X2 GYM"><div class="grow"><b>${R.uname(N.me.id)}</b><div class="tiny mut">${N.me.sp} · ${R.floor(N.me.fl).ar}</div></div><button class="btn ghost icon" data-lock aria-label="اقفل">${ic('lock')}</button>${N.av(N.me, 's')}</header><main id="cv"></main>
+  N.set(root, h`<div class="mp"><header class="mp-top"><img class="mk" src="assets/img/x2-logo.webp" alt="X2 GYM"><div class="grow"><b>${R.uname(N.me.id)}</b><div class="tiny mut">${N.me.sp} · ${R.floor(N.me.fl).ar}</div></div>${APP ? '' : h`<button class="btn ghost icon" data-lock aria-label="اقفل">${ic('lock')}</button>`}${N.av(N.me, 's')}</header><main id="cv"></main>
     <nav class="mp-tabs">${[['today', 'calendar', 'النهارده'], ['clients', 'users', 'عملائي'], ['programs', 'list', 'البرامج'], ['me', 'user', 'أنا']].map(t => h`<button data-t="${t[0]}" class="${tab === t[0] ? 'on' : ''}">${ic(t[1])}<span>${t[2]}</span></button>`)}</nav></div>`);
   root.onclick = e => {
     const b = e.target.closest('[data-t]'); if (b) { tab = b.dataset.t; N.$$('.mp-tabs button').forEach(x => x.classList.toggle('on', x === b)); draw(); scrollTo({ top: 0 }); return; }
@@ -242,12 +246,27 @@ const me = v => {
     <button class="btn ghost block" data-out style="margin:16px 0 30px">${ic('out', 's')} خروج</button>`);
   v.onclick = e => {
     if (e.target.closest('[data-clock]')) { N.tx(s => { const a = s.att.find(x => x.u === u.id && !x.o && N.today(x.i) === N.today()); if (a) { a.o = N.now(); N.audit.add(s, 'clock.out', 'user', u.id, R.uname(u.id)); } else { s.att.push({ id: N.uid('a'), u: u.id, i: N.now(), o: null, b: u.b }); N.audit.add(s, 'clock.in', 'user', u.id, R.uname(u.id)); } }); draw(); }
-    if (e.target.closest('[data-out]')) { N.tx(s => N.audit.add(s, 'logout', 'user', u.id, R.uname(u.id))); sessionStorage.removeItem(SK); N.me = null; login(null); }
+    if (e.target.closest('[data-out]')) {
+      if (APP) { if (!confirm('تسجيل الخروج؟ تقدر تدخل تاني برقمك والباسورد.')) return; N.cloud.memberSignOut().catch(() => { }).then(() => location.replace('member.html')); return; }
+      N.tx(s => N.audit.add(s, 'logout', 'user', u.id, R.uname(u.id))); sessionStorage.removeItem(SK); N.me = null; login(null);
+    }
   };
 };
 
 /* ---------- boot ---------- */
+const bootApp = async () => {
+  N.set(root, h`<div class="mp-login"><div class="mp-card" style="margin-top:34vh;text-align:center"><img class="mk" src="assets/img/x2-logo.webp" alt="X2 GYM" style="height:30px"><p class="mut" style="margin-top:14px">بيحمّل…</p></div></div>`);
+  let who;
+  try { who = await N.cloud.bootCoach(); }
+  catch (e) { console.error(e); N.set(root, h`<div class="mp-login"><div class="mp-card" style="margin-top:30vh;text-align:center"><b>Can't reach the gym</b><p class="mut">مش قادرين نوصل للجيم. اتأكد من النت وجرّب تاني.</p><a class="btn pri" href="coach.html?app=1">جرّب تاني</a></div></div>`); return; }
+  const u = who && who.kind === 'coach' && R.user(who.cid);
+  if (!u) { location.replace('member.html'); return; }
+  N.me = u; N.branchId = u.b || 'b1'; N.locked = false; app();
+  ST.on('change', e => { if (!e || !e.remote || !N.me) return; N.me = R.user(N.me.id) || N.me; if (!N.overlayOpen()) draw(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && N.cloud.syncNow) N.cloud.syncNow(); });
+};
 (async () => {
+  if (APP) return bootApp();
   const ok = N.cloud && N.cloud.on ? await N.cloud.boot() : await ST.init();
   if (!ok) { N.set(root, h`<div class="mp-login"><div class="mp-card" style="margin-top:30vh;text-align:center"><b>افتح السيستم الأول</b><p class="mut">تطبيق الكباتن التجريبي بيقرا بيانات الجيم من نفس الجهاز.</p><a class="btn pri" href="app.html">افتح السيستم</a></div></div>`); return; }
   let s = null; try { s = JSON.parse(sessionStorage.getItem(SK) || 'null'); } catch (e) { }

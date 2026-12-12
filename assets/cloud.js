@@ -1,8 +1,9 @@
 /* X2 cloud — keeps this device's copy of the gym in step with the gym's own server (Supabase).
    Off unless assets/config.js names a server, so the public demo runs exactly as before.
    Staff devices (system, gate, coach app) keep the whole gym, sealed on the device like before, and send only the
-   records that changed. The member app keeps only its own member's rows, in memory. The server decides who may
-   see and change what (supabase/migrations/001_x2_cloud.sql). */
+   records that changed. The member app keeps only its own member's rows, in memory; a coach signed in to the same app
+   keeps only their own clients and classes, in memory too. The server decides who may see and change what
+   (supabase/migrations/001_x2_cloud.sql). */
 (() => {
 'use strict';
 const N = window.N, ST = N.store;
@@ -87,7 +88,7 @@ function plan(S, rows, force) {
       if (locJ !== undefined && canon(JSON.parse(locJ)) === canon(r.d)) { base.set(key, hash(locJ)); continue; }
       ops.push({ c: '_', i: r.i, d: r.d }); continue;
     }
-    if (mode === 'member' && !COLLS.includes(r.c)) continue;
+    if (mode !== 'staff' && !COLLS.includes(r.c)) continue;
     const loc = look(r.c).get(r.i), locJ = loc === undefined ? undefined : JSON.stringify(loc);
     if (!force && locJ !== undefined && base.get(key) !== hash(locJ)) continue;
     if (r.x) { if (loc !== undefined) ops.push({ c: r.c, i: r.i, x: true }); base.delete(key); continue; }
@@ -208,6 +209,7 @@ async function sync() {
     if (out.length) { CL.state = 'saving'; status(); await push(out); }
     await pull();
     if (mode === 'staff') await refill();
+    if (mode === 'coach' && coachGap()) await reloadCoach();
     CL.state = 'ok'; CL.at = Date.now(); CL.err = ''; CL.wait = scan().length;
     saveMeta();
   } catch (e) {
@@ -223,7 +225,7 @@ async function sync() {
 function startLoop() {
   leader = true; CL.state = 'ok';
   ST.on('change', e => { if (e && e.cloud) return; soon(mode === 'member' ? 150 : 500); });
-  const every = CFG.rt === false ? 4000 : mode === 'member' ? 20000 : 30000;
+  const every = CFG.rt === false ? 4000 : mode === 'staff' ? 30000 : 20000;
   setInterval(() => { if (!document.hidden || mode === 'staff') sync(); }, every);
   addEventListener('online', () => soon(100));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) soon(100); });
@@ -501,17 +503,61 @@ async function reloadMember() {
 }
 CL.memberSignIn = async (phone, pass) => { await rpc('x2_member_login', { p_phone: phone, p_pass: pass }); return reloadMember(); };
 CL.memberActivate = async (phone, code, pass) => { await rpc('x2_member_claim', { p_phone: phone, p_code: code, p_pass: pass }); return reloadMember(); };
+/* the one sign-in screen of the X2 app: a member stays, a coach is sent on to the coach pages */
+CL.appSignIn = async (phone, pass) => { const r = await rpc('x2_app_login', { p_phone: phone, p_pass: pass }); return r.kind === 'coach' ? r : reloadMember(); };
+CL.appActivate = async (phone, code, pass) => { const r = await rpc('x2_app_claim', { p_phone: phone, p_code: code, p_pass: pass }); return r.kind === 'coach' ? r : reloadMember(); };
 CL.memberJoin = async (p, pass) => { await rpc('x2_member_join', { p, p_pass: pass }); return reloadMember(); };
 CL.memberSignOut = async () => { try { await rpc('x2_member_logout'); } catch (e) { } return reloadMember(); };
 CL.syncNow = () => soon(0);
 CL.errText = errText;
 CL.offline = offline;
 
+/* ---------- boot: a coach in the X2 app (their clients and classes only, in memory) ---------- */
+CL.bootCoach = async () => {
+  mode = 'coach';
+  ST.mem = true; if (ST.ch) { try { ST.ch.close(); } catch (e) { } ST.ch = null; }
+  await client('member');   // the app's own sign-in, shared with member.html
+  const { data } = await sb.auth.getSession();
+  if (!data || !data.session) return { kind: 'none' };
+  const who = await reloadCoach();
+  if (who.kind !== 'coach') return who;
+  leader = true; startLoop();
+  return who;
+};
+async function reloadCoach() {
+  const S = skeleton(); base = new Map(); cur = 0;
+  await pull(null, S);
+  ST.S = S; ST.ver++;
+  const r = await rpc('x2_whoami');
+  CL.kind = r.kind; CL.cid = r.cid;
+  if (ST.emit) ST.emit('change', { remote: true, cloud: true });
+  return r;
+}
+/* a new PT client or a new name in a class: their older rows came before they were this coach's, so read everything again */
+let lastGap = '';
+function coachGap() {
+  const S = ST.S; if (!S || !CL.cid) return false;
+  const have = new Set(S.members.map(m => m.id)), mine = new Set(S.sched.filter(x => x.coach === CL.cid).map(x => x.id)), miss = new Set();
+  S.subs.forEach(x => { if (x.k === 'pt' && x.coach === CL.cid && x.m && !have.has(x.m)) miss.add(x.m); });
+  S.bks.forEach(b => { if (mine.has(b.sl) && b.m && b.m !== '-' && !have.has(b.m)) miss.add(b.m); });
+  const sig = [...miss].sort().join(',');
+  if (!sig || sig === lastGap) return false;   // once per new name, so a record the server keeps back never loops
+  lastGap = sig; return true;
+}
+
 /* reception hands a member a one-time code for the app; only its hash is stored */
 CL.makeAppCode = async m => {
   const code = String(100000 + (N.crypto.rand(4).reduce((a, b) => a * 256 + b, 0) % 900000));
   const hsh = await N.crypto.sha(m.id + '|' + code);
   N.tx(s => { const x = s.members.find(y => y.id === m.id); if (x) x.act = { h: hsh, exp: N.now() + 3 * N.DAY }; N.audit.add(s, 'member.appcode', 'member', m.id, (x || m).name + ' · كود تفعيل الأبلكيشن'); });
+  soon(50);
+  return code;
+};
+/* the same for a coach (Team page): they sign in to the X2 app with their mobile and this code, then a password */
+CL.makeCoachCode = async (u, ph) => {
+  const code = String(100000 + (N.crypto.rand(4).reduce((a, b) => a * 256 + b, 0) % 900000));
+  const hsh = await N.crypto.sha(u.id + '|' + code);
+  N.tx(s => { const x = s.users.find(y => y.id === u.id); if (!x) return; if (ph) x.ph = ph; x.act = { h: hsh, exp: N.now() + 3 * N.DAY }; N.audit.add(s, 'staff.appcode', 'user', u.id, x.name + ' · كود أبلكيشن الكابتن'); });
   soon(50);
   return code;
 };

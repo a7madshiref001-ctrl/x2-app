@@ -1,0 +1,61 @@
+name: Build Android APK
+
+# The X2 GYM Android app (android/) is a window onto the live pages, so page changes need no new APK.
+# A new APK is built when android/ or app-version.json changes. Its version is apk.latest in app-version.json;
+# raise apk.min there too when every phone must move to it (older apps then lock with "Update required").
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', 'app-version.json', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: github.repository == 'a7madshiref001-ctrl/x2-app'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: v
+        run: echo "code=$(python3 -c "import json; print(int(json.load(open('app-version.json'))['apk']['latest']))")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Signing key
+        env:
+          KS: ${{ secrets.X2_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KS" ]; then echo "::error::The X2_KEYSTORE_B64 secret is missing. An APK signed with any other key cannot update the installed app."; exit 1; fi
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/x2.p12"
+          echo "X2_KEYSTORE=$RUNNER_TEMP/x2.p12" >> "$GITHUB_ENV"
+
+      - name: Build
+        env:
+          X2_KEYSTORE_PASSWORD: ${{ secrets.X2_KEYSTORE_PASSWORD }}
+          X2_VERSION_CODE: ${{ steps.v.outputs.code }}
+          X2_VERSION_NAME: 1.0.${{ steps.v.outputs.code }}
+        run: gradle -p android assembleRelease --no-daemon --stacktrace
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODE: ${{ steps.v.outputs.code }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk X2-GYM.apk
+          if gh release view "apk-$CODE" >/dev/null 2>&1; then
+            gh release upload "apk-$CODE" X2-GYM.apk --clobber
+          else
+            gh release create "apk-$CODE" X2-GYM.apk --title "X2 GYM 1.0.$CODE" --latest \
+              --notes "تطبيق X2 GYM للأندرويد، للأعضاء والكباتن. نزّل X2-GYM.apk وافتحه عشان يتثبّت."
+          fi

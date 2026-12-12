@@ -1,0 +1,8 @@
+{
+  "web": { "min": 1 },
+  "apk": {
+    "min": 1,
+    "latest": 1,
+    "url": "https://github.com/a7madshiref001-ctrl/x2-app/releases/latest/download/X2-GYM.apk"
+  }
+}

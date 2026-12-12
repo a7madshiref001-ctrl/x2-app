@@ -3,3 +3,6 @@ tools/
 .claude/
 *.pyc
 __pycache__/
+android/.gradle/
+android/**/build/
+android/local.properties

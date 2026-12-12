@@ -262,13 +262,15 @@ const signInSheet = () => {
 };
 /* live: mobile + password; the first time, the one-time code from reception */
 const pwField = (id, label, auto) => h`<div class="field"><label for="${id}">${label}</label><input class="inp" id="${id}" name="pw" type="password" autocomplete="${auto}" dir="ltr"></div>`;
+/* a coach signs in on the same screen and gets the coach pages */
+const toCoach = () => location.replace('coach.html?app=1');
 const signInLive = () => {
   const sh = sheet(L('Sign in', 'تسجيل الدخول'));
   sh.set(h`<form class="form" novalidate><div class="field"><label for="f-ph">${L('Mobile number', 'رقم الموبايل')}</label><input class="inp num" id="f-ph" name="ph" inputmode="tel" placeholder="01X XXXX XXXX" autocomplete="tel"></div>
     ${pwField('f-pw', L('Password', 'الباسورد'), 'current-password')}
     <div class="err" data-err></div><button class="btn red block xl">${L('Sign in', 'دخول')}</button>
     <button type="button" class="btn line block" data-act-code>${L('First time? Use the code from reception', 'أول مرة؟ ادخل بالكود اللي من الاستقبال')}</button>
-    <p class="tiny mute" style="text-align:center">${L('Reception gives every member a 6-digit code to set up the app.', 'الاستقبال بيدّي كل عضو كود من 6 أرقام عشان يفعّل الأبلكيشن.')}</p></form>`);
+    <p class="tiny mute" style="text-align:center">${L('Reception gives every member and coach a 6-digit code to set up the app.', 'الاستقبال بيدّي كل عضو وكل كابتن كود من 6 أرقام عشان يفعّل الأبلكيشن.')}</p></form>`);
   const f = sh.b.querySelector('form'), err = sh.b.querySelector('[data-err]'), btn = f.querySelector('.btn.red');
   sh.b.querySelector('[data-act-code]').onclick = () => sh.close(() => activateLive());
   setTimeout(() => f.ph.focus(), 350);
@@ -277,7 +279,7 @@ const signInLive = () => {
     const ph = N.normPhone(digits(f.ph.value)), pw = f.pw.value;
     if (!N.okPhone(ph) || !pw) { err.textContent = L('Write your mobile and password.', 'اكتب رقمك والباسورد.'); return; }
     btn.disabled = true;
-    try { const who = await N.cloud.memberSignIn(ph, pw); const m = R.mem(who.mid); if (!m) throw new Error('no member'); signIn(m); }
+    try { const who = await N.cloud.appSignIn(ph, pw); if (who.kind === 'coach') return toCoach(); const m = R.mem(who.mid); if (!m) throw new Error('no member'); signIn(m); }
     catch (x) { err.textContent = cloudErr(x); btn.disabled = false; }
   };
 };
@@ -297,7 +299,7 @@ const activateLive = () => {
     if (code.length !== 6) { err.textContent = L('The code is 6 digits.', 'الكود 6 أرقام.'); return; }
     if (pw.length < 6) { err.textContent = L('Choose a password of at least 6 characters.', 'اختار باسورد 6 حروف أو أرقام على الأقل.'); return; }
     btn.disabled = true;
-    try { const who = await N.cloud.memberActivate(ph, code, pw); const m = R.mem(who.mid); if (!m) throw new Error('no member'); signIn(m); toast(L('Your app is ready', 'الأبلكيشن جاهز')); }
+    try { const who = await N.cloud.appActivate(ph, code, pw); if (who.kind === 'coach') return toCoach(); const m = R.mem(who.mid); if (!m) throw new Error('no member'); signIn(m); toast(L('Your app is ready', 'الأبلكيشن جاهز')); }
     catch (x) { err.textContent = cloudErr(x); btn.disabled = false; }
   };
 };
@@ -903,6 +905,7 @@ const VIEWS = { home, classes, train, me: account };
     let who = null;
     try { who = await N.cloud.bootMember(); }
     catch (e) { console.error(e); N.set(root, h`<div class="wel"><div class="wel-in"><b class="h2">${L("Can't reach the gym", 'مش قادرين نوصل للجيم')}</b><p class="soft" style="margin-top:10px">${cloudErr(e)}</p><a class="btn red" href="member.html" style="margin-top:18px">${L('Try again', 'جرّب تاني')}</a></div></div>`); return; }
+    if (who && who.kind === 'coach') return toCoach();
     const m = who && who.kind === 'member' && R.mem(who.mid);
     if (m && !m.arch) { me = m; save(); shell(); } else welcome();
     ST.on('change', e => { if (!e || !e.remote || !me) return; const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return; refresh(); });
