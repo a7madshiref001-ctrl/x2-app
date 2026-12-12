@@ -200,8 +200,15 @@ async function refill() {
 let saveT = 0;
 const saveMeta = () => { if (mode !== 'staff' || ST.mem) return; clearTimeout(saveT); saveT = setTimeout(() => N.db.put(MK, { uid, cur, base, at: Date.now() }).catch(e => console.warn('cloud meta', e)), 1200); };
 function soon(ms) { clearTimeout(timer); timer = setTimeout(sync, ms == null ? 400 : ms); }
+/* while the app swaps whose data it holds (sign in, sign out), no sync may compare the old screen with the new base */
+let hold = 0;
+async function paused(fn) {
+  hold++;
+  try { while (busy) await new Promise(r => setTimeout(r, 40)); return await fn(); }
+  finally { hold--; if (!hold && leader) soon(80); }
+}
 async function sync() {
-  if (!leader) return;
+  if (!leader || hold) return;
   if (busy) { again = true; return; }
   busy = true;
   try {
@@ -501,13 +508,19 @@ async function reloadMember() {
   CL.kind = r.kind; CL.mid = r.mid;
   return r;
 }
-CL.memberSignIn = async (phone, pass) => { await rpc('x2_member_login', { p_phone: phone, p_pass: pass }); return reloadMember(); };
-CL.memberActivate = async (phone, code, pass) => { await rpc('x2_member_claim', { p_phone: phone, p_code: code, p_pass: pass }); return reloadMember(); };
-/* the one sign-in screen of the X2 app: a member stays, a coach is sent on to the coach pages */
-CL.appSignIn = async (phone, pass) => { const r = await rpc('x2_app_login', { p_phone: phone, p_pass: pass }); return r.kind === 'coach' ? r : reloadMember(); };
-CL.appActivate = async (phone, code, pass) => { const r = await rpc('x2_app_claim', { p_phone: phone, p_code: code, p_pass: pass }); return r.kind === 'coach' ? r : reloadMember(); };
-CL.memberJoin = async (p, pass) => { await rpc('x2_member_join', { p, p_pass: pass }); return reloadMember(); };
-CL.memberSignOut = async () => { try { await rpc('x2_member_logout'); } catch (e) { } return reloadMember(); };
+CL.memberSignIn = (phone, pass) => paused(async () => { await rpc('x2_member_login', { p_phone: phone, p_pass: pass }); return reloadMember(); });
+CL.memberActivate = (phone, code, pass) => paused(async () => { await rpc('x2_member_claim', { p_phone: phone, p_code: code, p_pass: pass }); return reloadMember(); });
+/* the one sign-in screen of the X2 app: a member stays, a coach is sent on to the coach pages (this page stops syncing) */
+const memberOrCoach = r => { if (r.kind === 'coach') { leader = false; return r; } return reloadMember(); };
+CL.appSignIn = (phone, pass) => paused(async () => memberOrCoach(await rpc('x2_app_login', { p_phone: phone, p_pass: pass })));
+CL.appActivate = (phone, code, pass) => paused(async () => memberOrCoach(await rpc('x2_app_claim', { p_phone: phone, p_code: code, p_pass: pass })));
+CL.memberJoin = (p, pass) => paused(async () => { await rpc('x2_member_join', { p, p_pass: pass }); return reloadMember(); });
+/* what the phone has not sent yet goes up first, then the link to this member or coach is dropped */
+CL.memberSignOut = () => paused(async () => {
+  try { const out = scan(); if (out.length) await push(out); } catch (e) { }
+  try { await rpc('x2_member_logout'); } catch (e) { }
+  return reloadMember();
+});
 CL.syncNow = () => soon(0);
 CL.errText = errText;
 CL.offline = offline;

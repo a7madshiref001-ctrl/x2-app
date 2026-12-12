@@ -54,8 +54,6 @@ class MainActivity : ComponentActivity() {
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            @Suppress("DEPRECATION")
-            databaseEnabled = true
             allowFileAccess = false
             allowContentAccess = true
             textZoom = 100
@@ -84,7 +82,7 @@ class MainActivity : ComponentActivity() {
             override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                 fileCb?.onReceiveValue(null)
                 fileCb = cb
-                val type = params.acceptTypes.firstOrNull { it.isNotBlank() } ?: "*/*"
+                val type = params.acceptTypes.flatMap { it.split(',') }.map { it.trim() }.firstOrNull { it.contains('/') } ?: "*/*"
                 try {
                     pickFile.launch(type)
                 } catch (e: Exception) {
