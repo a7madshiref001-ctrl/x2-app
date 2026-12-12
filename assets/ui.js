@@ -341,7 +341,7 @@ N.animRings = root => requestAnimationFrame(() => requestAnimationFrame(() => N.
 
 /* ---------- session, lock, login ---------- */
 N.me = null; N.branchId = 'b1';
-const SK = 'x2.sess';
+const SK = 'x2.sess' + N.NS;
 N.saveSess = () => { try { sessionStorage.setItem(SK, JSON.stringify({ u: N.me && N.me.id, b: N.branchId, t: Date.now() })); } catch (e) { } };
 let lastAct = Date.now();
 ['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(ev => addEventListener(ev, () => { lastAct = Date.now(); if (N.me) N.saveSess(); }, { passive: true }));

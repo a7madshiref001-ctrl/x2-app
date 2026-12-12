@@ -19,7 +19,7 @@ try {
     setTimeout(() => N.toast('ساعة الجهاز راجعة لورا. اتأكد منها قبل ما تكمل', 'bad', null, 8000), 1500);
   }
   if (ST.mem) setTimeout(() => N.toast('المتصفح ده مش بيحفظ البيانات متشفرة. اللي هتعمله هيتمسح لما تقفل', 'warn', null, 8000), 1800);
-  let sess = null; try { sess = JSON.parse(sessionStorage.getItem('x2.sess') || 'null'); } catch (e) { }
+  let sess = null; try { sess = JSON.parse(sessionStorage.getItem('x2.sess' + N.NS) || 'null'); } catch (e) { }
   const u = sess && R.user(sess.u);
   if (splash) { splash.style.opacity = '0'; setTimeout(() => splash.remove(), 400); }
   if (u && u.on && Date.now() - sess.t < S.settings.rules.lockMin * 60000) {

@@ -4,7 +4,7 @@
 const N = window.N, R = N.R, ST = N.store, h = N.h, ic = N.icon;
 const S = () => ST.S;
 const root = document.getElementById('cp');
-const SK = 'x2.coach';
+const SK = 'x2.coach' + N.NS;
 let tab = 'today';
 
 /* the staff lock screen becomes the coach sign-in */

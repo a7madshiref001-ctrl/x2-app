@@ -6,7 +6,7 @@
 const N = window.N, R = N.R, ST = N.store, h = N.h, raw = N.raw, ic = N.icon;
 const S = () => ST.S;
 const root = document.getElementById('mp');
-const SK = 'x2.member';
+const SK = 'x2.member' + N.NS;
 const IMG = 'assets/img/app/';
 N.me = { id: 'app', name: 'Member app', role: 'member' };
 

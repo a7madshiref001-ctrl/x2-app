@@ -249,7 +249,10 @@ C.passKey = async (pass, salt) => {
 };
 
 /* ---------- IndexedDB ---------- */
-const DBN = 'x2-gym';
+/* The live copy keeps its own storage names, so a demo opened in the same browser (every github.io project shares one origin)
+   can never read, overwrite or upload the real gym's data. */
+N.NS = (() => { const c = window.X2_CFG && window.X2_CFG.cloud; return c && c.url ? '-' + String(c.url).replace(/^https?:\/\//, '').replace(/[^a-z0-9]/gi, '').slice(0, 32) : ''; })();
+const DBN = 'x2-gym' + N.NS;
 const db = N.db = {
   _p: null,
   open() {
@@ -272,10 +275,10 @@ const db = N.db = {
 
 /* ---------- encrypted store with cross-tab sync ---------- */
 const ST = N.store = { S: null, rev: 0, ver: 0, pend: [], tab: N.uid('t'), key: null, mem: false, ls: new Map(), snaps: new Set() };
-ST.ch = 'BroadcastChannel' in window ? new BroadcastChannel('x2-gym') : null;
+ST.ch = 'BroadcastChannel' in window ? new BroadcastChannel('x2-gym' + N.NS) : null;
 ST.on = (ev, fn) => { if (!ST.ls.has(ev)) ST.ls.set(ev, new Set()); ST.ls.get(ev).add(fn); return () => ST.ls.get(ev).delete(fn); };
 ST.emit = (ev, x) => { (ST.ls.get(ev) || []).forEach(f => { try { f(x); } catch (e) { console.error(e); } }); };
-const withLock = fn => navigator.locks ? navigator.locks.request('x2-state', fn) : fn();
+const withLock = fn => navigator.locks ? navigator.locks.request('x2-state' + N.NS, fn) : fn();
 ST.deviceKey = async () => {
   let k = await db.get('dk');
   if (!k) {

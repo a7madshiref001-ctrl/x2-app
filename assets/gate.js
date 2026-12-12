@@ -4,7 +4,7 @@
 const N = window.N, R = N.R, ST = N.store, h = N.h, ic = N.icon;
 const S = () => ST.S;
 const root = document.getElementById('gate');
-const GK = 'x2.gate';
+const GK = 'x2.gate' + N.NS;
 let pair = null, last = { code: '', at: 0 }, busy = false, cam = null;
 N.me = { id: 'gate', name: 'البوابة', role: 'gate' };
 
