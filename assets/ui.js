@@ -365,10 +365,10 @@ N.lockScreen = (pre) => {
   const users = s.users.filter(u => u.on);
   const el = N.el(String(h`<div class="lock" role="dialog" aria-label="Sign in">
     <div class="art"><img src="assets/img/ph/desk.webp" alt=""><div class="cap"><img class="cap-mk" src="assets/img/x2-logo-white.webp" alt="${s.gym.name}"><span>${s.gym.ar} · ${s.branches.map(b => b.name).join(' و ')}</span></div></div>
-    <div class="pane"><div class="row"><img src="assets/img/x2-logo.webp" alt="X2 GYM" style="height:40px;width:auto;flex:none"><div><div style="font:800 26px/1 CG">Sign in</div><div class="mut" style="margin-top:4px">${pre ? 'الشاشة اتقفلت. اكتب الـ PIN تاني' : 'اختار اسمك واكتب الـ PIN'}</div></div><span class="sp"></span><span class="demo-tag">DEMO</span></div>
+    <div class="pane"><div class="row"><img src="assets/img/x2-logo.webp" alt="X2 GYM" style="height:40px;width:auto;flex:none"><div><div style="font:800 26px/1 CG">Sign in</div><div class="mut" style="margin-top:4px">${pre ? 'الشاشة اتقفلت. اكتب الـ PIN تاني' : 'اختار اسمك واكتب الـ PIN'}</div></div><span class="sp"></span>${N.isDemo() ? N.raw('<span class="demo-tag">DEMO</span>') : ''}</div>
     ${[['STAFF', users.filter(u => u.role !== 'coach')], ['COACHES', users.filter(u => u.role === 'coach')]].map(([g, us]) => h`<div class="wg">${g}</div><div class="who">${us.map(u => h`<button class="u ${pre && pre.id === u.id ? 'on' : ''}" data-u="${u.id}">${N.av(u, 's')}<span class="bi"><b>${R.uname(u.id)}</b><small>${R.ROLES[u.role].en} · ${u.fl ? R.floor(u.fl).ar : (u.b ? R.branch(u.b).name : 'الفرعين')}</small></span></button>`)}</div>`)}
     <div class="card pad-l" data-pinbox ${pre ? '' : N.raw('hidden')}><div class="row" style="justify-content:center;margin-bottom:6px" data-sel></div><div class="mut small" style="text-align:center;min-height:20px" data-msg></div><div data-pad></div></div>
-    <div class="mut small">PIN التجربة: المالك 1234 · المدير 1111 · استقبال رجالة 2222 · استقبال سيدات 3333 · كابتن 6001</div></div></div>`));
+    ${N.isDemo() ? h`<div class="mut small">PIN التجربة: المالك 1234 · المدير 1111 · استقبال رجالة 2222 · استقبال سيدات 3333 · كابتن 6001</div>` : ''}</div></div>`));
   document.body.appendChild(el);
   let sel = pre, pad;
   const box = el.querySelector('[data-pinbox]'), msg = el.querySelector('[data-msg]');
@@ -429,7 +429,7 @@ N.shell = () => {
   N.set(root, h`<div class="app">
   <aside class="side"><div class="side-h"><img class="lg" src="assets/img/x2-logo.webp" alt="${s.gym.name}"><div><div class="nm">${s.gym.ar}</div><div class="sb">STRONGER EVERYDAY</div></div></div>
     <nav class="side-nav">${nav}</nav>
-    <div class="side-f"><div class="grow"><div style="font:800 13px CG">${s.gym.name} System</div><div class="tiny mut">v${N.VER} · ${R.branch(N.branchId).name}</div></div><span class="demo-tag">DEMO</span></div></aside>
+    <div class="side-f"><div class="grow"><div style="font:800 13px CG">${s.gym.name} System</div><div class="tiny mut">v${N.VER} · ${R.branch(N.branchId).name}</div></div>${N.isDemo() ? N.raw('<span class="demo-tag">DEMO</span>') : ''}</div></aside>
   <main class="main"><header class="top" id="top">
     <button class="btn ghost icon only-m" data-act="more" aria-label="القائمة">${ic('menu')}</button>
     <button class="srch" data-act="cmdk">${ic('search', 's')}<span class="ell">دوّر على عضو أو صفحة أو أمر</span><span class="k">Ctrl K</span></button>
@@ -439,7 +439,7 @@ N.shell = () => {
     <button class="btn ghost icon" data-act="lock" title="اقفل الشاشة (Ctrl L)" aria-label="اقفل">${ic('lock')}</button>
     <button class="me" data-act="me">${N.av(u, 's')}<span class="bi hide-m"><b>${u.name}</b><small>${R.ROLES[u.role].en}</small></span></button>
   </header><div class="view" id="view"></div>
-  <footer class="foot"><span>Demo · بيانات تجريبية · ${s.gym.name}</span><span><a href="index.html">${s.gym.name}</a> · <a href="https://a7madshiref001-ctrl.github.io/athr/" target="_blank" rel="noopener">Built by ATHR</a></span></footer></main>
+  <footer class="foot"><span>${N.isDemo() ? 'Demo · بيانات تجريبية · ' : ''}${s.gym.name}</span><span><a href="index.html">${s.gym.name}</a> · <a href="https://a7madshiref001-ctrl.github.io/athr/" target="_blank" rel="noopener">Built by ATHR</a></span></footer></main>
   <nav class="tabbar">${[['desk', 'الاستقبال', 'desk', 'checkin'], ['members', 'الأعضاء', 'users', null], ['classes', 'الكلاسات', 'zap', null], ['money', 'الفلوس', 'wallet', 'sell'], ['__more', 'المزيد', 'grid', null]].filter(t => t[0] === '__more' || N.navOk(t[3])).map(t => h`<a href="${t[0] === '__more' ? '#' : '#/' + t[0]}" data-nav="${t[0]}" ${t[0] === '__more' ? N.raw('data-act="more"') : ''}>${ic(t[2])}<span>${t[1]}</span></a>`)}</nav></div>`);
   root.onclick = e => {
     const a = e.target.closest('[data-act]'); if (!a) { const g = e.target.closest('[data-go]'); if (g) { e.preventDefault(); N.go(g.dataset.go); } return; }

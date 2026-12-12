@@ -171,7 +171,8 @@ N.views.member = {
       },
       notes: () => h`<div class="grid g2"><div class="card"><div class="card-h"><h3>Notes <small>ملاحظات الفريق</small></h3><span class="sp"></span><button class="btn sm" data-note>${ic('plus', 's')} ملاحظة</button></div><div class="card-b">${(m.notes || []).length ? h`<div class="tl">${m.notes.slice().reverse().map(n => h`<div class="ti"><b>${n.t}</b><div class="small mut">${R.uname(n.u)} · ${N.fdt(n.at)}</div></div>`)}</div>` : h`<span class="mut small">مفيش ملاحظات</span>`}</div></div>
         <div class="card pad"><div class="lbl" style="margin-bottom:8px">Waiver <small>إقرار السلامة</small></div>${m.waiver ? h`<div class="small mut2">اتمضى ${N.fdt(m.waiver.at)}${m.waiver.by ? ' قدام ' + R.uname(m.waiver.by) : ''}</div>${m.waiver.sig ? h`<img src="${m.waiver.sig}" alt="الإمضاء" style="max-width:260px;margin-top:10px;border:1px solid var(--line);border-radius:10px;background:#fff">` : ''}` : h`<button class="btn" data-waiver>${ic('sign', 's')} مضّيه</button>`}
-          <div class="lbl" style="margin:16px 0 8px">Card <small>الكارت</small></div><div class="small mut2">كارت رقم ${m.card || 1}${(m.card || 1) > 1 ? ' · الكروت القديمة ملغية' : ''}</div></div></div>`,
+          <div class="lbl" style="margin:16px 0 8px">Card <small>الكارت</small></div><div class="small mut2">كارت رقم ${m.card || 1}${(m.card || 1) > 1 ? ' · الكروت القديمة ملغية' : ''}</div>
+          ${N.isDemo() ? '' : h`<div class="lbl" style="margin:16px 0 8px">Member app <small>أبلكيشن العضو</small></div><div class="small mut2">${m.app ? 'مفعّل من ' + N.fd(m.app) : m.act && m.act.exp > N.now() ? 'اتطلع له كود، لسه ما فعّلش' : 'لسه ما اتفعّلش'}</div><button class="btn sm" data-appcode style="margin-top:8px">${ic('phone', 's')} ${m.app ? 'New app code' : 'App code'}</button>`}</div></div>`,
       log: () => { const L = S().audit.filter(e => e.id === m.id || (e.t === 'invoice' && R.ix().inv.get(e.id) && R.ix().inv.get(e.id).m === m.id)).slice(-60).reverse(); return h`<div class="card"><div class="list">${L.map(e => h`<div class="li"><div class="grow"><div class="t1">${N.auditLabel(e.a)}</div><div class="t2">${e.d}</div></div><div style="text-align:end"><div class="small">${R.uname(e.u)}${e.ok ? h` <span class="tag warn">موافقة ${R.uname(e.ok)}</span>` : ''}</div><div class="tiny mut">${N.fdt(e.at)}</div></div></div>`)}${!L.length ? N.empty('history', 'مفيش عمليات مسجلة') : ''}</div></div>`; },
     };
     const drawTab = () => { N.set(tc, (T[tab] || T.over)()); N.animRings(tc); };
@@ -183,6 +184,13 @@ N.views.member = {
       if (t.closest('[data-renew]')) return N.renew(m);
       if (t.closest('[data-pay]')) return N.payDebt(m);
       if (t.closest('[data-waiver]')) return N.waiverFlow(m);
+      if (t.closest('[data-appcode]')) {
+        N.cloud.makeAppCode(m).then(code => N.modal({ body: h`<div class="pad-l" style="text-align:center"><div class="lbl">App code <small>كود تفعيل الأبلكيشن</small></div>
+          <div class="en" style="font:800 44px/1.1 CG;letter-spacing:.18em;margin:14px 0 6px;direction:ltr">${code.slice(0, 3)} ${code.slice(3)}</div>
+          <p class="small mut2" style="max-width:340px;margin:0 auto">قول الكود لـ${m.name.split(' ')[0]} أو ابعتهوله. يفتح أبلكيشن X2 ويختار «أول مرة؟ ادخل بالكود»، ويكتب رقمه ${N.phone(m)} والكود ده، ويختار باسورد. الكود شغال 3 أيام ومرة واحدة بس.${m.app ? ' الكود الجديد بيخلّيه يختار باسورد جديد.' : ''}</p>
+          <button class="btn pri" data-close style="margin-top:16px">تمام</button></div>` })).then(md => { if (md && md.el) md.el.onclick = e => { if (e.target.closest('[data-close]')) md.close(); }; N.render(); });
+        return;
+      }
       if (t.closest('[data-wa]')) return N.sendWa(m, 'أهلاً يا ' + m.name.split(' ')[0] + '، ', null);
       const mo = t.closest('[data-more]'); if (mo) return N.memberMenu(mo, m);
       const iv = t.closest('[data-inv]'); if (iv) return invMenu(iv, R.ix().inv.get(iv.dataset.inv));

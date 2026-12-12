@@ -17,6 +17,17 @@ const pref = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) 
 let LANG = pref(LK, 'en') === 'ar' ? 'ar' : 'en', THEME = pref(TK, 'dark') === 'light' ? 'light' : 'dark';
 const AR = () => LANG === 'ar';
 const L = (en, ar) => LANG === 'ar' ? ar : en;
+const LIVE = !N.isDemo();   // connected to the gym's server: each member has their own account
+const cloudErr = e => {
+  const m = (e && e.message) || '';
+  if (N.cloud && N.cloud.offline && N.cloud.offline(e)) return L('No internet connection. Try again.', 'مفيش نت. جرّب تاني.');
+  if (/wrong phone or password/i.test(m)) return L("That mobile and password don't match.", 'الرقم أو الباسورد مش مظبوطين.');
+  if (/wrong code/i.test(m)) return L('That code is wrong or expired. Ask reception for a new one.', 'الكود غلط أو خلص. اطلب كود جديد من الاستقبال.');
+  if (/too many/i.test(m)) return L('Too many tries. Try again in a few minutes.', 'محاولات كتير. جرّب بعد شوية.');
+  if (/phone exists/i.test(m)) return L('This number already has an account. Sign in, or ask reception for an app code.', 'الرقم ده عليه حساب بالفعل. سجّل دخول، أو اطلب كود الأبلكيشن من الاستقبال.');
+  if (/password too short/i.test(m)) return L('Use a password of at least 6 characters.', 'الباسورد 6 حروف أو أرقام على الأقل.');
+  return L('Something went wrong. Try again.', 'حصلت مشكلة. جرّب تاني.');
+};
 const applyPrefs = () => {
   const de = document.documentElement;
   de.lang = LANG; de.dir = AR() ? 'rtl' : 'ltr'; de.dataset.theme = THEME;
@@ -216,7 +227,7 @@ const welcome = () => {
   const progs = new Set(S().progs.map(x => x.m));
   const recent = new Set(S().ins.filter(x => !x.v && x.t > N.now() - 4 * N.DAY).map(x => x.m));
   const ok = m => m && !m.arch && recent.has(m.id) && ['active', 'expiring'].includes(R.status(m).k);
-  const demo = [S().members.find(m => m.g === 'm' && m.photo && ok(m) && progs.has(m.id) && R.ptPacks(m).length), S().members.find(m => m.g === 'm' && ok(m) && progs.has(m.id)), S().members.find(m => m.g === 'f' && ok(m) && progs.has(m.id))].filter(Boolean).filter((m, i, a) => a.indexOf(m) === i);
+  const demo = LIVE ? [] : [S().members.find(m => m.g === 'm' && m.photo && ok(m) && progs.has(m.id) && R.ptPacks(m).length), S().members.find(m => m.g === 'm' && ok(m) && progs.has(m.id)), S().members.find(m => m.g === 'f' && ok(m) && progs.has(m.id))].filter(Boolean).filter((m, i, a) => a.indexOf(m) === i);
   N.set(root, h`<div class="wel"><img class="wel-bg" src="${IMG}welcome.webp" alt=""><div class="wel-top">${langSw()}</div>
     <div class="wel-in"><img class="wel-mk" src="${IMG}mark.webp" alt="X2"><div class="wel-gym" dir="ltr">GYM</div><div class="wel-tag" dir="ltr"><i></i>Stronger everyday<i></i></div></div>
     <div class="wel-cta"><button class="btn red xl block" data-w="signin">${L('Sign in', 'تسجيل الدخول')}</button><button class="btn line xl block" data-w="join">${L('Join X2', 'اشترك في X2')}</button>
@@ -225,7 +236,7 @@ const welcome = () => {
   root.onclick = e => {
     const d = e.target.closest('[data-demo]'); if (d) { signIn(R.mem(d.dataset.demo)); return; }
     const w = e.target.closest('[data-w]'); if (!w) return;
-    if (w.dataset.w === 'signin') signInSheet(); else joinPage();
+    if (w.dataset.w === 'signin') (LIVE ? signInLive : signInSheet)(); else joinPage();
   };
 };
 const signIn = m => { me = m; save(); tab = 'home'; root.onclick = null; backAll(() => shell()); };
@@ -249,6 +260,47 @@ const signInSheet = () => {
     sessionStorage.removeItem('x2.ptries'); signIn(m);
   };
 };
+/* live: mobile + password; the first time, the one-time code from reception */
+const pwField = (id, label, auto) => h`<div class="field"><label for="${id}">${label}</label><input class="inp" id="${id}" name="pw" type="password" autocomplete="${auto}" dir="ltr"></div>`;
+const signInLive = () => {
+  const sh = sheet(L('Sign in', 'تسجيل الدخول'));
+  sh.set(h`<form class="form" novalidate><div class="field"><label for="f-ph">${L('Mobile number', 'رقم الموبايل')}</label><input class="inp num" id="f-ph" name="ph" inputmode="tel" placeholder="01X XXXX XXXX" autocomplete="tel"></div>
+    ${pwField('f-pw', L('Password', 'الباسورد'), 'current-password')}
+    <div class="err" data-err></div><button class="btn red block xl">${L('Sign in', 'دخول')}</button>
+    <button type="button" class="btn line block" data-act-code>${L('First time? Use the code from reception', 'أول مرة؟ ادخل بالكود اللي من الاستقبال')}</button>
+    <p class="tiny mute" style="text-align:center">${L('Reception gives every member a 6-digit code to set up the app.', 'الاستقبال بيدّي كل عضو كود من 6 أرقام عشان يفعّل الأبلكيشن.')}</p></form>`);
+  const f = sh.b.querySelector('form'), err = sh.b.querySelector('[data-err]'), btn = f.querySelector('.btn.red');
+  sh.b.querySelector('[data-act-code]').onclick = () => sh.close(() => activateLive());
+  setTimeout(() => f.ph.focus(), 350);
+  f.onsubmit = async e => {
+    e.preventDefault(); err.textContent = '';
+    const ph = N.normPhone(digits(f.ph.value)), pw = f.pw.value;
+    if (!N.okPhone(ph) || !pw) { err.textContent = L('Write your mobile and password.', 'اكتب رقمك والباسورد.'); return; }
+    btn.disabled = true;
+    try { const who = await N.cloud.memberSignIn(ph, pw); const m = R.mem(who.mid); if (!m) throw new Error('no member'); signIn(m); }
+    catch (x) { err.textContent = cloudErr(x); btn.disabled = false; }
+  };
+};
+const activateLive = () => {
+  const sh = sheet(L('Set up the app', 'فعّل الأبلكيشن'));
+  sh.set(h`<p class="soft small">${L('Use the mobile you registered with and the 6-digit code from reception, then choose a password for next time.', 'اكتب الرقم اللي متسجل بيه في الجيم والكود اللي خدته من الاستقبال، واختار باسورد تدخل بيه بعد كده.')}</p>
+    <form class="form" novalidate style="margin-top:14px"><div class="field"><label for="a-ph">${L('Mobile number', 'رقم الموبايل')}</label><input class="inp num" id="a-ph" name="ph" inputmode="tel" placeholder="01X XXXX XXXX" autocomplete="tel"></div>
+    <div class="field"><label for="a-c">${L('Code from reception', 'الكود من الاستقبال')}</label><input class="inp num" id="a-c" name="c" inputmode="numeric" maxlength="7" autocomplete="one-time-code" placeholder="000000" style="letter-spacing:.3em"></div>
+    ${pwField('a-pw', L('New password', 'باسورد جديد'), 'new-password')}
+    <div class="err" data-err></div><button class="btn red block xl">${L('Set up', 'فعّل')}</button></form>`);
+  const f = sh.b.querySelector('form'), err = sh.b.querySelector('[data-err]'), btn = f.querySelector('.btn.red');
+  setTimeout(() => f.ph.focus(), 350);
+  f.onsubmit = async e => {
+    e.preventDefault(); err.textContent = '';
+    const ph = N.normPhone(digits(f.ph.value)), code = digits(f.c.value).replace(/\D/g, ''), pw = f.pw.value;
+    if (!N.okPhone(ph)) { err.textContent = L('Use an Egyptian mobile number, 11 digits.', 'اكتب رقم موبايل مصري، 11 رقم.'); return; }
+    if (code.length !== 6) { err.textContent = L('The code is 6 digits.', 'الكود 6 أرقام.'); return; }
+    if (pw.length < 6) { err.textContent = L('Choose a password of at least 6 characters.', 'اختار باسورد 6 حروف أو أرقام على الأقل.'); return; }
+    btn.disabled = true;
+    try { const who = await N.cloud.memberActivate(ph, code, pw); const m = R.mem(who.mid); if (!m) throw new Error('no member'); signIn(m); toast(L('Your app is ready', 'الأبلكيشن جاهز')); }
+    catch (x) { err.textContent = cloudErr(x); btn.disabled = false; }
+  };
+};
 const joinPage = () => {
   const d = { step: 1, name: '', ph: '', g: 'm', goal: 'لياقة', plan: 'm1' };
   const redraw = () => { pg.draw(); pg.el.scrollTop = 0; };
@@ -259,6 +311,7 @@ const joinPage = () => {
         <form class="form" style="margin-top:20px" novalidate autocomplete="off">
           <div class="field"><label for="j-n">${L('Full name', 'الاسم بالكامل')}</label><input class="inp" id="j-n" name="name" value="${d.name}" autocomplete="name" dir="auto"></div>
           <div class="field"><label for="j-p">${L('Mobile number', 'رقم الموبايل')}</label><input class="inp num" id="j-p" name="ph" value="${d.ph}" inputmode="tel" placeholder="01X XXXX XXXX" autocomplete="tel"></div>
+          ${LIVE ? pwField('j-pw', L('Choose a password', 'اختار باسورد'), 'new-password') : ''}
           <div class="field"><label>${L('Your floor', 'دورك')}</label><div class="pick">${[['m', L("Men's floor", 'دور الرجالة')], ['f', L("Ladies' floor", 'دور السيدات')]].map(x => h`<button type="button" class="${d.g === x[0] ? 'on' : ''}" data-g="${x[0]}">${x[1]}</button>`)}</div></div>
           <div class="field"><label>${L('Your goal', 'هدفك')}</label><div class="pick">${GOALS.slice(0, 4).map(x => h`<button type="button" class="${d.goal === x[0] ? 'on' : ''}" data-goal="${x[0]}">${goalT(x)}</button>`)}</div></div>
           <div class="err" data-err></div><button class="btn red block xl">${L('Continue', 'كمّل')}</button></form>`);
@@ -268,7 +321,8 @@ const joinPage = () => {
         e.preventDefault(); d.name = f.name.value.trim().replace(/\s+/g, ' '); d.ph = N.normPhone(digits(f.ph.value));
         if (d.name.length < 3 || !/\s/.test(d.name)) { err.textContent = L('Please write your first and last name.', 'اكتب اسمك الأول واسم العيلة.'); f.name.focus(); return; }
         if (!N.okPhone(d.ph)) { err.textContent = L('Use an Egyptian mobile number, 11 digits.', 'اكتب رقم موبايل مصري، 11 رقم.'); f.ph.focus(); return; }
-        if (R.dupes(d.ph).length) { err.textContent = L('This number already has an account. Sign in instead.', 'الرقم ده عليه حساب بالفعل. سجّل دخول بيه.'); return; }
+        if (LIVE) { d.pw = f.pw.value; if (d.pw.length < 6) { err.textContent = L('Choose a password of at least 6 characters.', 'اختار باسورد 6 حروف أو أرقام على الأقل.'); f.pw.focus(); return; } }
+        if (!LIVE && R.dupes(d.ph).length) { err.textContent = L('This number already has an account. Sign in instead.', 'الرقم ده عليه حساب بالفعل. سجّل دخول بيه.'); return; }
         d.step = 2; b.onclick = null; redraw();
       };
     } else {
@@ -278,6 +332,15 @@ const joinPage = () => {
       b.onclick = e => {
         const p = e.target.closest('[data-plan]'); if (p) { d.plan = p.dataset.plan; b.querySelectorAll('[data-plan]').forEach(x => x.classList.toggle('on', x === p)); return; }
         if (e.target.closest('[data-prev]')) { d.step = 1; redraw(); return; }
+        const nx = e.target.closest('[data-next]');
+        if (nx && LIVE) {
+          if (nx.disabled) return; nx.disabled = true;
+          const planId = d.plan;
+          N.cloud.memberJoin({ name: d.name, ph: d.ph, g: d.g, goal: d.goal }, d.pw)
+            .then(who => { const m = R.mem(who.mid); if (!m) throw new Error('no member'); me = m; save(); tab = 'home'; root.onclick = null; backAll(() => { shell(); checkoutPage({ kind: 'plan', plan: planId, welcome: true }); }); })
+            .catch(x => { nx.disabled = false; toast(cloudErr(x), 'warn'); if (/phone exists/.test(x.message)) { d.step = 1; redraw(); } });
+          return;
+        }
         if (e.target.closest('[data-next]')) {
           const m = R.addMember({ name: d.name, ph: d.ph, g: d.g, dob: '', src: 'app', em: null, goal: d.goal, photo: null, tags: [], b: 'b1' });
           me = m; save(); tab = 'home'; root.onclick = null;
@@ -822,7 +885,7 @@ const ACT = {
   gym: gymPage, logw: logWeight, ptbook: ptBookSheet, ptbuy: arg => ptBuyPage(arg),
   askprog: () => { if (myReqs().some(r => r.k === 'program' && r.st === 'new')) return toast(L('You already asked. A coach will reach out.', 'إنت طلبت قبل كده. الكوتش هيكلمك.'), 'warn'); req('program', 'عايز برنامج تمرين' + (myProg() ? ' جديد' : '') + ' · هدفه: ' + (me.goal || '—')); toast(L('Sent. A coach will set up your program.', 'اتبعت. الكوتش هيجهز برنامجك.')); refresh(); },
   install: async () => { if (installEvt) { installEvt.prompt(); installEvt = null; return; } const sh = sheet(L('Install the app', 'نزّل الأبلكيشن')); sh.set(AR() ? h`<p class="soft">على الآيفون: من Safari دوس <b>مشاركة</b> وبعدين <b>إضافة إلى الشاشة الرئيسية</b>. على الأندرويد: افتح قايمة المتصفح ودوس <b>تثبيت التطبيق</b>.</p>` : h`<p class="soft">On iPhone, tap <b>Share</b> in Safari, then <b>Add to Home Screen</b>. On Android, open the browser menu and tap <b>Install app</b>.</p>`); },
-  signout: async () => { if (!(await ask(L('Sign out', 'تسجيل الخروج'), L('You can sign back in with your member number and mobile.', 'تقدر تدخل تاني برقم العضوية والموبايل.'), L('Sign out', 'خروج')))) return; try { localStorage.removeItem(SK); } catch (e) { } location.replace('member.html'); },
+  signout: async () => { if (!(await ask(L('Sign out', 'تسجيل الخروج'), LIVE ? L('You can sign back in with your mobile and password.', 'تقدر تدخل تاني برقمك والباسورد.') : L('You can sign back in with your member number and mobile.', 'تقدر تدخل تاني برقم العضوية والموبايل.'), L('Sign out', 'خروج')))) return; if (LIVE) await N.cloud.memberSignOut().catch(() => { }); try { localStorage.removeItem(SK); } catch (e) { } location.replace('member.html'); },
 };
 document.addEventListener('click', e => {
   const lg = e.target.closest('[data-lang]'); if (lg) { if (lg.dataset.lang !== LANG) setLang(lg.dataset.lang); return; }
@@ -836,6 +899,16 @@ const VIEWS = { home, classes, train, me: account };
 (async () => {
   history.replaceState({ x2: 0 }, '');
   N.set(root, h`<div class="wel"><div class="wel-in"><img class="wel-mk" src="${IMG}mark.webp" alt="X2"><div class="wel-tag" style="margin-top:22px"><i></i>${L('Loading', 'بيحمّل')}<i></i></div></div></div>`);
+  if (LIVE) {
+    let who = null;
+    try { who = await N.cloud.bootMember(); }
+    catch (e) { console.error(e); N.set(root, h`<div class="wel"><div class="wel-in"><b class="h2">${L("Can't reach the gym", 'مش قادرين نوصل للجيم')}</b><p class="soft" style="margin-top:10px">${cloudErr(e)}</p><a class="btn red" href="member.html" style="margin-top:18px">${L('Try again', 'جرّب تاني')}</a></div></div>`); return; }
+    const m = who && who.kind === 'member' && R.mem(who.mid);
+    if (m && !m.arch) { me = m; save(); shell(); } else welcome();
+    ST.on('change', e => { if (!e || !e.remote || !me) return; const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return; refresh(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && me && !N.$('.sh-wrap')) refresh(); });
+    return;
+  }
   let ok = await ST.init();
   if (!ok) {
     try { await N.loadScript('assets/seed.js?v=5'); const S0 = await N.seed(() => { }); if (ST.mem) { ST.S = S0; ST.ver++; } else await ST.replace(S0, 'seed'); ok = true; }

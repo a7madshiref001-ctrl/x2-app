@@ -102,6 +102,7 @@ N.nid = s => {
 };
 
 /* ---------- ids, rng, colors ---------- */
+N.isDemo = () => !(N.cloud && N.cloud.on);
 N.uid = (p = '') => p + Date.now().toString(36).slice(-6) + Math.random().toString(36).slice(2, 6);
 N.rng = seed => { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; };
 N.hash32 = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
@@ -374,33 +375,57 @@ window.addEventListener('pagehide', () => { if (ST.pend.length) ST.flush(); });
 
 /* ---------- audit log, hash-chained ---------- */
 const AU = N.audit = {};
-AU.ser = e => JSON.stringify([e.i, e.at, e.u, e.a, e.t, e.id, e.d, e.x || null, e.ok || null]);
+/* each device keeps its own chain (dv), so devices sharing one gym through the cloud never fork each other's log.
+   lines written before devices were tagged form the '-' chain. */
+AU.ser = e => JSON.stringify(e.dv ? [e.i, e.at, e.u, e.a, e.t, e.id, e.d, e.x || null, e.ok || null, e.dv] : [e.i, e.at, e.u, e.a, e.t, e.id, e.d, e.x || null, e.ok || null]);
+AU.dv = () => (N.device && N.device.id) || '-';
 AU.add = (S, a, t, id, d, x, ok) => {
-  const L = S.audit; const last = L[L.length - 1];
-  const e = { i: last ? last.i + 1 : 1, at: N.now(), u: (N.me && N.me.id) || 'sys', a, t, id: id || null, d: d || '' };
+  const L = S.audit, dv = AU.dv();
+  let j = L.length - 1; while (j >= 0 && L[j].dv !== dv) j--;
+  const e = { i: j >= 0 ? L[j].i + 1 : 1, dv, at: N.now(), u: (N.me && N.me.id) || 'sys', a, t, id: id || null, d: d || '' };
   if (x) e.x = x; if (ok) e.ok = ok;
   L.push(e);
   if (e.at > (S.meta.maxTs || 0)) S.meta.maxTs = e.at;
   return e;
 };
 AU.chain = async S => {
-  const L = S.audit; let i = L.length;
-  while (i > 0 && !L[i - 1].h) i--;
-  for (; i < L.length; i++) {
-    const prev = i ? L[i - 1].h : 'GENESIS';
-    L[i].p = prev.slice(0, 16);
-    L[i].h = await C.sha(prev + '|' + AU.ser(L[i]));
+  const L = S.audit, todo = [];
+  for (let i = L.length - 1; i >= 0; i--) if (!L[i].h) todo.push(i);
+  if (!todo.length) return;
+  todo.reverse();
+  const head = {};
+  for (const i of todo) {
+    const e = L[i], k = e.dv || '-';
+    if (!(k in head)) { let j = i - 1; while (j >= 0 && (L[j].dv || '-') !== k) j--; head[k] = j >= 0 && L[j].h ? L[j].h : 'GENESIS'; }
+    e.p = head[k].slice(0, 16);
+    e.h = await C.sha(head[k] + '|' + AU.ser(e));
+    head[k] = e.h;
   }
 };
 AU.verify = async (S, onProg) => {
-  const L = S.audit; let prev = 'GENESIS';
+  const L = S.audit, prev = {}, lastI = {};
   for (let i = 0; i < L.length; i++) {
-    const h = await C.sha(prev + '|' + AU.ser(L[i]));
-    if (h !== L[i].h || (i > 0 && L[i].i !== L[i - 1].i + 1)) return { ok: false, at: i, e: L[i] };
-    prev = h;
+    const e = L[i], k = e.dv || '-', p = prev[k] || 'GENESIS';
+    const h = await C.sha(p + '|' + AU.ser(e));
+    if (h !== e.h || (k in lastI && e.i !== lastI[k] + 1)) return { ok: false, at: i, e };
+    prev[k] = h; lastI[k] = e.i;
     if (onProg && i % 150 === 0) onProg(i / L.length);
   }
-  return { ok: true, n: L.length, head: prev.slice(0, 12) };
+  const heads = Object.values(prev);
+  return { ok: true, n: L.length, chains: heads.length, head: (heads.length ? await C.sha(heads.sort().join('|')) : 'GENESIS').slice(0, 12) };
+};
+
+/* member and invoice numbers: from the cloud's reserved block when connected, otherwise the local counter */
+N.nextNo = (s, k) => {
+  const seq = s.meta.seq || (s.meta.seq = {});
+  const cl = N.cloud && N.cloud.on && N.cloud.take ? N.cloud.take(k) : null;
+  let n = cl;
+  if (!n) {
+    n = (seq[k] || (k === 'mem' ? 1000 : 0)) + 1;
+    if (N.cloud && N.cloud.on) for (const x of (k === 'mem' ? s.members : s.invs)) if (x.no >= n) n = x.no + 1;
+  }
+  if (n > (seq[k] || 0)) seq[k] = n;
+  return n;
 };
 
 /* ---------- encrypted backup files ---------- */

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#050505">
@@ -24,9 +24,11 @@
 <body>
 <div id="mp"></div>
 <script src="assets/vendor/qrcode.js?v=5"></script>
+<script src="assets/config.js?v=2"></script>
 <script src="assets/core.js?v=5"></script>
 <script src="assets/rules.js?v=5"></script>
 <script src="assets/ui.js?v=5"></script>
+<script src="assets/cloud.js?v=1"></script>
 <script src="assets/member.js?v=10"></script>
 </body>
 </html>

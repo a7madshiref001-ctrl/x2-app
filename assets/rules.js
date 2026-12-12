@@ -308,8 +308,8 @@ R.quote = ({ plan, m, promo, disc = 0, discPct = false, regFee, extra = [] }) =>
 /* the one place money comes in */
 R.sell = o => N.tx(s => {
   const dk = N.today();
-  s.meta.seq.inv = (s.meta.seq.inv || 0) + 1;
-  const inv = { id: N.uid('v'), no: s.meta.seq.inv, at: N.now(), m: o.m ? o.m.id : null, name: o.name || null, lines: o.lines.map(l => Object.assign({}, l)), sub: N.sum(o.lines, l => l.t), disc: o.disc || 0, prAmt: o.prAmt || 0, promo: o.promo || null, tot: o.tot, dd: null, st: 'ok', by: N.me && N.me.id, b: N.branchId || 'b1', sh: o.sh || null, note: o.note || '' };
+  const invNo = N.nextNo(s, 'inv');
+  const inv = { id: N.uid('v'), no: invNo, at: N.now(), m: o.m ? o.m.id : null, name: o.name || null, lines: o.lines.map(l => Object.assign({}, l)), sub: N.sum(o.lines, l => l.t), disc: o.disc || 0, prAmt: o.prAmt || 0, promo: o.promo || null, tot: o.tot, dd: null, st: 'ok', by: N.me && N.me.id, b: N.branchId || 'b1', sh: o.sh || null, note: o.note || '' };
   if (o.ok) inv.ok = o.ok;
   s.invs.push(inv);
   const paidNow = N.sum(o.pays || [], p => p.a);
@@ -527,8 +527,8 @@ R.ptBook = (pack, at) => N.tx(s => { const x = { id: N.uid('t'), sub: pack.id, m
 
 /* members */
 R.addMember = d => N.tx(s => {
-  s.meta.seq.mem = (s.meta.seq.mem || 1000) + 1;
-  const m = Object.assign({ id: N.uid('m'), no: s.meta.seq.mem, joined: N.now(), b: N.branchId || 'b1', tags: [], notes: [], card: 1, qs: N.crypto.hex(N.crypto.rand(16)) }, d);
+  const memNo = N.nextNo(s, 'mem');
+  const m = Object.assign({ id: N.uid('m'), no: memNo, joined: N.now(), b: N.branchId || 'b1', tags: [], notes: [], card: 1, qs: N.crypto.hex(N.crypto.rand(16)) }, d);
   s.members.push(m);
   A(s, 'member.add', 'member', m.id, m.name + ' #' + m.no);
   return m;

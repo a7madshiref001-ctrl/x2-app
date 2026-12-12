@@ -134,7 +134,7 @@ const demo = async () => {
 };
 
 (async () => {
-  const ok = await ST.init();
+  const ok = N.cloud && N.cloud.on ? await N.cloud.boot() : await ST.init();
   if (!ok) { N.set(root, h`<div style="min-height:100dvh;display:grid;place-items:center;text-align:center"><div><b style="font:800 24px CG">Open the system first</b><p class="mut">البوابة التجريبية بتقرا بيانات الجيم من نفس الجهاز.</p><a class="btn pri" href="app.html">افتح السيستم</a></div></div>`); return; }
   try { pair = JSON.parse(localStorage.getItem(GK) || 'null'); } catch (e) { }
   if (pair && pair.dev === N.device.id && R.branch(pair.b)) main(); else pairing();

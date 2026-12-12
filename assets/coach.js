@@ -248,7 +248,7 @@ const me = v => {
 
 /* ---------- boot ---------- */
 (async () => {
-  const ok = await ST.init();
+  const ok = N.cloud && N.cloud.on ? await N.cloud.boot() : await ST.init();
   if (!ok) { N.set(root, h`<div class="mp-login"><div class="mp-card" style="margin-top:30vh;text-align:center"><b>افتح السيستم الأول</b><p class="mut">تطبيق الكباتن التجريبي بيقرا بيانات الجيم من نفس الجهاز.</p><a class="btn pri" href="app.html">افتح السيستم</a></div></div>`); return; }
   let s = null; try { s = JSON.parse(sessionStorage.getItem(SK) || 'null'); } catch (e) { }
   const u = s && R.user(s.u);
