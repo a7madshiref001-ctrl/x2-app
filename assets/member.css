@@ -92,6 +92,8 @@ bdi{unicode-bidi:isolate}
 .ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sec{margin-top:26px}
 .sec-h{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:10px}
+.sec-h .more{display:inline-flex;align-items:center;gap:2px;font:700 12px/1 var(--fl);letter-spacing:.14em;text-transform:uppercase;color:var(--redT);padding:4px 0}
+.sec-h .more .ic{width:15px;height:15px}
 .sp{flex:1}
 
 /* surfaces */
@@ -122,6 +124,25 @@ bdi{unicode-bidi:isolate}
 .pass-renew{margin-inline-start:auto;display:inline-flex;align-items:center;gap:2px;height:34px;padding:0;padding-inline:16px 10px;border-radius:99px;background:var(--red);color:#fff;font:800 12px/1 var(--fl);letter-spacing:.16em;text-transform:uppercase;box-shadow:0 8px 20px -8px var(--glow);transition:transform .15s var(--e)}
 .pass-renew:active{transform:scale(.96)}
 .pass-renew .ic{width:16px;height:16px}
+/* plan progress: one cell per session, each visit lights the next */
+.segs{margin-top:16px}
+.segs-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px;font:600 11px/1 var(--fl);letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}
+.segs-h b{font:800 14px/1 var(--fl);letter-spacing:.04em;color:var(--w)}
+.segs-r{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px;height:10px}
+.segs-r.thin{gap:2px;height:9px}
+.segs-r i{position:relative;border-radius:3px;background:rgba(255,255,255,.09);overflow:hidden}
+.segs-r.thin i{border-radius:2px}
+.segs-r i::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,#ff2a2a,var(--red));transform:scaleX(var(--f,0));transform-origin:left;border-radius:inherit}
+[dir=rtl] .segs-r i::after{transform-origin:right}
+.segs-r i.on{box-shadow:0 0 8px var(--glow)}
+.segs.go i.on::after,.segs.go i.part::after,.segs-r i.new::after{animation:segIn .55s var(--e) both;animation-delay:var(--d,0ms)}
+.segs.go i.on,.segs-r i.new{animation:segGlow .55s var(--e) both;animation-delay:var(--d,0ms)}
+.segs .segs-r i.new{animation:segPop 1.1s var(--e) both;animation-delay:var(--d,0ms)}
+.segs-r i.nx{box-shadow:inset 0 0 0 1px rgba(225,6,6,.7);animation:segNx 1.8s ease-in-out infinite}
+@keyframes segIn{from{transform:scaleX(0)}}
+@keyframes segGlow{from{box-shadow:0 0 0 transparent}}
+@keyframes segPop{0%{box-shadow:0 0 0 transparent}45%{box-shadow:0 0 0 2px rgba(255,255,255,.55),0 0 22px var(--red)}100%{box-shadow:0 0 8px var(--glow)}}
+@keyframes segNx{50%{box-shadow:inset 0 0 0 1px rgba(225,6,6,.18)}}
 
 /* status chip */
 .st{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:99px;font:700 11px/1 var(--fl);letter-spacing:.14em;text-transform:uppercase;background:var(--s3);color:var(--soft)}

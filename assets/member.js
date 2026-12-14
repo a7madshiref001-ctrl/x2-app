@@ -367,7 +367,7 @@ const draw = anim => {
   clearInterval(qrT); const v = N.$('#view'); if (!v || !me) return;
   me = R.mem(me.id) || me;
   v.onclick = null; v.oninput = null;
-  VIEWS[tab](v);
+  homeAnim = !!anim; VIEWS[tab](v); homeAnim = false;
   if (anim) { v.classList.remove('enter'); void v.offsetWidth; v.classList.add('enter'); }
 };
 const refresh = () => { if (!me) return; me = R.mem(me.id) || me; if (pages.length) pages[pages.length - 1].draw(); else draw(); };
@@ -443,21 +443,64 @@ const liveCard = () => {
       ${tip ? h`<div class="small soft" style="margin-top:12px">${tip}</div>` : ''}</div>` : ''}</section>`;
 };
 
+/* plan progress on the entry card: the bar is split into one cell per session, and each visit lights the next one.
+   Plans by time get one cell per day (one per month on plans longer than 45 days). */
+const planBar = (st, anim) => {
+  const sub = st.sub;
+  if (!sub || !st.left || !['active', 'expiring', 'used', 'future'].includes(st.k)) return '';
+  const fut = st.k === 'future', D = N.diffD(sub.s, sub.e) + 1;
+  let n, done, cap;
+  if (sub.n != null) {
+    n = Math.max(1, sub.n); done = fut ? 0 : Math.min(n, sub.u || 0);
+    cap = [L('Sessions done', 'الحصص اللي خلصت'), done + '/' + n];
+  } else {
+    const gone = fut ? 0 : Math.max(0, Math.min(D, D - st.left.days));
+    if (D <= 45) { n = D; done = gone; } else { n = Math.max(2, Math.round(D / 30)); done = gone / D * n; }
+    cap = [L('Days gone', 'الأيام اللي عدّت'), gone + '/' + D];
+  }
+  /* cells lit since the member last saw the card pop in, one after the other */
+  const k = 'x2.seg.' + me.id + '.' + sub.id, whole = Math.floor(done + 1e-9);
+  let seen = whole; try { const x = localStorage.getItem(k); if (x != null) seen = Math.min(+x || 0, whole); localStorage.setItem(k, whole); } catch (e) { }
+  const step = Math.min(70, 650 / Math.max(1, Math.ceil(done))), base = 220;
+  const cells = [...Array(n).keys()].map(i => {
+    const f = Math.max(0, Math.min(1, done - i)), fresh = sub.n != null && i >= seen && i < whole;
+    const cls = (f >= 1 ? 'on' : f > 0 ? 'part' : '') + (fresh ? ' new' : '') + (sub.n != null && !fut && st.k !== 'used' && i === whole ? ' nx' : '');
+    const d = fresh && !anim ? base + (i - seen) * 160 : base + i * step;
+    return raw(`<i class="${cls}" style="--f:${f.toFixed(3)};--d:${Math.round(d)}ms"></i>`);
+  });
+  return h`<div class="segs ${anim ? 'go' : ''}" role="img" aria-label="${cap[0]}: ${cap[1]}"><div class="segs-h"><span>${cap[0]}</span><b class="num">${cap[1]}</b></div><div class="segs-r ${n > 20 ? 'thin' : ''}">${cells}</div></div>`;
+};
+
+/* visits: this month, weeks in a row, all time, and the last 12 weeks — on Home and in My progress */
+const visitsOf = () => {
+  const ins = R.insOf(me).filter(x => !x.v);
+  const mo = N.parse(N.today().slice(0, 8) + '01'), thisMo = ins.filter(x => x.t >= mo).length;
+  let streak = 0; for (let w = 0; w < 52; w++) { const a = N.bdStart() - (w + 1) * 7 * N.DAY + N.DAY, b2 = N.bdStart() - w * 7 * N.DAY + N.DAY; if (ins.some(x => x.t >= a && x.t < b2)) streak++; else break; }
+  const weeks = 12, end = N.parse(N.today()), start = end - (weeks * 7 - 1) * N.DAY, by = new Set(ins.map(x => N.today(x.t)));
+  const cells = []; for (let t = start; t <= end; t += N.DAY) cells.push(h`<i class="${by.has(N.dk(t)) ? 'on' : ''}"></i>`);
+  return { thisMo, streak, total: ins.length, cells, by, inDays: [...by].filter(k => N.parse(k) >= start).length };
+};
+const visitStats = a => h`<div class="stats">${[[a.thisMo, L('Visits this month', 'زيارات الشهر ده')], [a.streak, a.streak === 1 ? L('Week streak', 'أسبوع مستمر') : L('Weeks in a row', 'أسابيع ورا بعض')], [a.total, L('Total visits', 'كل الزيارات')]].map(x => h`<div class="stat"><b class="num">${x[0]}</b><span>${x[1]}</span></div>`)}</div>`;
+const visitHeat = a => h`<div class="card" style="margin-top:12px"><div class="row"><span class="lbl grow">${L('Last 12 weeks', 'آخر 12 أسبوع')}</span><span class="tiny mute">${a.by.size ? L(pl(a.inDays, 'day') + ' in', pl(a.inDays, 'day') + ' حضور') : ''}</span></div><div class="heat">${a.cells}</div></div>`;
+
+let homeAnim = false;
 const home = v => {
   const st = R.status(me), sub = st.sub, p = sub && R.plan(sub.p);
   const total = sub ? (sub.n != null ? sub.n : N.diffD(sub.s, sub.e) + 1) : 0;
   const left = sub && st.left ? (sub.n != null ? Math.max(0, st.left.sess) : Math.max(0, st.left.days)) : 0;
   const unit = sub && sub.n != null ? L(left === 1 ? 'visit left' : 'visits left', left >= 3 && left <= 10 ? 'زيارات فاضلة' : 'زيارة فاضلة') : L(left === 1 ? 'day left' : 'days left', left >= 3 && left <= 10 ? 'أيام فاضلة' : 'يوم فاضل');
   const hr = new Date().getHours(), greet = hr >= 5 && hr < 12 ? L('Good morning', 'صباح الخير') : hr >= 12 && hr < 17 ? L('Good afternoon', 'نهارك سعيد') : L('Good evening', 'مساء الخير');
-  const nb = nextBk(), np = nextPt(), un = unread(), al = alerts();
+  const nb = nextBk(), np = nextPt(), un = unread(), al = alerts(), va = visitsOf();
   N.set(v, h`<div class="top"><div class="grow hello"><div class="eb">${greet}</div><h1 class="h1"><bdi>${first(me.name)}</bdi></h1></div>${langSw()}<button class="ib" data-act="notifs" aria-label="${L('Notifications', 'الإشعارات')}">${ic('bell')}${un ? h`<i class="dot"></i>` : ''}</button></div>
     <section class="pass"><div class="pass-top"><img src="${IMG}mark-160.webp" alt="X2">${stChip(st)}</div>
       <div class="pass-mid"><button class="qr" data-act="qr" aria-label="${L('Show my entry code', 'اعرض كود الدخول')}"><div id="qr"></div><div class="qr-bar"><i id="qrbar"></i></div></button>
         <div class="pass-info grow"><div class="lbl">${planN(p)}</div>${sub && !['none', 'expired', 'used'].includes(st.k) ? h`<b class="big num">${left}</b><div class="small soft">${unit}${total ? h` <span class="mute">${L('of', 'من')} ${total}</span>` : ''}</div><div class="tiny mute" style="margin-top:4px">${st.k === 'future' ? L('Starts ', 'بيبدأ ') + fDate(sub.s) : L('Until ', 'لحد ') + fDate(sub.e, true)}</div>` : h`<b class="big">—</b><div class="small soft">${stN(st)}</div>`}</div></div>
+      ${planBar(st, homeAnim)}
       <div class="pass-foot"><span class="num">#${me.no}</span><span>${floorN(me)}</span><button class="pass-renew" data-act="renew"><span>${st.k === 'none' ? L('Get a plan', 'اختار باقة') : L('Renew', 'جدّد')}</span>${chev}</button></div></section>
     ${al.length ? h`<div class="stack" style="margin-top:12px">${al.map(alertRow)}</div>` : ''}
     ${nb || np ? h`<div class="sec"><div class="sec-h"><span class="lbl">${L('Up next', 'الجاي')}</span></div><div class="list">${nb ? row({ i: 'calendar', t: clsN(R.cls(nb.sl.c)) + (nb.x.st === 'wait' ? L(' · waitlist', ' · انتظار') : ''), s: rel(nb.x.d) + comma() + fMin(nb.sl.tm) + ' · ' + L(nb.sl.dur + ' min', nb.sl.dur + ' دقيقة'), act: 'mybk' }) : ''}${np ? row({ i: 'award', t: L('Personal training', 'برايفت'), s: fWhen(np.at) + ' · ' + coachN(np.coach), act: 'coach' }) : ''}</div></div>` : ''}
-    <div class="sec">${liveCard()}</div>`);
+    <div class="sec">${liveCard()}</div>
+    <div class="sec"><div class="sec-h"><span class="lbl">${L('My progress', 'تقدّمي')}</span><button class="more" data-act="progress">${L('See all', 'الكل')}${chev}</button></div>${visitStats(va)}${visitHeat(va)}</div>`);
   paintQr();
 };
 const paintQr = () => {
@@ -655,19 +698,15 @@ const spark = (pts) => {
 };
 /* lives in Account as its own page, not a tab */
 const progressPage = () => openPage(L('My progress', 'تقدّمي'), v => {
-  const ins = R.insOf(me).filter(x => !x.v);
-  const mo = N.parse(N.today().slice(0, 8) + '01'), thisMo = ins.filter(x => x.t >= mo).length;
-  let streak = 0; for (let w = 0; w < 52; w++) { const a = N.bdStart() - (w + 1) * 7 * N.DAY + N.DAY, b2 = N.bdStart() - w * 7 * N.DAY + N.DAY; if (ins.some(x => x.t >= a && x.t < b2)) streak++; else break; }
+  const va = visitsOf();
   const ms = S().meas.filter(x => x.m === me.id && x.w).sort(N.by('at'));
   const body = S().meas.filter(x => x.m === me.id && x.fat).sort(N.by('at')).pop();
-  const weeks = 12, end = N.parse(N.today()), start = end - (weeks * 7 - 1) * N.DAY, by = new Set(ins.map(x => N.today(x.t)));
-  const cells = []; for (let t = start; t <= end; t += N.DAY) cells.push(h`<i class="${by.has(N.dk(t)) ? 'on' : ''}"></i>`);
   const best = new Map();
   (S().wlogs || []).filter(x => x.m === me.id).forEach(l => l.ex.forEach(x => x.sets.forEach(s => { if (s.ok && +s.w > 0) { const c = best.get(x.n); if (!c || +s.w > c.w || (+s.w === c.w && +s.r > c.r)) best.set(x.n, { w: +s.w, r: s.r, at: l.at }); } })));
   const pbs = [...best.entries()].sort((a, b) => b[1].w - a[1].w).slice(0, 6);
-  const lw = ms[ms.length - 1], fw = ms[0], inDays = [...by].filter(k => N.parse(k) >= start).length;
-  N.set(v, h`<div class="stats">${[[thisMo, L('Visits this month', 'زيارات الشهر ده')], [streak, streak === 1 ? L('Week streak', 'أسبوع مستمر') : L('Weeks in a row', 'أسابيع ورا بعض')], [ins.length, L('Total visits', 'كل الزيارات')]].map(x => h`<div class="stat"><b class="num">${x[0]}</b><span>${x[1]}</span></div>`)}</div>
-    <div class="card" style="margin-top:12px"><div class="row"><span class="lbl grow">${L('Last 12 weeks', 'آخر 12 أسبوع')}</span><span class="tiny mute">${by.size ? L(pl(inDays, 'day') + ' in', pl(inDays, 'day') + ' حضور') : ''}</span></div><div class="heat">${cells}</div></div>
+  const lw = ms[ms.length - 1], fw = ms[0];
+  N.set(v, h`${visitStats(va)}
+    ${visitHeat(va)}
     <div class="card" style="margin-top:12px"><div class="row"><div class="grow"><div class="lbl">${L('Weight', 'الوزن')}</div>${lw ? h`<div class="h2 num" style="margin-top:8px">${lw.w} <span class="small mute">${kg()}</span></div>` : ''}</div>${lw && fw && lw !== fw ? h`<span class="tag ${lw.w <= fw.w ? 'ok' : 'warn'}"><bdi dir="ltr">${(lw.w - fw.w > 0 ? '+' : '') + (lw.w - fw.w).toFixed(1)}</bdi>&nbsp;${kg()}</span>` : ''}<button class="btn sm line" data-act="logw">${L('Log', 'سجّل')}</button></div>${ms.length > 1 ? spark(ms.slice(-10).map(x => ({ y: x.w }))) : h`<p class="small mute" style="margin-top:10px">${ms.length ? L('Log again next week to see your trend.', 'سجّل تاني الأسبوع الجاي عشان تشوف الفرق.') : L('Log your weight to track it here.', 'سجّل وزنك عشان تتابعه هنا.')}</p>`}</div>
     ${body ? h`<div class="card" style="margin-top:12px"><div class="row"><span class="lbl grow">${L('Body check', 'قياسات الجسم')}</span><span class="tiny mute">${fDate(body.at)}</span></div><div class="kv">${body.fat ? h`<div><b class="num">${body.fat}%</b><span>${L('Body fat', 'نسبة الدهون')}</span></div>` : ''}${body.mus ? h`<div><b class="num">${body.mus}</b><span>${L('Muscle, kg', 'العضل، كيلو')}</span></div>` : ''}${body.waist ? h`<div><b class="num">${body.waist}</b><span>${L('Waist, cm', 'الوسط، سم')}</span></div>` : ''}</div></div>` : ''}
     <div class="sec"><div class="sec-h"><span class="lbl">${L('Personal bests', 'أحسن أرقامك')}</span></div>${pbs.length ? h`<div class="list">${pbs.map(([n, b]) => h`<div class="li"><span class="li-i">${ic('award', 's')}</span><div class="grow"><div class="t1">${exN(n)}</div><div class="t2">${fDate(b.at)}</div></div><span class="v num">${b.w} ${kg()} × ${b.r}</span></div>`)}</div>` : h`<div class="card">${empty('award', L('No bests yet', 'لسه مفيش أرقام'), L('Log your sets in Train and your best lifts show up here.', 'سجّل مجموعاتك في التمرين وأحسن أوزانك هتظهر هنا.'))}</div>`}</div>
