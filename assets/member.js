@@ -26,6 +26,7 @@ const cloudErr = e => {
   if (/too many/i.test(m)) return L('Too many tries. Try again in a few minutes.', 'محاولات كتير. جرّب بعد شوية.');
   if (/phone exists/i.test(m)) return L('This number already has an account. Sign in, or ask reception for an app code.', 'الرقم ده عليه حساب بالفعل. سجّل دخول، أو اطلب كود الأبلكيشن من الاستقبال.');
   if (/password too short/i.test(m)) return L('Use a password of at least 6 characters.', 'الباسورد 6 حروف أو أرقام على الأقل.');
+  if (/weak password/i.test(m)) return L('That password is too easy to guess (like 123456 or your mobile number). Choose another.', 'الباسورد ده سهل يتخمّن (زي 123456 أو رقم موبايلك). اختار غيره.');
   return L('Something went wrong. Try again.', 'حصلت مشكلة. جرّب تاني.');
 };
 const applyPrefs = () => {

@@ -3,6 +3,12 @@
 'use strict';
 const N = window.N = window.N || {};
 N.VER = '1.0.0';
+/* never run inside another site's frame (clickjacking): GitHub Pages cannot send frame-ancestors, so the page refuses itself */
+if (window.top !== window.self) {
+  document.documentElement.style.display = 'none';
+  try { window.top.location.replace(window.location.href); } catch (e) { }
+  throw new Error('X2 pages cannot run inside a frame');
+}
 N.$ = (s, r = document) => r.querySelector(s);
 N.$$ = (s, r = document) => [...r.querySelectorAll(s)];
 

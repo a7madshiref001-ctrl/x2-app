@@ -34,9 +34,19 @@ class MainActivity : ComponentActivity() {
     private fun ours(u: Uri): Boolean =
         u.scheme == "https" && u.host == BuildConfig.APP_HOST && (u.path ?: "").startsWith(BuildConfig.APP_PATH)
 
+    /** Only ordinary links leave the app (web, WhatsApp, phone, maps). An intent: link may only name a package,
+     *  never a component inside this or another app, so no page can open a screen it should not. */
     private fun openOutside(u: Uri) {
         try {
-            val i = if (u.scheme == "intent") Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, u)
+            val i = when (u.scheme) {
+                "intent" -> Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME).apply {
+                    component = null
+                    selector = null
+                    flags = 0
+                }
+                "https", "http", "tel", "mailto", "whatsapp", "geo", "market" -> Intent(Intent.ACTION_VIEW, u)
+                else -> return
+            }
             i.addCategory(Intent.CATEGORY_BROWSABLE)
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(i)
@@ -139,7 +149,10 @@ button{border:0;border-radius:14px;background:#E10606;color:#fff;font-size:16px;
         /** The new APK opens in the phone's browser, which downloads it; tapping the file installs it over this one. */
         @JavascriptInterface
         fun download(url: String) {
-            runOnUiThread { openOutside(Uri.parse(url)) }
+            val u = Uri.parse(url)
+            // only X2's own releases on GitHub
+            if (u.scheme != "https" || u.host != "github.com" || !(u.path ?: "").startsWith("/a7madshiref001-ctrl/x2-app/releases/")) return
+            runOnUiThread { openOutside(u) }
         }
 
         @JavascriptInterface

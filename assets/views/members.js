@@ -187,7 +187,7 @@ N.views.member = {
       if (t.closest('[data-appcode]')) {
         N.cloud.makeAppCode(m).then(code => N.modal({ body: h`<div class="pad-l" style="text-align:center"><div class="lbl">App code <small>كود تفعيل الأبلكيشن</small></div>
           <div class="en" style="font:800 44px/1.1 CG;letter-spacing:.18em;margin:14px 0 6px;direction:ltr">${code.slice(0, 3)} ${code.slice(3)}</div>
-          <p class="small mut2" style="max-width:340px;margin:0 auto">قول الكود لـ${m.name.split(' ')[0]} أو ابعتهوله. يفتح أبلكيشن X2 ويختار «أول مرة؟ ادخل بالكود»، ويكتب رقمه ${N.phone(m)} والكود ده، ويختار باسورد. الكود شغال 3 أيام ومرة واحدة بس.${m.app ? ' الكود الجديد بيخلّيه يختار باسورد جديد.' : ''}</p>
+          <p class="small mut2" style="max-width:340px;margin:0 auto">قول الكود لـ${m.name.split(' ')[0]} أو ابعتهوله. يفتح أبلكيشن X2 ويختار «أول مرة؟ ادخل بالكود»، ويكتب رقمه ${N.phone(m)} والكود ده، ويختار باسورد. الكود شغال 24 ساعة ومرة واحدة بس.${m.app ? ' الكود الجديد بيخلّيه يختار باسورد جديد.' : ''}</p>
           <button class="btn pri" data-close style="margin-top:16px">تمام</button></div>` })).then(md => { if (md && md.el) md.el.onclick = e => { if (e.target.closest('[data-close]')) md.close(); }; N.render(); });
         return;
       }

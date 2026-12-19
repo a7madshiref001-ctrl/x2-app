@@ -305,6 +305,37 @@ R.quote = ({ plan, m, promo, disc = 0, discPct = false, regFee, extra = [] }) =>
   return { lines, sub, promo: pr, prAmt, disc: d, tot, pct, discPct: sub ? Math.round(d / sub * 100) : 0 };
 };
 
+/* an order sent from the member app is checked against today's prices before reception confirms it:
+   the phone builds the order, so a changed price, total, plan or discount must never reach R.sell */
+R.checkAppOrder = (o, m) => {
+  const bad = why => ({ ok: false, why });
+  const num = x => typeof x === 'number' && isFinite(x) && x >= 0;
+  if (!o || !Array.isArray(o.lines) || !o.lines.length || o.lines.length > 3) return bad('الطلب ناقص');
+  if (o.upgrade || o.promo || o.prAmt || o.disc) return bad('الطلب فيه خصم أو ترقية، ودول مش بيتعملوا من الأبلكيشن');
+  if (!['plan', 'pt', 'due'].includes(o.kind)) return bad('نوع الطلب مش معروف');
+  let tot = 0, main = 0;
+  for (const l of o.lines) {
+    if (!l || !num(l.t) || (l.q != null && l.q !== 1)) return bad('سطر في الطلب مش مظبوط');
+    if (o.kind === 'due') {
+      if (l.k !== 'due' || o.lines.length !== 1) return bad('طلب سداد المتأخر فيه حاجات تانية');
+      const due = m ? R.balance(m).due : 0;
+      if (l.t > due + 0.5) return bad('المبلغ ' + N.mt(l.t) + ' أكبر من المتأخر عليه (' + N.mt(due) + ')');
+    } else if (['sub', 'pt', 'cls'].includes(l.k)) {
+      const p = R.plan(l.ref); main++;
+      if (!p || p.on === false) return bad('الباقة اللي في الطلب مش موجودة أو متوقفة');
+      if (l.k !== (p.k === 'pt' ? 'pt' : p.k === 'cls' ? 'cls' : 'sub')) return bad('نوع الباقة في الطلب مش مطابق');
+      if (Math.round(l.t) !== Math.round(p.price)) return bad('سعر ' + p.ar + ' في الطلب ' + N.mt(l.t) + '، والسعر الحالي ' + N.mt(p.price));
+      if (l.coach) { const c = R.user(l.coach); if (!c || c.role !== 'coach') return bad('الكابتن اللي في الطلب مش موجود'); }
+    } else if (l.k === 'fee') {
+      if (Math.round(l.t) !== Math.round(S().settings.rules.regFee || 0)) return bad('رسوم التسجيل في الطلب مش مطابقة');
+    } else return bad('الطلب فيه حاجة مش بتتباع من الأبلكيشن');
+    tot += l.t;
+  }
+  if (o.kind !== 'due' && main !== 1) return bad('الطلب لازم يكون باقة واحدة');
+  if (!num(o.tot) || tot <= 0 || Math.round(o.tot) !== Math.round(tot)) return bad('الإجمالي ' + N.mt(o.tot) + ' مش مطابق للأسعار (' + N.mt(tot) + ')');
+  return { ok: true, tot };
+};
+
 /* the one place money comes in */
 R.sell = o => N.tx(s => {
   const dk = N.today();

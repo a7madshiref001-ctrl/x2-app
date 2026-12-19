@@ -179,6 +179,19 @@ N.pinPad = (root, o) => {
   return api;
 };
 const fails = {};
+/* PINs everyone knows (the demo's, 0000, 1234...). On the real gym nobody keeps one: they must pick a new PIN right after signing in. */
+N.weakPin = p => /^(\d)\1{3}$/.test(p) || '0123456789'.includes(p) || '9876543210'.includes(p) || ['6001', '6006', '1212', '2580', '1122', '1004', '2000', '2026'].includes(p);
+N.forcePin = async u => {
+  for (;;) {
+    const p1 = await N.ask({ title: 'Choose a new PIN', text: u.name + ' · الـ PIN ده سهل أو بتاع الديمو، وأي حد ممكن يعرفه. اختار PIN جديد من 4 أرقام دلوقتي.', label: '4 أرقام', type: 'password', ok: 'حفظ' });
+    if (!p1 || !/^\d{4}$/.test(p1) || N.weakPin(p1)) { N.toast(p1 ? 'اختار 4 أرقام مش سهلة (مش 1234 ولا رقم متكرر)' : 'لازم تختار PIN جديد قبل ما تكمّل', 'bad'); continue; }
+    const p2 = await N.ask({ title: 'Repeat the PIN', text: 'اكتب الـ PIN الجديد تاني للتأكيد', label: '4 أرقام', type: 'password', ok: 'تأكيد' });
+    if (p2 !== p1) { N.toast('الرقمين مش زي بعض. جرّب تاني', 'bad'); continue; }
+    const rec = await N.crypto.hashPin(p1);
+    N.tx(s => { const x = s.users.find(y => y.id === u.id); if (x) x.pin = rec; N.audit.add(s, 'staff.pin', 'user', u.id, u.name + ' · غيّر PIN سهل بعد الدخول'); });
+    N.toast('الـ PIN اتغيّر', 'ok'); return;
+  }
+};
 N.verifyPin = async (u, pin, ctx) => {
   const rules = ST.S.settings.rules, f = fails[u.id] || (fails[u.id] = { n: 0, until: 0 });
   if (Date.now() < f.until) return { err: 'اتقفل ' + Math.ceil((f.until - Date.now()) / 1000) + ' ثانية بعد محاولات غلط' };
@@ -398,6 +411,7 @@ N.lockScreen = (pre) => {
       pad.off();
       el.style.transition = 'opacity .35s'; el.style.opacity = '0';
       setTimeout(() => el.remove(), 360);
+      if (!N.isDemo() && N.weakPin(pin)) setTimeout(() => N.forcePin(sel), 420);
       if (!prev || prev.id !== sel.id) { N.shell(); N.go(N.home(), true); } else { N.shell(); N.render(); }
     }
   });

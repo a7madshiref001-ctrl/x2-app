@@ -8,7 +8,8 @@ Full system for **X2 GYM** in Beni Suef: men's floor upstairs, ladies' floor on 
 - `member.html` — member app, kept to the essentials (rotating QR entry card, plan status, renew and pay, classes, workout from the coach, progress)
 - `gate.html` — check-in screen for each floor entrance (paired with a manager PIN)
 
-Demo PINs: owner `1234` · manager `1111` · men's reception `2222` · ladies' reception `3333` · coach `6001` · ladies' coach `6006`.
+Demo PINs (the public demo only): owner `1234` · manager `1111` · men's reception `2222` · ladies' reception `3333` · coach `6001` · ladies' coach `6006`.
+On the real gym these PINs do not survive: anyone who signs in with an easy or demo PIN must choose a new one on the spot, and easy PINs are refused.
 
 Ladies' privacy: women's photos and medical notes are shown only to female staff and the owner.
 

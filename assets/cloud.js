@@ -508,13 +508,15 @@ async function reloadMember() {
   CL.kind = r.kind; CL.mid = r.mid;
   return r;
 }
-CL.memberSignIn = (phone, pass) => paused(async () => { await rpc('x2_member_login', { p_phone: phone, p_pass: pass }); return reloadMember(); });
-CL.memberActivate = (phone, code, pass) => paused(async () => { await rpc('x2_member_claim', { p_phone: phone, p_code: code, p_pass: pass }); return reloadMember(); });
+/* a wrong password or code comes back as an answer (null, or { err }), not an error, so the server can count every try */
+const must = (r, why) => { if (r == null) throw new Error(why); if (r && r.err) throw new Error(r.err); return r; };
+CL.memberSignIn = (phone, pass) => paused(async () => { must(await rpc('x2_member_login', { p_phone: phone, p_pass: pass }), 'wrong phone or password'); return reloadMember(); });
+CL.memberActivate = (phone, code, pass) => paused(async () => { must(await rpc('x2_member_claim', { p_phone: phone, p_code: code, p_pass: pass }), 'wrong code'); return reloadMember(); });
 /* the one sign-in screen of the X2 app: a member stays, a coach is sent on to the coach pages (this page stops syncing) */
 const memberOrCoach = r => { if (r.kind === 'coach') { leader = false; return r; } return reloadMember(); };
-CL.appSignIn = (phone, pass) => paused(async () => memberOrCoach(await rpc('x2_app_login', { p_phone: phone, p_pass: pass })));
-CL.appActivate = (phone, code, pass) => paused(async () => memberOrCoach(await rpc('x2_app_claim', { p_phone: phone, p_code: code, p_pass: pass })));
-CL.memberJoin = (p, pass) => paused(async () => { await rpc('x2_member_join', { p, p_pass: pass }); return reloadMember(); });
+CL.appSignIn = (phone, pass) => paused(async () => memberOrCoach(must(await rpc('x2_app_login', { p_phone: phone, p_pass: pass }), 'wrong phone or password')));
+CL.appActivate = (phone, code, pass) => paused(async () => memberOrCoach(must(await rpc('x2_app_claim', { p_phone: phone, p_code: code, p_pass: pass }), 'wrong code')));
+CL.memberJoin = (p, pass) => paused(async () => { must(await rpc('x2_member_join', { p, p_pass: pass }), 'join failed'); return reloadMember(); });
 /* what the phone has not sent yet goes up first, then the link to this member or coach is dropped */
 CL.memberSignOut = () => paused(async () => {
   try { const out = scan(); if (out.length) await push(out); } catch (e) { }
@@ -558,11 +560,12 @@ function coachGap() {
   lastGap = sig; return true;
 }
 
-/* reception hands a member a one-time code for the app; only its hash is stored */
+/* reception hands a member a one-time code for the app; only its hash is stored. It also resets a forgotten password, so it lasts one day. */
+const CODE_LIFE = N.DAY;
 CL.makeAppCode = async m => {
   const code = String(100000 + (N.crypto.rand(4).reduce((a, b) => a * 256 + b, 0) % 900000));
   const hsh = await N.crypto.sha(m.id + '|' + code);
-  N.tx(s => { const x = s.members.find(y => y.id === m.id); if (x) x.act = { h: hsh, exp: N.now() + 3 * N.DAY }; N.audit.add(s, 'member.appcode', 'member', m.id, (x || m).name + ' · كود تفعيل الأبلكيشن'); });
+  N.tx(s => { const x = s.members.find(y => y.id === m.id); if (x) x.act = { h: hsh, exp: N.now() + CODE_LIFE }; N.audit.add(s, 'member.appcode', 'member', m.id, (x || m).name + ' · كود تفعيل الأبلكيشن'); });
   soon(50);
   return code;
 };
@@ -570,7 +573,7 @@ CL.makeAppCode = async m => {
 CL.makeCoachCode = async (u, ph) => {
   const code = String(100000 + (N.crypto.rand(4).reduce((a, b) => a * 256 + b, 0) % 900000));
   const hsh = await N.crypto.sha(u.id + '|' + code);
-  N.tx(s => { const x = s.users.find(y => y.id === u.id); if (!x) return; if (ph) x.ph = ph; x.act = { h: hsh, exp: N.now() + 3 * N.DAY }; N.audit.add(s, 'staff.appcode', 'user', u.id, x.name + ' · كود أبلكيشن الكابتن'); });
+  N.tx(s => { const x = s.users.find(y => y.id === u.id); if (!x) return; if (ph) x.ph = ph; x.act = { h: hsh, exp: N.now() + CODE_LIFE }; N.audit.add(s, 'staff.appcode', 'user', u.id, x.name + ' · كود أبلكيشن الكابتن'); });
   soon(50);
   return code;
 };
