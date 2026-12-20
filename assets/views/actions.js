@@ -13,58 +13,96 @@ N.needShift = async () => {
   return true;
 };
 
-/* ---------- payment panel ---------- */
+/* ---------- payment panel: one method, or as many as it takes ---------- */
 N.payPanel = (host, total) => {
-  const st = { mt: 'cash', a: total(), split: false, mt2: 'insta', recv: '', dd: N.addD(N.today(), 7), touched: false };
   const M = R.METHODS;
-  const draw = () => {
-    const tot = total(); if (!st.touched) st.a = tot;
-    const a2 = st.split ? Math.max(0, tot - st.a) : 0;
-    const paid = Math.min(tot, (+st.a || 0) + a2), due = Math.max(0, tot - paid);
-    const change = st.mt === 'cash' && st.recv ? (+st.recv - (+st.a || 0)) : null;
-    N.set(host, h`<div class="lbl" style="margin-bottom:8px">Payment <small>طريقة الدفع</small></div>
-      <div class="paym">${Object.entries(M).map(([k, v]) => h`<button type="button" class="pm ${st.mt === k ? 'on' : ''}" data-mt="${k}">${ic(v[2])}<span>${v[1]}</span></button>`)}</div>
-      <div class="fgrid" style="margin-top:12px">
-        <div class="field"><label>${st.split ? 'بـ' + M[st.mt][1] : 'المدفوع دلوقتي'} <small>ج.م</small></label><input class="inp num" data-a inputmode="numeric" value="${st.a}" data-live="1"></div>
-        ${st.mt === 'cash' && !st.split ? h`<div class="field"><label>استلمت كام؟ <small>عشان الباقي</small></label><input class="inp num" data-recv inputmode="numeric" value="${st.recv}" placeholder="${tot}" data-live="1"><div class="hint" data-chg>${change != null ? (change >= 0 ? 'رجّع للعميل ' + N.mt(change) : 'ناقص ' + N.mt(-change)) : ''}</div></div>` : ''}
-        ${st.split ? h`<div class="field"><label>والباقي بـ</label><select class="inp" data-mt2>${Object.entries(M).filter(([k]) => k !== st.mt).map(([k, v]) => h`<option value="${k}" ${st.mt2 === k ? N.raw('selected') : ''}>${v[1]} · ${N.mt(a2)}</option>`)}</select></div>` : ''}
-      </div>
-      <div class="row w" style="margin-top:10px"><label class="row small b" style="gap:8px;cursor:pointer"><span class="sw"><input type="checkbox" data-split ${st.split ? N.raw('checked') : ''}><span></span></span>ادفع بطريقتين</label></div>
-      ${due > 0 ? h`<div class="banner warn" style="margin:12px 0 0">${ic('alert')}<span>الباقي <b class="num">${N.fmt(due)}</b> هيتسجّل متأخرات على العضو</span><input class="inp" type="date" data-dd value="${st.dd}" style="max-width:170px;min-height:36px;margin-inline-start:auto"></div>` : ''}`);
-    const ai = host.querySelector('[data-a]');
-    ai.oninput = () => { st.a = Math.max(0, +ai.value.replace(/\D/g, '') || 0); st.touched = true; softRedraw(); };
-    const ri = host.querySelector('[data-recv]'); if (ri) ri.oninput = () => { st.recv = ri.value.replace(/\D/g, ''); const c = +st.recv - (+st.a || 0); host.querySelector('[data-chg]').textContent = st.recv ? (c >= 0 ? 'رجّع للعميل ' + N.mt(c) : 'ناقص ' + N.mt(-c)) : ''; };
-    const m2 = host.querySelector('[data-mt2]'); if (m2) m2.onchange = () => { st.mt2 = m2.value; };
-    host.querySelector('[data-split]').onchange = e => { st.split = e.target.checked; if (st.split) { st.a = Math.round(total() / 2); st.touched = true; if (st.mt2 === st.mt) st.mt2 = st.mt === 'cash' ? 'insta' : 'cash'; } else { st.touched = false; } draw(); };
-    const dd = host.querySelector('[data-dd]'); if (dd) dd.onchange = () => { st.dd = dd.value; };
+  const st = { rows: [{ mt: 'cash', a: 0, t: false }], recv: '', dd: N.addD(N.today(), 7) };
+  /* what each row really pays: typed amounts first (never past the total), the first untouched row takes what is left */
+  const amounts = () => {
+    let left = total();
+    const out = st.rows.map(r => { if (!r.t) return 0; const a = Math.min(+r.a || 0, left); left -= a; return a; });
+    const auto = st.rows.findIndex(r => !r.t); if (auto >= 0) out[auto] = left;
+    return out;
   };
-  let rt; const softRedraw = () => { clearTimeout(rt); rt = setTimeout(() => { const f = document.activeElement === host.querySelector('[data-a]'); const pos = f ? host.querySelector('[data-a]').selectionStart : null; draw(); if (f) { const i = host.querySelector('[data-a]'); i.focus(); try { i.setSelectionRange(pos, pos); } catch (e) { } } }, 350); };
-  host.onclick = e => { const b = e.target.closest('[data-mt]'); if (!b) return; st.mt = b.dataset.mt; if (st.mt2 === st.mt) st.mt2 = st.mt === 'cash' ? 'insta' : 'cash'; draw(); };
+  const opts = sel => Object.entries(M).map(([k, v]) => h`<option value="${k}" ${sel === k ? N.raw('selected') : ''}>${v[1]}</option>`);
+  const paint = () => {
+    const am = amounts(), tot = total();
+    host.querySelectorAll('[data-a]').forEach(i => { const n = +i.dataset.a; if (document.activeElement !== i || String(am[n]) !== String(+i.value || 0)) i.value = am[n] || ''; });
+    const due = Math.max(0, tot - N.sum(am)), box = host.querySelector('[data-due]');
+    box.hidden = !due; box.querySelector('b').textContent = N.fmt(due);
+    const chg = host.querySelector('[data-chg]');
+    if (chg) { const c = +st.recv - am[st.rows.findIndex(r => r.mt === 'cash')]; chg.textContent = st.recv ? (c >= 0 ? 'رجّع للعميل ' + N.mt(c) : 'ناقص ' + N.mt(-c)) : ''; }
+  };
+  const draw = () => {
+    const one = st.rows.length === 1, cash = st.rows.filter(r => r.mt === 'cash').length === 1;
+    N.set(host, h`<div class="lbl" style="margin-bottom:8px">Payment <small>طريقة الدفع</small></div>
+      ${one ? h`<div class="paym">${Object.entries(M).map(([k, v]) => h`<button type="button" class="pm ${st.rows[0].mt === k ? 'on' : ''}" data-mt="${k}">${ic(v[2])}<span>${v[1]}</span></button>`)}</div>
+        <div class="field" style="margin-top:12px"><label>المدفوع دلوقتي <small>ج.م</small></label><input class="inp num" data-a="0" inputmode="numeric" placeholder="0" data-live="1"></div>`
+      : st.rows.map((r, i) => h`<div class="payrow"><select class="inp" data-sel="${i}">${opts(r.mt)}</select><input class="inp num" data-a="${i}" inputmode="numeric" placeholder="0" data-live="1"><button type="button" class="btn ghost icon" data-del="${i}" aria-label="شيل طريقة الدفع دي">${ic('x', 's')}</button></div>`)}
+      <button type="button" class="btn payadd" data-add ${st.rows.length >= Object.keys(M).length ? N.raw('disabled') : ''}>+ إضافة طريقة دفع</button>
+      ${cash ? h`<div class="field" style="margin-top:12px"><label>استلمت كاش كام؟ <small>عشان الباقي</small></label><input class="inp num" data-recv inputmode="numeric" value="${st.recv}" placeholder="اختياري" data-live="1"><div class="hint" data-chg></div></div>` : ''}
+      <div class="banner warn" data-due style="margin:12px 0 0">${ic('alert')}<span>الباقي <b class="num"></b> هيتسجّل متأخرات على العضو</span><input class="inp" type="date" data-dd value="${st.dd}" style="max-width:170px;min-height:36px;margin-inline-start:auto"></div>`);
+    paint();
+  };
+  host.onclick = e => {
+    const mt = e.target.closest('[data-mt]'); if (mt) { st.rows[0].mt = mt.dataset.mt; return draw(); }
+    const del = e.target.closest('[data-del]'); if (del) { st.rows.splice(+del.dataset.del, 1); if (st.rows.length === 1) st.rows[0].t = false; return draw(); }
+    if (e.target.closest('[data-add]')) {
+      const used = st.rows.map(r => r.mt); st.rows.push({ mt: ['cash', 'insta', 'vf', 'card', 'bank'].find(k => !used.includes(k)) || 'cash', a: 0, t: false }); draw();
+      const i = host.querySelector('[data-a="' + (st.rows.length - 1) + '"]'); i.focus(); i.select();
+    }
+  };
+  host.oninput = e => {
+    const i = e.target;
+    if (i.dataset.a != null) {
+      const n = +i.dataset.a, typed = +i.value.replace(/\D/g, '') || 0;
+      const others = st.rows.reduce((x, r, k) => x + (k !== n && r.t ? +r.a || 0 : 0), 0);
+      st.rows[n].a = Math.min(typed, Math.max(0, total() - others)); st.rows[n].t = true;
+      i.value = i.value === '' ? '' : st.rows[n].a; paint();
+    } else if (i.hasAttribute('data-recv')) { st.recv = i.value.replace(/\D/g, ''); paint(); }
+  };
+  host.onchange = e => {
+    const x = e.target;
+    if (x.dataset.sel != null) { st.rows[+x.dataset.sel].mt = x.value; draw(); } else if (x.hasAttribute('data-dd')) st.dd = x.value;
+  };
   draw();
   return {
     redraw: draw,
     get() {
-      const tot = total(); const a1 = Math.min(tot, +st.a || 0); const a2 = st.split ? Math.max(0, tot - a1) : 0;
-      const pays = [{ mt: st.mt, a: a1 }]; if (a2) pays.push({ mt: st.mt2, a: a2 });
-      const paid = N.sum(pays, p => p.a);
-      return { pays: pays.filter(p => p.a > 0), paid, due: Math.max(0, tot - paid), dd: st.dd, cash: pays.some(p => p.mt === 'cash' && p.a > 0) };
+      const am = amounts(), pays = st.rows.map((r, i) => ({ mt: r.mt, a: am[i] })).filter(p => p.a > 0), paid = N.sum(pays, p => p.a);
+      return { pays, paid, due: Math.max(0, total() - paid), dd: st.dd, cash: pays.some(p => p.mt === 'cash') };
     },
   };
 };
 
 /* ---------- discount / promo panel ---------- */
+const DISC_QUICK = [5, 10, 15, 20, 30, 50];
 N.discPanel = (host, onChange) => {
-  const st = { promo: '', disc: '', pct: false, waive: false, prErr: '' };
+  const st = { promo: '', disc: '', pct: false, waive: false, prErr: '', custom: false, code: false };
   const draw = (q) => {
-    N.set(host, h`<div class="fgrid">
-      <div class="field"><label>Promo code <small>كود خصم</small></label><div class="row" style="gap:6px"><input class="inp" data-promo value="${st.promo}" placeholder="FRIEND10" style="text-transform:uppercase" data-live="1"><button type="button" class="btn" data-apply>طبّق</button></div><div class="hint ${st.prErr ? 'bad' : ''}" data-pmsg>${st.prErr || (q && q.promo && !q.promo.err ? 'اتطبق: ' + q.promo.ar + ' · -' + N.mt(q.prAmt) : '')}</div></div>
-      <div class="field"><label>Discount <small>خصم يدوي · حدك ${R.discMax()}%</small></label><div class="row" style="gap:6px"><input class="inp num" data-disc inputmode="numeric" value="${st.disc}" placeholder="0" data-live="1"><div class="seg" data-pct><span class="pill"></span><button type="button" data-v="egp" class="${st.pct ? '' : 'on'}">ج.م</button><button type="button" data-v="pct" class="${st.pct ? 'on' : ''}">%</button></div></div>${q && q.disc ? h`<div class="hint">-${N.mt(q.disc)} (${q.discPct}%)${q.discPct > R.discMax() ? ' · محتاج موافقة' : ''}</div>` : ''}</div>
-    </div>`);
-    const pi = host.querySelector('[data-promo]');
-    host.querySelector('[data-apply]').onclick = () => { st.promo = pi.value.trim().toUpperCase(); onChange(); };
-    pi.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); st.promo = pi.value.trim().toUpperCase(); onChange(); } };
-    const di = host.querySelector('[data-disc]'); di.oninput = () => { st.disc = di.value.replace(/[^\d.]/g, ''); clearTimeout(st.t); st.t = setTimeout(onChange, 400); };
-    N.seg(host.querySelector('[data-pct]'), v => { st.pct = v === 'pct'; onChange(); });
+    const max = R.discMax(), was = host.contains(document.activeElement) && document.activeElement.matches('input') ? document.activeElement.dataset.f : null;
+    const on = v => !st.custom && st.pct && +st.disc === v;
+    N.set(host, h`<div class="lbl" style="margin-bottom:8px">Discount <small>خصم${max < 50 ? ' · من غير موافقة لحد ' + max + '%' : ''}</small></div>
+      <div class="chips disc-chips">
+        <button type="button" class="chip ${!st.custom && !+st.disc ? 'on' : ''}" data-d="0">بدون</button>
+        ${DISC_QUICK.map(v => h`<button type="button" class="chip ${on(v) ? 'on' : ''}" data-d="${v}">${v}%${v > max ? ic('shield', 's') : ''}</button>`)}
+        <button type="button" class="chip ${st.custom ? 'on' : ''}" data-custom>رقم تاني</button>
+      </div>
+      ${st.custom ? h`<div class="row" style="gap:6px;margin-top:10px"><input class="inp num" data-f="disc" inputmode="numeric" value="${st.disc}" placeholder="0" data-live="1"><div class="seg" data-pct><span class="pill"></span><button type="button" data-v="egp" class="${st.pct ? '' : 'on'}">ج.م</button><button type="button" data-v="pct" class="${st.pct ? 'on' : ''}">%</button></div></div>` : ''}
+      ${q && q.disc ? h`<div class="hint">خصم ${N.mt(q.disc)} (${q.discPct}%)${q.discPct > max ? ' · محتاج موافقة' : ''}</div>` : ''}
+      ${st.code || st.promo || st.prErr ? h`<div class="row" style="gap:6px;margin-top:10px"><input class="inp" data-f="promo" value="${st.promo}" placeholder="كود الخصم" style="text-transform:uppercase" data-live="1"><button type="button" class="btn" data-apply>طبّق</button></div><div class="hint ${st.prErr ? 'bad' : ''}">${st.prErr || (q && q.promo && !q.promo.err ? 'اتطبق: ' + q.promo.ar + ' · -' + N.mt(q.prAmt) : '')}</div>` : h`<button type="button" class="btn ghost sm" data-code style="margin-top:8px">عندك كود خصم؟</button>`}`);
+    const di = host.querySelector('[data-f="disc"]'); if (di) di.oninput = () => { st.disc = di.value.replace(/[^\d.]/g, ''); clearTimeout(st.t); st.t = setTimeout(onChange, 400); };
+    const pi = host.querySelector('[data-f="promo"]'); if (pi) pi.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); apply(); } };
+    const sg = host.querySelector('[data-pct]'); if (sg) N.seg(sg, v => { st.pct = v === 'pct'; onChange(); });
+    if (was) { const i = host.querySelector('[data-f="' + was + '"]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
+  };
+  const apply = () => { st.promo = host.querySelector('[data-f="promo"]').value.trim().toUpperCase(); onChange(); };
+  host.onclick = e => {
+    const d = e.target.closest('[data-d]');
+    if (d) { clearTimeout(st.t); st.custom = false; st.pct = true; st.disc = +d.dataset.d ? d.dataset.d : ''; return onChange(); }
+    if (e.target.closest('[data-custom]')) { if (!st.custom) { st.custom = true; st.pct = false; st.disc = ''; onChange(); } return host.querySelector('[data-f="disc"]').focus(); }
+    if (e.target.closest('[data-code]')) { st.code = true; onChange(); return host.querySelector('[data-f="promo"]').focus(); }
+    if (e.target.closest('[data-apply]')) apply();
   };
   return { st, draw };
 };

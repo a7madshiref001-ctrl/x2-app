@@ -207,11 +207,13 @@ N.verifyPin = async (u, pin, ctx) => {
 N.approve = (perm, what, opt = {}) => new Promise(res => {
   if (R.can(perm) && !opt.force) return res({ by: N.me.id, ok: null, self: true });
   const pl = R.PERMS.find(p => p[0] === perm) || [perm, perm, perm];
-  const who = ST.S.users.filter(u => u.on && u.id !== N.me.id && R.can(perm, u) && (!u.b || u.b === N.branchId) && (!opt.filter || opt.filter(u))).sort((a, b) => (a.role === 'owner') - (b.role === 'owner'));
+  /* the owner is the last word: asked to confirm, they confirm with their own PIN. Everyone else needs a second person. */
+  const own = N.me.role === 'owner' && (!opt.filter || opt.filter(N.me));
+  const who = own ? [N.me] : ST.S.users.filter(u => u.on && u.id !== N.me.id && R.can(perm, u) && (!u.b || u.b === N.branchId) && (!opt.filter || opt.filter(u))).sort((a, b) => (a.role === 'owner') - (b.role === 'owner'));
   if (!who.length) { N.toast('مفيش حد عنده صلاحية الموافقة دي في الفرع', 'bad'); return res(null); }
   let sel = who[0];
   const m = N.modal({
-    body: h`<div class="col" style="gap:14px"><div class="row"><span class="av m" style="background:var(--ink)">${ic('shield')}</span><div><h3>Manager approval</h3><div class="mut small">محتاج موافقة: ${pl[2]}</div></div></div>
+    body: h`<div class="col" style="gap:14px"><div class="row"><span class="av m" style="background:var(--ink)">${ic('shield')}</span><div><h3>${own ? 'Confirm it\'s you' : 'Manager approval'}</h3><div class="mut small">${own ? 'أكّد بالـ PIN بتاعك' : 'محتاج موافقة'}: ${pl[2]}</div></div></div>
     <div class="banner ac" style="margin:0">${ic('info')}<span>${what}</span></div>
     <div class="chips" data-who>${who.map((u, i) => h`<button class="chip ${i === 0 ? 'on' : ''}" data-u="${u.id}">${N.av(u, 's')}${u.name}</button>`)}</div>
     <div class="mut small" style="text-align:center" data-msg>PIN ${sel ? sel.name : ''}</div><div data-pad></div>
