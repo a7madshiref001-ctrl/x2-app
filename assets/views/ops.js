@@ -210,7 +210,7 @@ N.views.requests = {
           await N.confirm({ title: 'Order does not match', icon: 'alert', tone: 'bad', no: 'رجوع', text: 'الطلب ده مش مطابق للأسعار الحالية: ' + chk.why + '. متأكدهوش من هنا. لو الفلوس وصلت فعلًا اعمل البيع من الديسك بالسعر الصح، أو ارفض الطلب.', ok: 'تمام' });
           return;
         }
-        if (mt === 'desk') { const pick = await N.ask({ title: 'Collect', text: m.name + ' · ' + N.mt(o.tot), label: 'دفع إزاي', options: ['كاش', 'فيزا', 'إنستاباي', 'فودافون كاش'], ok: 'استلمت' }); if (!pick) return; mt = { 'كاش': 'cash', 'فيزا': 'card', 'إنستاباي': 'insta', 'فودافون كاش': 'vf' }[pick]; if (mt === 'cash' && !(await N.needShift())) return; }
+        if (mt === 'desk') { const pick = await N.ask({ title: 'Collect', text: m.name + ' · ' + N.mt(o.tot), label: 'دفع إزاي', options: ['كاش', 'فيزا', 'إنستاباي', 'فودافون كاش'], ok: 'استلمت' }); if (!pick) return; mt = { 'كاش': 'cash', 'فيزا': 'card', 'إنستاباي': 'insta', 'فودافون كاش': 'vf' }[pick]; if (!mt) return N.toast('اختار طريقة الدفع من الزراير', 'bad'); if (mt === 'cash' && !(await N.needShift())) return; }
         else if (!(await N.confirm({ title: 'Confirm transfer', text: 'اتأكدت إن ' + N.mt(o.tot) + ' وصلوا على ' + R.METHODS[mt][1] + '؟ بعد التأكيد الباقة بتشتغل على طول.', ok: 'أيوه وصلوا' }))) return;
         const shId = (R.myShift() || {}).id;
         if (o.kind === 'due') R.collect(m, o.tot, mt, shId);
@@ -225,8 +225,8 @@ N.views.requests = {
         }
         close('done'); N.toast('اتأكد. ' + m.name + ' هيشوفه في الأبلكيشن على طول', 'ok'); return;
       }
-      if (b.dataset.act === 'freeze') { N.freezeFlow(m); close('done'); }
-      if (b.dataset.act === 'renew') { N.renew(m); close('done'); }
+      if (b.dataset.act === 'freeze') N.freezeFlow(m, () => close('done'));
+      if (b.dataset.act === 'renew') N.renew(m, null, () => close('done'));
       if (b.dataset.act === 'wa') N.sendWa(m, 'أهلاً يا ' + m.name.split(' ')[0] + '، بخصوص طلبك (' + R.REQ[r.k] + '): ', null);
       if (b.dataset.act === 'done') close('done');
       if (b.dataset.act === 'no') { const why = await N.ask({ title: 'Reject', label: 'السبب', options: ['مش مسموح في باقته', 'محتاج يجي الاستقبال'] }); if (why) close('no', why); }

@@ -92,7 +92,8 @@ N.inDays = n => n === 0 ? 'النهارده' : n === 1 ? 'بكرة' : n === -1 ?
 N.age = dob => { if (!dob) return null; const d = new Date(N.parse(dob)), n = new Date(); let a = n.getFullYear() - d.getFullYear(); if (n.getMonth() < d.getMonth() || (n.getMonth() === d.getMonth() && n.getDate() < d.getDate())) a--; return a; };
 
 /* ---------- egypt specifics ---------- */
-N.normPhone = s => { let d = String(s || '').replace(/\D/g, ''); if (d.startsWith('0020')) d = d.slice(4); if (d.startsWith('20') && d.length === 12) d = d.slice(2); if (d.length === 10 && d[0] === '1') d = '0' + d; return d; };
+N.latin = s => String(s == null ? '' : s).replace(/[٠-٩]/g, c => c.charCodeAt(0) - 1632).replace(/[۰-۹]/g, c => c.charCodeAt(0) - 1776);
+N.normPhone = s => { let d = N.latin(s || '').replace(/\D/g, ''); if (d.startsWith('0020')) d = d.slice(4); if (d.startsWith('20') && d.length === 12) d = d.slice(2); if (d.length === 10 && d[0] === '1') d = '0' + d; return d; };
 N.okPhone = s => /^01[0125]\d{8}$/.test(N.normPhone(s));
 N.fph = s => { const d = N.normPhone(s); return d.length === 11 ? d.slice(0, 3) + ' ' + d.slice(3, 7) + ' ' + d.slice(7) : s; };
 N.mph = s => { const d = N.normPhone(s); return d.length === 11 ? d.slice(0, 3) + ' •••• ' + d.slice(7) : '•••'; };

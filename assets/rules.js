@@ -389,22 +389,36 @@ R.refund = (inv, amount, mt, why, ok, sh) => N.tx(s => {
   A(s, 'refund', 'invoice', inv.id, '#' + inv.no + ' · ' + N.mt(amount) + ' · ' + why, { mt }, ok);
 });
 R.voidInv = (inv, why, ok) => N.tx(s => {
-  const v = s.invs.find(x => x.id === inv.id); if (!v) return;
+  const v = s.invs.find(x => x.id === inv.id); if (!v || v.st === 'void') return;
   v.st = 'void'; v.vd = { at: N.now(), by: N.me && N.me.id, why, ok };
   v.lines.forEach(l => {
-    if (l.sub) { const sub = s.subs.find(x => x.id === l.sub); if (sub) { sub.st = 'cxl'; sub.cx = { at: N.now(), why: 'فاتورة ملغية' }; } }
+    if (l.sub) {
+      const sub = s.subs.find(x => x.id === l.sub);
+      if (sub) {
+        sub.st = 'cxl'; sub.cx = { at: N.now(), why: 'فاتورة ملغية' };
+        /* a wrong upgrade gives the plan it replaced back */
+        (sub.up || []).forEach(o => { const old = s.subs.find(x => x.id === o.id); if (old && old.st === 'up') { old.st = 'ok'; old.e = o.e; old.cx = null; } });
+      }
+    }
     if (l.k === 'prod') { const pr = s.prods.find(x => x.id === l.ref); if (pr) { pr.qty += l.q; s.stock.push({ id: N.uid('k'), p: pr.id, at: N.now(), q: l.q, k: 'void', ref: inv.id, by: N.me && N.me.id }); } }
+    if (l.k === 'locker') { const lk = s.lockers.find(x => x.id === l.ref); if (lk && lk.m === v.m) { lk.st = 'free'; lk.m = null; lk.until = null; } }
   });
-  const paid = R.paid(v) - R.refunded(v);
-  if (paid > 0) s.pays.push({ id: N.uid('p'), inv: v.id, at: N.now(), a: -paid, mt: 'cash', by: N.me && N.me.id, sh: R.myShift() ? R.myShift().id : null, b: N.branchId || 'b1', kind: 'refund', why: 'إلغاء فاتورة', ok });
+  if (v.promo) { const pr = s.promos.find(x => x.code === v.promo); if (pr && pr.used > 0) pr.used--; }
+  const net = {}; s.pays.filter(p => p.inv === v.id).forEach(p => { net[p.mt] = (net[p.mt] || 0) + p.a; });
+  const paid = R.paid(v) - R.refunded(v), sh = R.myShift();
+  Object.entries(net).forEach(([mt, a]) => { if (a > 0) s.pays.push({ id: N.uid('p'), inv: v.id, at: N.now(), a: -a, mt, by: N.me && N.me.id, sh: sh ? sh.id : null, b: N.branchId || 'b1', kind: 'refund', why: 'إلغاء فاتورة', ok }); });
   A(s, 'invoice.void', 'invoice', v.id, '#' + v.no + ' · ' + why, { paid }, ok);
 });
+
+/* plans already bought for later move with the running one, so a freeze or an extension never makes them overlap */
+const shiftQueued = (s, x, days) => { if (!days || !R.ACCESS.includes(x.k)) return; s.subs.forEach(y => { if (y !== x && y.m === x.m && y.st === 'ok' && R.ACCESS.includes(y.k) && y.s > x.e) { y.s = N.addD(y.s, days); y.e = N.addD(y.e, days); } }); };
 
 /* freeze */
 R.freeze = (sub, from, days, why, ok) => N.tx(s => {
   const x = s.subs.find(y => y.id === sub.id);
   const to = N.addD(from, days - 1);
   x.fz = x.fz || []; x.fz.push({ f: from, t: to, days, why, by: N.me && N.me.id, at: N.now(), ok });
+  shiftQueued(s, x, days);
   x.e = N.addD(x.e, days);
   const m = R.mem(x.m);
   A(s, 'freeze', 'member', x.m, (m || {}).name + ' · ' + N.days(days) + ' من ' + N.fd(from) + ' · ' + why, null, ok);
@@ -416,12 +430,13 @@ R.unfreeze = sub => N.tx(s => {
   const end = z.f > dk ? N.addD(z.f, -1) : N.addD(dk, -1);
   const unused = N.diffD(end, z.t);
   z.t = end; z.early = N.now(); z.days -= unused;
+  shiftQueued(s, x, -unused);
   x.e = N.addD(x.e, -unused);
   if (z.days <= 0) x.fz = x.fz.filter(q => q !== z);
   A(s, 'unfreeze', 'member', x.m, (R.mem(x.m) || {}).name + ' · رجعله ' + N.days(unused));
   return unused;
 });
-R.extend = (sub, days, why, ok) => N.tx(s => { const x = s.subs.find(y => y.id === sub.id); x.e = N.addD(x.e, days); x.ext = (x.ext || 0) + days; A(s, 'extend', 'member', x.m, (R.mem(x.m) || {}).name + ' · ' + N.days(days) + ' · ' + why, null, ok); });
+R.extend = (sub, days, why, ok) => N.tx(s => { const x = s.subs.find(y => y.id === sub.id); shiftQueued(s, x, days); x.e = N.addD(x.e, days); x.ext = (x.ext || 0) + days; A(s, 'extend', 'member', x.m, (R.mem(x.m) || {}).name + ' · ' + N.days(days) + ' · ' + why, null, ok); });
 R.startNow = sub => N.tx(s => { const x = s.subs.find(y => y.id === sub.id); const len = N.diffD(x.s, x.e); x.s = N.today(); x.e = N.addD(x.s, len); A(s, 'sub.start', 'member', x.m, 'بدأ ' + (R.plan(x.p) || {}).ar + ' النهارده'); });
 R.upgradeCredit = (sub, dk = N.today()) => {
   if (!sub || sub.e < dk || sub.st !== 'ok') return 0;
@@ -430,7 +445,7 @@ R.upgradeCredit = (sub, dk = N.today()) => {
   const ratio = sub.n != null ? Math.max(0, left.sess) / sub.n : Math.max(0, Math.min(total, left.days)) / total;
   return Math.max(0, Math.round((sub.price || 0) * ratio / 10) * 10);
 };
-R.closeForUpgrade = (sub, why) => N.tx(s => { const x = s.subs.find(y => y.id === sub.id); x.st = 'up'; x.e = N.addD(N.today(), -1); x.cx = { at: N.now(), why }; A(s, 'upgrade', 'member', x.m, why); });
+R.closeForUpgrade = (sub, why, newId) => N.tx(s => { const x = s.subs.find(y => y.id === sub.id); const nw = newId && s.subs.find(y => y.id === newId); if (nw) (nw.up = nw.up || []).push({ id: x.id, e: x.e }); x.st = 'up'; x.e = N.addD(N.today(), -1); x.cx = { at: N.now(), why }; A(s, 'upgrade', 'member', x.m, why); });
 R.transfer = (sub, to, ok) => N.tx(s => {
   const x = s.subs.find(y => y.id === sub.id); const dk = N.today(); const L = R.left(x, dk);
   const nsub = Object.assign({}, x, { id: N.uid('s'), m: to.id, s: dk, n: x.n == null ? null : L.sess, u: 0, fz: [], at: N.now(), from: x.m, inv: null, price: 0 });

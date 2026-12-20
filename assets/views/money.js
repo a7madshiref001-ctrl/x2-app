@@ -100,7 +100,7 @@ const expFlow = done => {
   const sh = N.sheet({ title: 'Expense', ar: 'مصروف جديد', icon: 'receipt' });
   sh.set(h`<form class="fgrid"><div class="field"><label>Category <small>النوع</small></label><select class="inp" name="cat">${Object.entries(R.EXP).map(([k, v]) => h`<option value="${k}">${v}</option>`)}</select></div><div class="field"><label>Amount <small>المبلغ</small></label><input class="inp num" name="a" inputmode="numeric"></div><div class="field"><label>Paid by <small>اتدفع إزاي</small></label><select class="inp" name="mt">${Object.entries(R.METHODS).map(([k, v]) => h`<option value="${k}">${v[1]}</option>`)}</select></div><div class="field"><label>Note <small>تفاصيل</small></label><input class="inp" name="why"></div></form>`, h`<span class="sp"></span><button class="btn pri" data-go>${ic('check')} سجّل</button>`);
   sh.foot.querySelector('[data-go]').onclick = async () => {
-    const f = sh.body.querySelector('form'); const a = +f.a.value; if (!a) return N.toast('اكتب المبلغ', 'bad'); if (!f.why.value.trim()) return N.toast('اكتب التفاصيل', 'bad');
+    const f = sh.body.querySelector('form'); const a = +f.a.value; if (!(a > 0)) return N.toast('اكتب المبلغ', 'bad'); if (!f.why.value.trim()) return N.toast('اكتب التفاصيل', 'bad');
     let ok = null; if (a > 2000) { const ap = await N.approve('finance', 'مصروف ' + N.mt(a) + ' · ' + R.EXP[f.cat.value], { force: !R.can('finance') }); if (!ap) return; ok = ap.ok; }
     if (f.mt.value === 'cash' && !(await N.needShift())) return;
     R.expense(f.cat.value, a, f.mt.value, f.why.value.trim(), ok); sh.close(); N.toast('المصروف اتسجل', 'ok'); done();
@@ -191,7 +191,7 @@ const planEdit = p => {
   sh.foot.querySelector('[data-go]').onclick = async () => {
     const f = sh.body.querySelector('form');
     const d = { ar: f.ar.value.trim(), en: f.en.value.trim(), k: f.k.value, price: +f.price.value || 0, days: +f.days.value || 1, n: f.n.value ? +f.n.value : null, fz: +f.fz.value || 0, fzn: +f.fzn.value || 0, guests: +f.guests.value || 0, color: f.color.value, desc: f.desc.value.trim(), cls: f.cls.checked, br: f.all.checked ? 'all' : undefined, on: f.on.checked };
-    if (!d.ar || !d.price) return N.toast('الاسم والسعر مطلوبين', 'bad');
+    if (!d.ar || !(d.price > 0) || !(d.days >= 1) || d.n < 0) return N.toast('الاسم والسعر والمدة لازم يكونوا مظبوطين', 'bad');
     const ap = await N.approve('plans', (n ? 'باقة جديدة: ' : 'تعديل ' + p.ar + ': ') + d.ar + ' · ' + N.mt(d.price)); if (!ap) return;
     N.tx(s => { let x = s.plans.find(y => y.id === p.id); if (!x) { x = Object.assign({ id: p.id, hist: [] }, d); s.plans.push(x); } else { if (x.price !== d.price) x.hist.push({ at: N.now(), price: d.price, from: x.price, by: N.me.id }); Object.assign(x, d); } if (!x.hist.length) x.hist.push({ at: N.now(), price: d.price, by: N.me.id }); N.audit.add(s, n ? 'plan.add' : 'plan.edit', 'plan', x.id, x.ar + ' · ' + N.mt(x.price), null, ap.ok); });
     sh.close(); N.toast('اتحفظ', 'ok'); N.render();

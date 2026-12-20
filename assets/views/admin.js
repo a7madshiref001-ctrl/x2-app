@@ -108,7 +108,7 @@ N.views.reports = {
         const ended = S().subs.filter(x => R.ACCESS.includes(x.k) && x.k !== 'pass' && x.e < dk && x.e >= N.addD(dk, -range) && ['ok', 'up'].includes(x.st) && (!b || x.b === b || !x.b));
         const renewed = ended.filter(x => x.st === 'up' || R.subsOf(x.m).some(y => y !== x && R.ACCESS.includes(y.k) && y.s > x.s && y.s <= N.addD(x.e, 14)));
         const rate = ended.length ? Math.round(renewed.length / ended.length * 100) : 0;
-        const src = {}; M.filter(m => m.joined >= N.now() - range * N.DAY).forEach(m => src[N.SRC[m.src] || m.src] = (src[N.SRC[m.src] || m.src] || 0) + 1);
+        const src = {}; M.filter(m => m.joined >= N.now() - range * N.DAY).forEach(m => { const k = N.SRC[m.src] || m.src || 'مش متسجل'; src[k] = (src[k] || 0) + 1; });
         const ages = { 'أقل من 20': 0, '20–29': 0, '30–39': 0, '40–49': 0, '50+': 0 }; M.filter(m => ['active', 'expiring'].includes(R.status(m).k) && m.dob).forEach(m => { const a1 = N.age(m.dob); ages[a1 < 20 ? 'أقل من 20' : a1 < 30 ? '20–29' : a1 < 40 ? '30–39' : a1 < 50 ? '40–49' : '50+']++; });
         const act = M.filter(m => ['active', 'expiring'].includes(R.status(m).k)); const fem = act.filter(m => m.g === 'f').length;
         const exp30 = M.filter(m => { const s2 = R.status(m); return s2.sub && ['active', 'expiring'].includes(s2.k) && s2.sub.e <= N.addD(dk, 30) && !R.nextSub(m, s2.sub); });
@@ -348,7 +348,7 @@ N.views.settings = {
       ${R.can('backup') ? h`<div class="card" style="margin-top:14px;border-color:#EBC0BA"><div class="card-h"><h3>Demo data <small>البيانات التجريبية</small></h3></div><div class="li"><div class="grow"><div class="t1">ابدأ نضيف</div><div class="t2">يمسح الأعضاء والفلوس والحضور ويسيب الفروع والباقات والموظفين والإعدادات</div></div><button class="btn sm line-bad" data-clean>ابدأ نضيف</button></div><div class="li"><div class="grow"><div class="t1">رجّع الديمو من الأول</div><div class="t2">بيانات تجريبية جديدة حوالين النهارده</div></div><button class="btn sm" data-reseed>جهّز ديمو جديد</button></div></div>` : ''}`);
     const save = async (label, fn) => { const ap = await N.approve('settings', label); if (!ap) { N.render(); return; } N.tx(s2 => { fn(s2); N.audit.add(s2, 'settings', 'settings', null, label, null, ap.ok); }); N.toast('اتحفظ', 'ok'); };
     el.onchange = e => {
-      const k = e.target.dataset.k; if (k) { const t = e.target.type === 'checkbox' ? e.target.checked : e.target.tagName === 'SELECT' ? e.target.value : +e.target.value; const old = r[k]; save(k + ': ' + old + ' ← ' + t, s2 => { s2.settings.rules[k] = t; }); return; }
+      const k = e.target.dataset.k; if (k) { const t = e.target.type === 'checkbox' ? e.target.checked : e.target.tagName === 'SELECT' ? e.target.value : +e.target.value; const old = r[k]; if (typeof t === 'number' && !(t >= 0)) { N.toast('اكتب رقم مظبوط', 'bad'); N.render(); return; } save(k + ': ' + old + ' ← ' + t, s2 => { s2.settings.rules[k] = t; }); return; }
       const g = e.target.dataset.g; if (g) { const v = e.target.value.trim(); save('بيانات الجيم: ' + g, s2 => { s2.gym[g] = v; }); return; }
       if ('rc' in e.target.dataset) { const v = e.target.value.trim(); save('ذيل الإيصال', s2 => { s2.settings.receipt.footer = v; }); return; }
       const d = e.target.dataset.disc; if (d) { const v = N.clamp(+e.target.value || 0, 0, 100); save('أقصى خصم ' + R.ROLES[d].ar + ': ' + v + '%', s2 => { s2.settings.rules.discMax[d] = v; }); }

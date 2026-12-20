@@ -14,9 +14,9 @@ N.needShift = async () => {
 };
 
 /* ---------- payment panel: one method, or as many as it takes ---------- */
-N.payPanel = (host, total) => {
+N.payPanel = (host, total, opt = {}) => {
   const M = R.METHODS;
-  const st = { rows: [{ mt: 'cash', a: 0, t: false }], recv: '', dd: N.addD(N.today(), 7) };
+  const st = { rows: [{ mt: 'cash', a: 0, t: false }], dd: N.addD(N.today(), 7) };
   /* what each row really pays: typed amounts first (never past the total), the first untouched row takes what is left */
   const amounts = () => {
     let left = total();
@@ -29,19 +29,19 @@ N.payPanel = (host, total) => {
     const am = amounts(), tot = total();
     host.querySelectorAll('[data-a]').forEach(i => { const n = +i.dataset.a; if (document.activeElement !== i || String(am[n]) !== String(+i.value || 0)) i.value = am[n] || ''; });
     const due = Math.max(0, tot - N.sum(am)), box = host.querySelector('[data-due]');
-    box.hidden = !due; box.querySelector('b').textContent = N.fmt(due);
-    const chg = host.querySelector('[data-chg]');
-    if (chg) { const c = +st.recv - am[st.rows.findIndex(r => r.mt === 'cash')]; chg.textContent = st.recv ? (c >= 0 ? 'رجّع للعميل ' + N.mt(c) : 'ناقص ' + N.mt(-c)) : ''; }
+    box.hidden = !due; box.querySelector('b').textContent = N.mt(due);
+    /* another method is offered only once the amounts typed leave something unpaid */
+    host.querySelector('[data-add]').hidden = !due || am.some(a => !a) || st.rows.length >= Object.keys(M).length;
+    opt.onChange && opt.onChange(tot - due, due);
   };
   const draw = () => {
-    const one = st.rows.length === 1, cash = st.rows.filter(r => r.mt === 'cash').length === 1;
+    const one = st.rows.length === 1;
     N.set(host, h`<div class="lbl" style="margin-bottom:8px">Payment <small>طريقة الدفع</small></div>
       ${one ? h`<div class="paym">${Object.entries(M).map(([k, v]) => h`<button type="button" class="pm ${st.rows[0].mt === k ? 'on' : ''}" data-mt="${k}">${ic(v[2])}<span>${v[1]}</span></button>`)}</div>
         <div class="field" style="margin-top:12px"><label>المدفوع دلوقتي <small>ج.م</small></label><input class="inp num" data-a="0" inputmode="numeric" placeholder="0" data-live="1"></div>`
       : st.rows.map((r, i) => h`<div class="payrow"><select class="inp" data-sel="${i}">${opts(r.mt)}</select><input class="inp num" data-a="${i}" inputmode="numeric" placeholder="0" data-live="1"><button type="button" class="btn ghost icon" data-del="${i}" aria-label="شيل طريقة الدفع دي">${ic('x', 's')}</button></div>`)}
-      <button type="button" class="btn payadd" data-add ${st.rows.length >= Object.keys(M).length ? N.raw('disabled') : ''}>+ إضافة طريقة دفع</button>
-      ${cash ? h`<div class="field" style="margin-top:12px"><label>استلمت كاش كام؟ <small>عشان الباقي</small></label><input class="inp num" data-recv inputmode="numeric" value="${st.recv}" placeholder="اختياري" data-live="1"><div class="hint" data-chg></div></div>` : ''}
-      <div class="banner warn" data-due style="margin:12px 0 0">${ic('alert')}<span>الباقي <b class="num"></b> هيتسجّل متأخرات على العضو</span><input class="inp" type="date" data-dd value="${st.dd}" style="max-width:170px;min-height:36px;margin-inline-start:auto"></div>`);
+      <div data-due><div class="banner warn" style="margin:10px 0 0">${ic('alert')}<span>فاضل <b class="num"></b>${opt.collect ? '' : ' · لو اتساب هيتسجّل متأخرات'}</span>${opt.collect ? '' : h`<input class="inp" type="date" data-dd value="${st.dd}" aria-label="ميعاد السداد" style="max-width:170px;min-height:36px;margin-inline-start:auto">`}</div></div>
+      <button type="button" class="btn payadd" data-add>+ إضافة طريقة دفع</button>`);
     paint();
   };
   host.onclick = e => {
@@ -59,8 +59,9 @@ N.payPanel = (host, total) => {
       const others = st.rows.reduce((x, r, k) => x + (k !== n && r.t ? +r.a || 0 : 0), 0);
       st.rows[n].a = Math.min(typed, Math.max(0, total() - others)); st.rows[n].t = true;
       i.value = i.value === '' ? '' : st.rows[n].a; paint();
-    } else if (i.hasAttribute('data-recv')) { st.recv = i.value.replace(/\D/g, ''); paint(); }
+    }
   };
+  host.onfocusin = e => { if (e.target.dataset.a != null) e.target.select(); };
   host.onchange = e => {
     const x = e.target;
     if (x.dataset.sel != null) { st.rows[+x.dataset.sel].mt = x.value; draw(); } else if (x.hasAttribute('data-dd')) st.dd = x.value;
@@ -123,14 +124,16 @@ N.checkout = (o) => {
     return qq;
   };
   const drawSum = () => {
-    N.set(sumH, h`<div class="sum">${q.lines.map((l, i) => h`<div class="r"><span>${l.d}${l.q > 1 ? ' × ' + l.q : ''}${l.k === 'fee' ? h` <button type="button" class="btn ghost sm" data-waive style="min-height:24px;padding:0 8px">${disc.st.waive ? 'رجّعها' : 'إعفاء'}</button>` : ''}</span><span class="v">${N.fmt(l.t)}</span></div>`)}
+    const plain = q.lines.length === 1 && !q.disc && !q.prAmt && !disc.st.waive && q.lines[0].k !== 'fee';
+    N.set(sumH, h`<div class="sum">${(plain ? [] : q.lines).map((l, i) => h`<div class="r"><span>${l.d}${l.q > 1 ? ' × ' + l.q : ''}${l.k === 'fee' ? h` <button type="button" class="btn ghost sm" data-waive style="min-height:24px;padding:0 8px">${disc.st.waive ? 'رجّعها' : 'إعفاء'}</button>` : ''}</span><span class="v">${N.fmt(l.t)}</span></div>`)}
       ${disc.st.waive && R.quote({ plan: o.plan ? o.plan() : null, m: o.m && o.m(), extra: o.lines ? o.lines() : [] }).lines.some(l => l.k === 'fee') ? h`<div class="r mut"><span>رسوم التسجيل (معفي)</span><span class="v">0</span></div>` : ''}
       ${q.prAmt ? h`<div class="r" style="color:var(--ok)"><span>كود ${q.promo.code}</span><span class="v">-${N.fmt(q.prAmt)}</span></div>` : ''}
       ${q.disc ? h`<div class="r" style="color:var(--ok)"><span>خصم</span><span class="v">-${N.fmt(q.disc)}</span></div>` : ''}
       <div class="r tot"><span>الإجمالي</span><span class="v">${N.fmt(q.tot)} ج.م</span></div></div>`);
     const w = sumH.querySelector('[data-waive]'); if (w) w.onclick = () => { disc.st.waive = !disc.st.waive; recalc(); };
   };
-  const pay = N.payPanel(payH, () => q ? q.tot : 0);
+  const payLabel = (paid, due) => { const b = sh.foot && sh.foot.querySelector('[data-pay] span'); if (!b || !q) return; b.textContent = !q.tot ? 'أكّد' : !due ? 'ادفع ' + N.mt(q.tot) : paid ? 'ادفع ' + N.mt(paid) + ' · الباقي ' + N.mt(due) : 'سجّل ' + N.mt(due) + ' متأخرات'; };
+  const pay = N.payPanel(payH, () => q ? q.tot : 0, { onChange: payLabel });
   const recalc = () => {
     q = quote();
     disc.st.prErr = q.promo && q.promo.err ? q.promo.err : '';
@@ -139,6 +142,7 @@ N.checkout = (o) => {
     N.set(sh.foot, h`<button class="btn ghost" data-x2>إلغاء</button><span class="sp"></span><button class="btn pri lg" data-pay ${q.lines.length ? '' : N.raw('disabled')}>${ic('check')}<span>${q.tot ? 'ادفع ' + N.mt(q.tot) : 'أكّد'}</span></button>`);
     sh.foot.querySelector('[data-x2]').onclick = () => sh.close();
     sh.foot.querySelector('[data-pay]').onclick = go;
+    const now = pay.get(); payLabel(now.paid, now.due);
     o.onRecalc && o.onRecalc(q);
   };
   const go = async () => {
@@ -153,7 +157,7 @@ N.checkout = (o) => {
       if (!ap) return; ok = ap.ok;
     }
     if (p.due > 0) {
-      if (!o.m || !o.m()) { N.toast('البيع بالآجل لازم يبقى على عضو', 'bad'); return; }
+      if (!o.needMember && (!o.m || !o.m())) { N.toast('البيع بالآجل لازم يبقى على عضو', 'bad'); return; }
       const ap = await N.approve('debt_allow', 'يدفع ' + N.mt(p.paid) + ' والباقي ' + N.mt(p.due) + ' لحد ' + N.fd(p.dd));
       if (!ap) return; ok = ok || ap.ok;
     }
@@ -199,52 +203,44 @@ N.planCards = (sel, filter = () => true, m) => {
 /* ---------- JOIN: new member in 4 steps ---------- */
 N.join = (pre = {}) => {
   if (!R.can('member_create')) return N.toast('مش ضمن صلاحياتك', 'warn');
-  const d = Object.assign({ name: '', ph: '', g: 'm', dob: '', nid: '', src: 'walkin', em: { n: '', p: '' }, med: '', goal: 'لياقة', photo: null, plan: 'm1', start: N.today(), coach: '', ref: null, sig: null, later: false, tags: [] }, pre);
+  const d = Object.assign({ name: '', ph: '', g: 'm', dob: '', addr: '', job: '', src: '', photo: null, plan: 'm1', start: N.today(), coach: '', ref: null, sig: null, later: false, tags: [] }, pre);
   let step = 1, dupes = [];
   const sh = N.sheet({ title: 'New member', ar: 'عضو جديد في 4 خطوات', wide: true, icon: 'userplus' });
   const steps = () => h`<div class="steps">${[1, 2, 3, 4].map(i => h`<span class="st ${i < step ? 'done' : i === step ? 'on' : ''}"></span>`)}</div><div class="row small mut" style="margin:-10px 0 16px;justify-content:space-between"><span>${['البيانات', 'الباقة', 'الإقرار', 'الدفع'][step - 1]}</span><span>${step}/4</span></div>`;
   const s1 = () => {
-    sh.set(h`${steps()}<form data-f autocomplete="off"><div class="row top w" style="gap:18px"><button type="button" class="photo-cap" data-photo>${d.photo ? h`<img src="${d.photo}" alt="">` : h`<span class="col" style="align-items:center;gap:4px;color:var(--ink3)">${ic('camera', 'l')}<span class="small b">صوّره</span></span>`}</button>
-      <div class="grow fgrid" style="min-width:260px">
-        <div class="field full"><label>Full name <small>الاسم</small></label><input class="inp" name="name" value="${d.name}" placeholder="مثلاً: محمد أحمد" autocomplete="off"></div>
-        <div class="field"><label>Mobile <small>الموبايل</small></label><input class="inp num" name="ph" value="${d.ph}" inputmode="tel" placeholder="01xxxxxxxxx" autocomplete="off"></div>
-        <div class="field"><label>Gender <small>النوع</small></label><div class="seg" data-g><span class="pill"></span><button type="button" data-v="m" class="${d.g === 'm' ? 'on' : ''}">راجل</button><button type="button" data-v="f" class="${d.g === 'f' ? 'on' : ''}">ست</button></div></div>
-      </div></div>
-      <div data-dupe></div>
-      <div class="fgrid" style="margin-top:14px">
-        <div class="field"><label>National ID <small>الرقم القومي (اختياري)</small></label><input class="inp num" name="nid" value="${d.nid}" inputmode="numeric" maxlength="14" placeholder="14 رقم"><div class="hint" data-nidh>لو اتكتب، تاريخ الميلاد والنوع بيتملوا لوحدهم</div></div>
+    sh.set(h`${steps()}<form data-f autocomplete="off"><div class="fgrid">
+        <div class="field full"><label>Full name <small>الاسم رباعي</small></label><input class="inp" name="name" value="${d.name}" placeholder="مثلاً: محمد أحمد محمود علي" autocomplete="off"></div>
+        <div class="field"><label>Mobile <small>رقم التليفون</small></label><input class="inp num" name="ph" value="${d.ph}" inputmode="tel" placeholder="01xxxxxxxxx" autocomplete="off"></div>
         <div class="field"><label>Birth date <small>تاريخ الميلاد</small></label><input class="inp" type="date" name="dob" value="${d.dob}" max="${N.today()}"></div>
-        <div class="field"><label>Heard about us <small>عرفنا منين</small></label><select class="inp" name="src">${Object.entries(N.SRC).map(([k, v]) => h`<option value="${k}" ${d.src === k ? N.raw('selected') : ''}>${v}</option>`)}</select></div>
-        <div class="field"><label>Goal <small>الهدف</small></label><select class="inp" name="goal">${['تخسيس', 'تضخيم', 'لياقة', 'قوة', 'علاج طبيعي'].map(g => h`<option ${d.goal === g ? N.raw('selected') : ''}>${g}</option>`)}</select></div>
-        <div class="field"><label>Emergency contact <small>رقم طوارئ</small></label><input class="inp" name="emn" value="${d.em.n}" placeholder="الاسم وصلة القرابة"></div>
-        <div class="field"><label>&nbsp;</label><input class="inp num" name="emp" value="${d.em.p}" inputmode="tel" placeholder="01xxxxxxxxx"></div>
-        <div class="field full"><label>Medical note <small>إصابات أو أمراض (بتظهر للكابتن والمدير بس)</small></label><input class="inp" name="med" value="${d.med}" placeholder="مثلاً: ديسك، ضغط، ربو"></div>
-        <label class="row small b full" style="gap:8px;cursor:pointer"><span class="sw"><input type="checkbox" name="stu" ${d.tags.includes('student') ? N.raw('checked') : ''}><span></span></span>طالب (معاه كارنيه)</label>
-      </div></form>`, h`<button class="btn ghost" data-x2>إلغاء</button><span class="sp"></span><button class="btn pri lg" data-next>الباقة ${ic('arrow', 's')}</button>`);
+        <div class="field full"><label>Address <small>العنوان</small></label><input class="inp" name="addr" value="${d.addr}" autocomplete="off"></div>
+        <div class="field"><label>Job <small>الوظيفة</small></label><input class="inp" name="job" value="${d.job}" autocomplete="off"></div>
+        <div class="field"><label>Gender <small>رجالة ولا سيدات</small></label><div class="seg" data-g><span class="pill"></span><button type="button" data-v="m" class="${d.g === 'm' ? 'on' : ''}">راجل</button><button type="button" data-v="f" class="${d.g === 'f' ? 'on' : ''}">ست</button></div></div>
+      </div>
+      <div data-dupe></div></form>`, h`<button class="btn ghost" data-x2>إلغاء</button><span class="sp"></span><button class="btn pri lg" data-next>الباقة ${ic('arrow', 's')}</button>`);
     const f = sh.body.querySelector('form');
     f.onsubmit = e => e.preventDefault();
     N.seg(f.querySelector('[data-g]'), v => d.g = v);
-    f.querySelector('[data-photo]').onclick = async () => { const p = await N.capture(); if (p) { d.photo = p; s1(); } };
     const dupeH = f.querySelector('[data-dupe]');
     const checkDupe = () => {
-      dupes = R.dupes(f.ph.value, f.nid.value.replace(/\D/g, ''));
-      N.set(dupeH, dupes.length ? h`<div class="banner warn" style="margin:14px 0 0">${ic('alert')}<span>فيه عضو مسجّل بنفس ${N.normPhone(f.ph.value) === dupes[0].ph ? 'الموبايل' : 'الرقم القومي'}: <b>${dupes[0].name}</b> #${dupes[0].no}</span><button class="btn sm" data-open="${dupes[0].id}">افتحه بدل كده</button></div>` : '');
+      dupes = R.dupes(f.ph.value);
+      N.set(dupeH, dupes.length ? h`<div class="banner warn" style="margin:14px 0 0">${ic('alert')}<span>فيه عضو مسجّل بنفس الموبايل: <b>${dupes[0].name}</b> #${dupes[0].no}</span><button class="btn sm" data-open="${dupes[0].id}">افتحه بدل كده</button></div>` : '');
       const ob = dupeH.querySelector('[data-open]'); if (ob) ob.onclick = () => { sh.close(); N.go('#/member/' + ob.dataset.open); };
     };
     f.ph.oninput = checkDupe;
-    f.nid.oninput = () => { const v = f.nid.value.replace(/\D/g, ''); const r = N.nid(v); const hh = f.querySelector('[data-nidh]'); if (v.length === 14) { if (r.ok) { f.dob.value = r.dob; d.g = r.g; N.$$('[data-g] button', f).forEach(b => b.classList.toggle('on', b.dataset.v === r.g)); N.seg(f.querySelector('[data-g]'), v2 => d.g = v2); hh.textContent = 'اتملى: ' + N.fd(r.dob, true) + ' · ' + (r.g === 'm' ? 'راجل' : 'ست'); hh.className = 'hint'; } else { hh.textContent = r.why; hh.className = 'hint bad'; } } checkDupe(); };
+    f.querySelectorAll('.inp').forEach(i => i.addEventListener('input', () => i.classList.remove('err')));
     sh.foot.querySelector('[data-x2]').onclick = () => sh.close();
     sh.foot.querySelector('[data-next]').onclick = () => {
-      const name = f.name.value.trim(), ph = N.normPhone(f.ph.value);
+      const name = f.name.value.trim().replace(/\s+/g, ' '), ph = N.normPhone(f.ph.value), addr = f.addr.value.trim(), job = f.job.value.trim(), dob = f.dob.value;
       let bad = false;
-      if (name.split(/\s+/).length < 2) { f.name.classList.add('err'); bad = true; }
-      if (!N.okPhone(ph)) { f.ph.classList.add('err'); bad = true; }
-      const nid = f.nid.value.replace(/\D/g, '');
-      if (nid && !N.nid(nid).ok) { f.nid.classList.add('err'); bad = true; }
-      if (bad) { N.toast('راجع الخانات اللي باللون الأحمر', 'bad'); return; }
+      const red = x => { x.classList.add('err'); bad = true; };
+      if (name.split(' ').length < 4) red(f.name);
+      if (!N.okPhone(ph)) red(f.ph);
+      if (!dob || dob > N.today()) red(f.dob);
+      if (!addr) red(f.addr);
+      if (!job) red(f.job);
+      if (bad) { N.toast(name && name.split(' ').length < 4 ? 'اكتب الاسم رباعي، وراجع الخانات الحمرا' : 'راجع الخانات اللي باللون الأحمر', 'bad'); return; }
       if (dupes.length) { N.toast('فيه عضو بنفس البيانات. افتحه أو غيّر الرقم', 'bad'); return; }
-      Object.assign(d, { name, ph, nid, dob: f.dob.value, src: f.src.value, goal: f.goal.value, med: f.med.value.trim(), em: { n: f.emn.value.trim(), p: N.normPhone(f.emp.value) } });
-      d.tags = f.stu.checked ? ['student'] : [];
+      Object.assign(d, { name, ph, dob, addr, job });
       step = 2; s2();
     };
   };
@@ -255,22 +251,20 @@ N.join = (pre = {}) => {
       ${N.planCards(d.plan, p2 => p2.k !== 'pass' && (!p2.tag || d.tags.includes(p2.tag)))}
       <div class="fgrid" style="margin-top:16px">
         <div class="field"><label>Starts <small>يبدأ من</small></label><input class="inp" type="date" name="start" value="${d.start}" min="${N.today()}"><div class="hint">بيخلص ${N.fd(N.addD(d.start, p.days - 1), true)}</div></div>
-        ${p.k === 'pt' ? h`<div class="field"><label>Coach <small>الكابتن</small></label><select class="inp" name="coach">${coaches.map(c => h`<option value="${c.id}" ${d.coach === c.id ? N.raw('selected') : ''}>${R.uname(c.id)} · ${c.sp}</option>`)}</select></div>` : h`<div class="field"><label>Referred by <small>جه عن طريق عضو؟</small></label><input class="inp" name="refq" placeholder="اسم أو رقم العضو" value="${d.ref ? R.mem(d.ref).name : ''}" autocomplete="off"><div class="hint" data-refh>${d.ref ? 'هيتسجّل لـ ' + R.mem(d.ref).name : 'اختياري'}</div></div>`}
+        ${p.k === 'pt' ? h`<div class="field"><label>Coach <small>الكابتن</small></label><select class="inp" name="coach">${coaches.map(c => h`<option value="${c.id}" ${d.coach === c.id ? N.raw('selected') : ''}>${R.uname(c.id)} · ${c.sp}</option>`)}</select></div>` : ''}
       </div>
       <div class="banner ac" style="margin-top:14px">${ic('info')}<span>${p.ar}: ${p.n ? N.sess(p.n) + ' في ' : ''}${N.days(p.days)}${p.fz ? ' · تجميد لحد ' + N.days(p.fz) : ''}${p.cls ? ' · شامل الكلاسات' : ''}${p.win ? ' · من ' + N.fmin(p.win[0]) + ' لـ ' + N.fmin(p.win[1]) : ''}${p.br === 'all' ? ' · الفرعين' : ''}</span></div>`,
       h`<button class="btn ghost" data-back>${ic('arrow', 's flip')} رجوع</button><span class="sp"></span><button class="btn pri lg" data-next>الإقرار ${ic('arrow', 's')}</button>`);
     sh.body.onclick = e => { const b = e.target.closest('[data-plan]'); if (b) { d.plan = b.dataset.plan; if (R.plan(d.plan).k === 'pt' && !d.coach) d.coach = coaches[0] && coaches[0].id; s2(); } };
     sh.body.querySelector('[name=start]').onchange = e => { d.start = e.target.value || N.today(); s2(); };
     const c = sh.body.querySelector('[name=coach]'); if (c) c.onchange = () => d.coach = c.value;
-    const rq = sh.body.querySelector('[name=refq]');
-    if (rq) rq.onchange = () => { const r = R.search(rq.value, 1)[0]; d.ref = r ? r.id : null; sh.body.querySelector('[data-refh]').textContent = r ? 'هيتسجّل لـ ' + r.name + ' #' + r.no : 'مش لاقي العضو ده'; };
     sh.foot.querySelector('[data-back]').onclick = () => { step = 1; s1(); };
     sh.foot.querySelector('[data-next]').onclick = () => { if (R.plan(d.plan).k === 'pt') d.coach = sh.body.querySelector('[name=coach]').value; step = 3; s3(); };
   };
   let pad;
   const s3 = () => {
     sh.set(h`${steps()}<div class="card pad" style="max-height:220px;overflow:auto;font-size:13.5px;line-height:1.8"><b>إقرار السلامة واللوائح</b><br>
-      أقر إني لائق صحياً لممارسة الرياضة، وإن البيانات الطبية اللي كتبتها صحيحة.<br>هلتزم بتعليمات الكابتن وأمان الأجهزة، والجيم مش مسؤول عن أي إصابة بسبب مخالفة التعليمات.<br>
+      أقر إني لائق صحياً لممارسة الرياضة، وهبلّغ الكابتن بأي إصابة أو مرض عندي.<br>هلتزم بتعليمات الكابتن وأمان الأجهزة، والجيم مش مسؤول عن أي إصابة بسبب مخالفة التعليمات.<br>
       الاشتراك شخصي ومينفعش يتنقل غير بطلب ورسوم. التجميد بيتطلب من الاستقبال أو الأبلكيشن.<br>الكاميرات شغالة في الصالة للأمان. الأغراض الشخصية مسؤوليتي في اللوكر.</div>
       <div class="lbl" style="margin:14px 0 8px">Signature <small>الإمضاء</small></div><canvas class="sig"></canvas>
       <div class="row" style="margin-top:8px"><button type="button" class="btn ghost sm" data-clr>امسح</button><span class="sp"></span><label class="row small b" style="gap:8px;cursor:pointer"><span class="sw"><input type="checkbox" data-later ${d.later ? N.raw('checked') : ''}><span></span></span>هيمضي بعدين</label></div>`,
@@ -293,7 +287,7 @@ N.join = (pre = {}) => {
       plan: () => d.plan, m: () => null, who: () => d.name + ' (عضو جديد)',
       decorate: lines => lines.forEach(l => { if (l.k === 'sub') { l.start = d.start; if (pl.k === 'pt') { l.coach = d.coach; l.k = 'pt'; } if (pl.k === 'cls') l.k = 'cls'; } }),
       beforeSell: () => {
-        created = R.addMember({ name: d.name, ph: d.ph, g: d.g, dob: d.dob || null, nid: d.nid || null, src: d.src, goal: d.goal, med: d.med || null, em: d.em.n || d.em.p ? d.em : null, photo: d.photo, ref: d.ref, tags: d.tags, waiver: d.later ? null : { at: N.now(), sig: d.sig, by: N.me.id } });
+        created = R.addMember({ name: d.name, ph: d.ph, g: d.g, dob: d.dob, addr: d.addr, job: d.job, src: d.src, photo: d.photo, ref: d.ref, tags: d.tags, waiver: d.later ? null : { at: N.now(), sig: d.sig, by: N.me.id } });
         return created;
       },
       needMember: true,
@@ -305,33 +299,47 @@ N.join = (pre = {}) => {
 };
 
 /* ---------- RENEW / upgrade ---------- */
-N.renew = (m, planId) => {
+N.renew = (m, planId, onDone) => {
   if (!R.can('sell')) return N.toast('مش ضمن صلاحياتك', 'warn');
   const st = R.status(m); const cur = st.sub;
   const last = R.subsOf(m).filter(x => R.ACCESS.includes(x.k) && x.k !== 'pass').pop();
   let plan = planId || (last ? last.p : 'm1');
-  const active = cur && cur.st === 'ok' && cur.e >= N.today() && cur.s <= N.today() && !['used'].includes(st.k);
-  let mode = active ? 'after' : 'today';
-  const startOf = () => mode === 'after' && active ? N.addD(cur.e, 1) : N.today();
-  const credit = () => mode === 'now' && active ? R.upgradeCredit(cur) : 0;
+  /* what they still have: the running plan, and any plan already bought to follow it */
+  const live = R.subsOf(m).filter(x => R.ACCESS.includes(x.k) && x.k !== 'pass' && x.st === 'ok' && x.e >= N.today() && (x.n == null || (x.u || 0) < x.n));
+  const active = live.length > 0;
+  const lastEnd = active ? live.map(x => x.e).sort().pop() : null;
+  const queued = live.filter(x => x.s > N.today());
+  const coaches = S().users.filter(u => u.role === 'coach' && u.on && (!u.b || u.b === N.branchId));
+  let mode = active ? 'after' : 'today', coach = coaches[0] && coaches[0].id;
+  /* a PT or class pack sits beside the membership: it never replaces it */
+  const isAccess = () => { const p = R.plan(plan); return R.ACCESS.includes(p.k) && p.k !== 'pass'; };
+  const upgrading = () => mode === 'now' && active && isAccess();
+  const startOf = () => mode === 'after' && active ? N.addD(lastEnd, 1) : N.today();
+  const credit = () => upgrading() ? N.sum(live, x => R.upgradeCredit(x)) : 0;
   let co = null;
   co = N.checkout({
     title: 'Renew', ar: 'تجديد أو ترقية · ' + m.name, wide: true, icon: 'renew',
     top: () => { const p = R.plan(plan); return h`<div class="row">${N.av(m, 'm')}<div class="grow"><div class="b">${m.name} <span class="mut">#${m.no}</span></div><div class="small mut">${cur ? (R.plan(cur.p) || {}).ar + ' · ' + st.ar + (cur.e ? ' · لحد ' + N.fd(cur.e) : '') : 'مفيش اشتراك قبل كده'}</div></div>${N.stp(st)}</div>
-      <div class="lbl" style="margin:16px 0 10px">Plan <small>الباقة</small></div>${N.planCards(plan, p2 => !p2.tag || (m.tags || []).includes(p2.tag) || p2.id === plan)}
-      ${active ? h`<div class="lbl" style="margin:16px 0 8px">Start <small>يبدأ إمتى</small></div><div class="seg" data-mode><span class="pill"></span><button type="button" data-v="after" class="${mode === 'after' ? 'on' : ''}">بعد ما الحالي يخلص (${N.fd(N.addD(cur.e, 1))})</button><button type="button" data-v="now" class="${mode === 'now' ? 'on' : ''}">النهارده (ترقية)</button></div>
+      ${queued.length && isAccess() ? h`<div class="banner warn" style="margin:12px 0 0">${ic('alert')}<span>عنده اشتراك متجدد بالفعل من ${N.fd(queued[0].s)} لحد ${N.fd(lastEnd)}. اتأكد إنك مش بتجدد مرتين</span></div>` : ''}
+      <div class="lbl" style="margin:16px 0 10px">Plan <small>الباقة</small></div>${N.planCards(plan, p2 => (p2.k !== 'pass' && (!p2.tag || (m.tags || []).includes(p2.tag))) || p2.id === plan)}
+      ${active && isAccess() ? h`<div class="lbl" style="margin:16px 0 8px">Start <small>يبدأ إمتى</small></div><div class="seg" data-mode><span class="pill"></span><button type="button" data-v="after" class="${mode === 'after' ? 'on' : ''}">بعد ما الحالي يخلص (${N.fd(N.addD(lastEnd, 1))})</button><button type="button" data-v="now" class="${mode === 'now' ? 'on' : ''}">النهارده (ترقية)</button></div>
         ${mode === 'now' ? h`<div class="banner ac" style="margin:10px 0 0">${ic('info')}<span>الباقي من اشتراكه الحالي بيتحسب رصيد ${N.mt(credit())} ويتقفل النهارده</span></div>` : ''}` : ''}
-      ${p.k === 'pt' ? h`<div class="field" style="margin-top:14px"><label>Coach <small>الكابتن</small></label><select class="inp" data-coach>${S().users.filter(u => u.role === 'coach' && u.on && (!u.b || u.b === N.branchId)).map(c => h`<option value="${c.id}">${R.uname(c.id)} · ${c.sp}</option>`)}</select></div>` : ''}`; },
+      ${p.k === 'pt' ? h`<div class="field" style="margin-top:14px"><label>Coach <small>الكابتن</small></label><select class="inp" data-coach>${coaches.map(c => h`<option value="${c.id}" ${coach === c.id ? N.raw('selected') : ''}>${R.uname(c.id)} · ${c.sp}</option>`)}</select></div>` : ''}`; },
     plan: () => plan, m: () => m,
     lines: () => credit() ? [{ k: 'credit', d: 'رصيد الاشتراك الحالي', q: 1, p: -credit(), t: -credit() }] : [],
-    decorate: lines => { const p = R.plan(plan); const coach = co.sh.body.querySelector('[data-coach]'); lines.forEach(l => { if (l.k === 'sub') { l.start = R.ACCESS.includes(p.k) ? startOf() : N.today(); if (p.k === 'pt') { l.k = 'pt'; l.coach = coach ? coach.value : null; } if (p.k === 'cls') l.k = 'cls'; if (credit()) l.credit = credit(); } }); },
-    after: res => { if (mode === 'now' && active && R.ACCESS.includes(R.plan(plan).k)) R.closeForUpgrade(cur, 'ترقية لـ ' + R.plan(plan).ar + ' برصيد ' + N.mt(credit())); },
-    done: { checkin: !active || mode === 'now' },
+    validate: () => upgrading() && credit() > R.plan(plan).price ? 'رصيده الباقي أكبر من سعر الباقة دي. اختار باقة أغلى، أو خليها تبدأ بعد ما الحالي يخلص' : null,
+    decorate: lines => { const p = R.plan(plan); lines.forEach(l => { if (l.k === 'sub') { l.start = R.ACCESS.includes(p.k) ? startOf() : N.today(); if (p.k === 'pt') { l.k = 'pt'; l.coach = coach; } if (p.k === 'cls') l.k = 'cls'; if (credit()) l.credit = credit(); } }); },
+    after: res => {
+      if (upgrading()) { const why = 'ترقية لـ ' + R.plan(plan).ar + ' برصيد ' + N.mt(credit()), nw = res.subs[0] && res.subs[0].id; live.forEach(x => R.closeForUpgrade(x, why, nw)); }
+      onDone && onDone();
+    },
+    get done() { return { checkin: !active || upgrading() }; },
     onRecalc: () => {
       const b = co && co.sh.body;
       if (!b) return;
       b.onclick = e => { const x = e.target.closest('[data-plan]'); if (x) { plan = x.dataset.plan; co.recalc(); } };
       const sg = b.querySelector('[data-mode]'); if (sg) N.seg(sg, v => { mode = v; co.recalc(); });
+      const cs = b.querySelector('[data-coach]'); if (cs) cs.onchange = () => { coach = cs.value; };
     },
   });
   co.recalc();
@@ -344,8 +352,8 @@ N.payDebt = m => {
   const sh = N.sheet({ title: 'Collect payment', ar: 'تحصيل متأخرات · ' + m.name, icon: 'cash' });
   sh.set(h`<div class="row">${N.av(m, 'm')}<div class="grow"><b>${m.name}</b><div class="small mut">#${m.no}</div></div><div style="text-align:end"><div class="tiny mut">عليه</div><div style="font:800 24px CG;color:var(--bad)">${N.fmt(bal.due)}</div></div></div>
     <div class="card" style="margin:16px 0">${bal.open.map(i => h`<div class="li"><div class="grow"><div class="t1">فاتورة #${i.no} · ${i.lines.map(l => l.d).join(' + ')}</div><div class="t2">${N.fd(i.at)} · ميعادها ${N.fd(i.dd)}${i.dd < N.today() ? ' · متأخرة ' + N.days(N.diffD(i.dd, N.today())) : ''}</div></div><b class="num">${N.fmt(R.due(i))}</b></div>`)}</div><div data-pay></div>`,
-    h`<button class="btn ghost" data-x2>إلغاء</button><span class="sp"></span><button class="btn pri lg" data-go>${ic('check')} حصّل</button>`);
-  const pay = N.payPanel(sh.body.querySelector('[data-pay]'), () => bal.due);
+    h`<button class="btn ghost" data-x2>إلغاء</button><span class="sp"></span><button class="btn pri lg" data-go>${ic('check')}<span>حصّل ${N.mt(bal.due)}</span></button>`);
+  const pay = N.payPanel(sh.body.querySelector('[data-pay]'), () => bal.due, { collect: true, onChange: paid => { const b = sh.foot.querySelector('[data-go] span'); if (b) b.textContent = paid ? 'حصّل ' + N.mt(paid) : 'حصّل'; } });
   sh.foot.querySelector('[data-x2]').onclick = () => sh.close();
   sh.foot.querySelector('[data-go]').onclick = async () => {
     const p = pay.get(); if (!p.paid) return N.toast('اكتب المبلغ', 'bad');
@@ -356,11 +364,12 @@ N.payDebt = m => {
 };
 
 /* ---------- freeze ---------- */
-N.freezeFlow = m => {
+N.freezeFlow = (m, onDone) => {
   const st = R.status(m), sub = st.sub;
   if (!sub || !['active', 'expiring', 'future'].includes(st.k)) return N.toast('مفيش اشتراك شغّال يتجمّد', 'warn');
   const fi = R.freezeInfo(sub), rules = S().settings.rules;
-  let days = Math.min(14, Math.max(rules.freezeMin, fi.leftDays || 7)), from = N.today(), why = '';
+  const first = sub.s > N.today() ? sub.s : N.today();
+  let days = Math.min(14, Math.max(rules.freezeMin, fi.leftDays || 7)), from = first, why = '';
   const sh = N.sheet({ title: 'Freeze', ar: 'تجميد الاشتراك · ' + m.name, icon: 'snow' });
   const draw = () => {
     const over = days > fi.leftDays || fi.leftTimes <= 0;
@@ -368,14 +377,14 @@ N.freezeFlow = m => {
       <div class="card pad sunk"><div class="tiny mut">مسموح في الباقة</div><b class="num" style="font-size:20px">${fi.maxDays}</b> <span class="small mut">يوم على ${fi.maxTimes} مرات</span></div>
       <div class="card pad sunk"><div class="tiny mut">اتستخدم</div><b class="num" style="font-size:20px">${fi.used}</b> <span class="small mut">يوم · ${fi.times} مرات</span></div>
       <div class="card pad sunk"><div class="tiny mut">فاضل</div><b class="num" style="font-size:20px;color:${fi.leftDays ? 'var(--ok)' : 'var(--bad)'}">${fi.leftDays}</b> <span class="small mut">يوم</span></div></div>
-      <div class="fgrid" style="margin-top:16px"><div class="field"><label>From <small>من يوم</small></label><input class="inp" type="date" data-from value="${from}" min="${N.today()}" max="${sub.e}"></div>
+      <div class="fgrid" style="margin-top:16px"><div class="field"><label>From <small>من يوم</small></label><input class="inp" type="date" data-from value="${from}" min="${first}" max="${sub.e}"></div>
       <div class="field"><label>Days <small>كام يوم (أقل حاجة ${rules.freezeMin})</small></label><input class="inp num" data-days inputmode="numeric" value="${days}"><div class="chips" style="margin-top:6px">${[7, 14, 21, 30].map(x => h`<button type="button" class="chip ${days === x ? 'on' : ''}" data-d="${x}">${x}</button>`)}</div></div>
       <div class="field full"><label>Reason <small>السبب</small></label><input class="inp" data-why value="${why}" placeholder="سفر، إصابة، امتحانات"><div class="chips" style="margin-top:6px">${['سفر', 'إصابة', 'امتحانات', 'شغل', 'ظرف عائلي'].map(x => h`<button type="button" class="chip" data-w="${x}">${x}</button>`)}</div></div></div>
       <div class="tl" style="margin-top:18px"><div class="ti vio"><b>التجميد</b><div class="small mut">${N.fd(from)} ← ${N.fd(N.addD(from, days - 1))}</div></div><div class="ti ok"><b>يرجع يكمل</b><div class="small mut">${N.fd(N.addD(from, days))}</div></div><div class="ti"><b>الاشتراك يخلص</b><div class="small mut">${N.fd(sub.e)} ← <b>${N.fd(N.addD(sub.e, days))}</b></div></div></div>
       ${over ? h`<div class="banner warn">${ic('shield')}<span>ده أكتر من المسموح في الباقة. محتاج موافقة مدير</span></div>` : ''}`,
       h`<button class="btn ghost" data-x2>إلغاء</button><span class="sp"></span><button class="btn pri lg" data-go>${ic('snow')} جمّد ${N.days(days)}</button>`);
     const b = sh.body;
-    b.querySelector('[data-from]').onchange = e => { from = e.target.value || N.today(); draw(); };
+    b.querySelector('[data-from]').onchange = e => { from = e.target.value && e.target.value >= first ? e.target.value : first; draw(); };
     b.querySelector('[data-days]').onchange = e => { days = Math.max(1, +e.target.value || 1); draw(); };
     b.querySelector('[data-why]').oninput = e => { why = e.target.value; };
     b.onclick = e => { const dd = e.target.closest('[data-d]'); if (dd) { days = +dd.dataset.d; draw(); } const w = e.target.closest('[data-w]'); if (w) { why = w.dataset.w; b.querySelector('[data-why]').value = why; } };
@@ -388,7 +397,7 @@ N.freezeFlow = m => {
       if (over) { const ap = await N.approve('freeze_over', 'تجميد ' + N.days(days) + ' لـ ' + m.name + ' والمسموح ' + fi.leftDays, { force: !R.can('freeze_over') }); if (!ap) return; ok = ap.ok || ok; }
       R.freeze(sub, from, days, why.trim(), ok);
       sh.close(); N.toast('اتجمّد ' + N.days(days) + '. الاشتراك بقى لحد ' + N.fd(N.addD(sub.e, 0)), 'ok', { l: 'ابعت واتساب', fn: () => N.sendWa(R.mem(m.id), 'يا ' + m.name.split(' ')[0] + '، اشتراكك اتجمّد من ' + N.fd(from) + ' لحد ' + N.fd(N.addD(from, days - 1)) + ' وبقى بيخلص ' + N.fd(R.status(R.mem(m.id)).sub.e) + '.', 'freeze') });
-      N.refresh(true);
+      N.refresh(true); onDone && onDone();
     };
   };
   draw();
@@ -493,7 +502,7 @@ N.dayPass = () => {
     top: () => h`<div class="fgrid"><div class="field"><label>Name <small>الاسم</small></label><input class="inp" data-n value="${d.name}" placeholder="الاسم" data-live="1"></div><div class="field"><label>Mobile <small>الموبايل</small></label><input class="inp num" data-p value="${d.ph}" inputmode="tel" placeholder="01xxxxxxxxx" data-live="1"></div>
       <div class="field"><label>Gender <small>النوع</small></label><div class="seg" data-g><span class="pill"></span><button type="button" data-v="m" class="${d.g === 'm' ? 'on' : ''}">راجل</button><button type="button" data-v="f" class="${d.g === 'f' ? 'on' : ''}">ست</button></div></div><div class="field" data-ex></div></div>`,
     lines: () => [{ k: 'day', ref: 'day', d: p.ar, q: 1, p: p.price, t: p.price }], m: () => existing,
-    validate: () => { if (!d.name.trim()) return 'اكتب الاسم'; if (!N.okPhone(d.ph)) return 'رقم الموبايل مش مظبوط'; },
+    validate: () => { if (!d.name.trim()) return 'اكتب الاسم'; if (!N.okPhone(d.ph)) return 'رقم الموبايل مش مظبوط'; if (existing && ['active', 'expiring'].includes(R.status(existing).k)) return existing.name.split(' ')[0] + ' اشتراكه شغّال. سجّل دخوله على طول من غير تذكرة'; },
     beforeSell: () => existing || R.addMember({ name: d.name.trim(), ph: N.normPhone(d.ph), g: d.g, src: 'walkin', tags: ['day'], waiver: { at: N.now(), by: N.me.id } }),
     decorate: lines => lines.forEach(l => { if (l.k === 'day') l.start = N.today(); }),
     done: { checkin: true },
@@ -580,6 +589,7 @@ N.editFlow = m => {
   sh.set(h`<form class="fgrid"><div class="field full"><label>Name <small>الاسم</small></label><input class="inp" name="name" value="${m.name}"></div>
     <div class="field"><label>Mobile <small>الموبايل</small></label><input class="inp num" name="ph" value="${m.ph}"></div><div class="field"><label>Second mobile <small>رقم تاني</small></label><input class="inp num" name="ph2" value="${m.ph2 || ''}"></div>
     <div class="field"><label>Birth date <small>تاريخ الميلاد</small></label><input class="inp" type="date" name="dob" value="${m.dob || ''}"></div><div class="field"><label>National ID <small>الرقم القومي</small></label><input class="inp num" name="nid" value="${m.nid || ''}" maxlength="14"></div>
+    <div class="field"><label>Address <small>العنوان</small></label><input class="inp" name="addr" value="${m.addr || ''}"></div><div class="field"><label>Job <small>الوظيفة</small></label><input class="inp" name="job" value="${m.job || ''}"></div>
     <div class="field full"><label>Medical note <small>ملاحظة طبية</small></label><input class="inp" name="med" value="${m.med || ''}"></div>
     <div class="field"><label>Emergency contact <small>طوارئ</small></label><input class="inp" name="emn" value="${m.em ? m.em.n : ''}"></div><div class="field"><label>&nbsp;</label><input class="inp num" name="emp" value="${m.em ? m.em.p : ''}"></div>
     <div class="field full"><label>Tags <small>تصنيفات</small></label><div class="chips">${[['student', 'طالب'], ['corporate', 'شركة'], ['vip', 'VIP'], ['staff', 'عيلة موظف']].map(([k, v]) => h`<label class="chip"><input type="checkbox" name="tag" value="${k}" ${(m.tags || []).includes(k) ? N.raw('checked') : ''}> ${v}</label>`)}</div></div></form>`,
@@ -590,7 +600,7 @@ N.editFlow = m => {
     const ph = N.normPhone(f.ph.value); if (!N.okPhone(ph)) return N.toast('رقم الموبايل مش مظبوط', 'bad');
     const nid = f.nid.value.replace(/\D/g, ''); if (nid && !N.nid(nid).ok) return N.toast(N.nid(nid).why, 'bad');
     if (R.dupes(ph, nid, m.id).length) return N.toast('فيه عضو تاني بنفس الرقم', 'bad');
-    const patch = { name: f.name.value.trim(), ph, ph2: N.normPhone(f.ph2.value) || null, dob: f.dob.value || null, nid: nid || null, med: f.med.value.trim() || null, em: { n: f.emn.value.trim(), p: N.normPhone(f.emp.value) }, tags: N.$$('[name=tag]:checked', f).map(x => x.value) };
+    const patch = { name: f.name.value.trim(), ph, ph2: N.normPhone(f.ph2.value) || null, dob: f.dob.value || null, nid: nid || null, addr: f.addr.value.trim() || null, job: f.job.value.trim() || null, med: f.med.value.trim() || null, em: { n: f.emn.value.trim(), p: N.normPhone(f.emp.value) }, tags: N.$$('[name=tag]:checked', f).map(x => x.value) };
     const ch = {}; Object.keys(patch).forEach(k => { if (JSON.stringify(patch[k]) !== JSON.stringify(m[k] ?? null)) ch[k] = patch[k]; });
     if (!Object.keys(ch).length) return sh.close();
     R.editMember(m, ch); sh.close(); N.toast('اتحفظ', 'ok'); N.refresh(true);

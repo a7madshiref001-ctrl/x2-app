@@ -57,6 +57,13 @@ N.toast = (t, tone = 'ok', act, ms = 3800) => {
   while (box.children.length > 3) box.firstChild.remove();
 };
 
+/* Arabic keyboards type ٠-٩: every number box reads them as 0-9 */
+document.addEventListener('input', e => {
+  const i = e.target;
+  if (!i || !i.matches || !i.matches('input.num, input[type=tel], input[inputmode=numeric], input[inputmode=tel], input[inputmode=decimal], #scan') || !/[٠-٩۰-۹]/.test(i.value)) return;
+  const at = i.selectionStart; i.value = N.latin(i.value); try { i.setSelectionRange(at, at); } catch (_) { }
+}, true);
+
 /* ---------- overlays ---------- */
 const stack = [];
 N.overlayOpen = () => stack.length > 0;
@@ -78,7 +85,9 @@ N.sheet = (o) => {
     if (!stack.length) N.flushRefresh && N.flushRefresh();
   };
   api.set = (body, foot) => { if (body != null) N.set(api.body, body); if (foot != null && api.foot) N.set(api.foot, foot); };
-  sc.onclick = () => api.close();
+  /* a stray click beside a half-filled form must not throw it away */
+  let dirty = false; el.addEventListener('input', () => { dirty = true; });
+  sc.onclick = () => { if (dirty) return N.toast('عشان تقفل من غير حفظ اضغط × أو إلغاء', 'info'); api.close(); };
   el.querySelector('[data-x]').onclick = () => api.close();
   // swipe down to close on phones
   let y0 = null; const hd = el.querySelector('.sheet-h');
@@ -121,13 +130,19 @@ N.confirm = o => new Promise(res => {
   setTimeout(() => m.body.querySelector('[data-y]').focus(), 60);
 });
 N.ask = o => new Promise(res => {
-  const opts = o.options ? h`<div class="chips" style="margin-top:4px">${o.options.map(x => h`<button class="chip" data-opt="${x}">${x}</button>`)}</div>` : '';
+  const opts = o.options ? h`<div class="chips" style="margin-top:4px">${o.options.map(x => h`<button type="button" class="chip" data-opt="${x}">${x}</button>`)}</div>` : '';
   const m = N.modal({ body: h`<form class="col" style="gap:14px"><div><h3>${o.title}</h3>${o.text ? h`<p class="mut2" style="margin:6px 0 0">${o.text}</p>` : ''}</div>
-    <div class="field">${o.label ? h`<label>${o.label}</label>` : ''}${o.long ? h`<textarea class="inp" name="v" placeholder="${o.ph || ''}">${o.value || ''}</textarea>` : h`<input class="inp" name="v" type="${o.type || 'text'}" ${o.type === 'number' ? N.raw('inputmode="numeric"') : ''} value="${o.value ?? ''}" placeholder="${o.ph || ''}" autocomplete="off">`}${opts}</div>
+    <div class="field">${o.label ? h`<label>${o.label}</label>` : ''}${o.long ? h`<textarea class="inp" name="v" placeholder="${o.ph || ''}">${o.value || ''}</textarea>` : h`<input class="inp" name="v" type="${o.type === 'number' ? 'text' : o.type || 'text'}" ${o.type === 'number' ? N.raw('inputmode="numeric"') : ''} value="${o.value ?? ''}" placeholder="${o.ph || ''}" autocomplete="off">`}${opts}</div>
     <div class="row" style="justify-content:flex-end"><button type="button" class="btn ghost" data-n>إلغاء</button><button class="btn pri">${o.ok || 'تمام'}</button></div></form>`, onClose: v => res(v ?? null) });
   const f = m.body.querySelector('form'), inp = f.v;
-  N.$$('[data-opt]', f).forEach(b => b.onclick = () => { inp.value = b.dataset.opt; inp.focus(); });
-  f.onsubmit = e => { e.preventDefault(); const v = inp.value.trim(); if (o.required !== false && !v) { inp.classList.add('err'); inp.focus(); return; } m.close(o.type === 'number' ? +v : v); };
+  /* a suggestion only fills the box: nothing happens until the confirm button */
+  N.$$('[data-opt]', f).forEach(b => b.onclick = () => { inp.value = b.dataset.opt; inp.classList.remove('err'); N.$$('[data-opt]', f).forEach(x => x.classList.toggle('on', x === b)); inp.focus(); });
+  f.onsubmit = e => {
+    e.preventDefault(); let v = inp.value.trim(); const num = o.type === 'number';
+    if (num) v = N.latin(v).replace(/[,\s]/g, '');
+    if ((o.required !== false && !v) || (num && v && !/^\d+(\.\d+)?$/.test(v))) { inp.classList.add('err'); if (num && v) N.toast('اكتب رقم بس', 'bad'); inp.focus(); return; }
+    m.close(num ? +v : v);
+  };
   m.body.querySelector('[data-n]').onclick = () => m.close(null);
   setTimeout(() => inp.focus(), 80);
 });
