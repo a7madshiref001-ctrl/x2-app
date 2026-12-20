@@ -351,7 +351,7 @@ function signInStep() {
     const c = screen(`<h1>Connect this device</h1><p class="ar">الجهاز ده هيشتغل على نفس بيانات الجيم مع باقي الأجهزة. ادخل بحساب الجيم اللي اتعمل على Supabase. ده بيتعمل مرة واحدة على كل جهاز.</p>
       <form novalidate autocomplete="on"><label for="x2c-e">Email</label><input id="x2c-e" name="e" type="email" autocomplete="username" dir="ltr" required>
       <label for="x2c-p">Password</label><input id="x2c-p" name="p" type="password" autocomplete="current-password" dir="ltr" required>
-      <div class="err"></div><button class="x2c-btn block">Connect</button></form>`);
+      <div class="err"></div><button class="x2c-btn block">Connect</button></form><a class="x2c-btn ghost block" href="reset.html" style="margin-top:6px;text-decoration:none">Forgot password?</a>`);
     const f = c.querySelector('form'), err = c.querySelector('.err'), btn = f.querySelector('button');
     setTimeout(() => f.e.focus(), 50);
     f.onsubmit = async e => {
