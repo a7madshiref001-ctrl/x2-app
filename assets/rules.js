@@ -98,6 +98,10 @@ R.branch = id => S().branches.find(b => b.id === id);
 R.floorOf = m => (m && m.g === 'f') ? 'f' : 'm';
 R.floors = (b = N.branchId || 'b1') => (R.branch(b) || {}).floors || [];
 R.floor = (id, b) => R.floors(b).find(f => f.id === id) || { id, ar: id === 'f' ? 'دور السيدات' : 'دور الرجالة', en: id === 'f' ? "Ladies' floor" : "Men's floor", loc: '', cap: 60 };
+/* X2 has one reception on the ground floor for both floors; after it men take their own door up to the first floor
+   and ladies their own door on the ground floor. Only coaches belong to one floor. */
+R.myFl = (u = N.me) => (u && u.role === 'coach' && u.fl) || 'all';
+R.door = m => R.floorOf(m) === 'f' ? 'باب السيدات · الدور الأرضي' : 'باب الرجالة · يطلع الدور الأول';
 R.recFl = x => x.fl || (x.m ? R.floorOf(R.mem(x.m)) : 'm');
 /* privacy: ladies' photos and medical notes only for female staff and the owner */
 R.private = (m, u = N.me) => {
@@ -232,7 +236,7 @@ R.evaluate = (m, opt = {}) => {
   }
   if (rules.waiver && !m.waiver) add('warn', 'waiver', 'لسه ما مضاش إقرار السلامة', { a: 'waiver', l: 'مضّيه' });
   if (!m.photo) add('info', 'photo', 'مفيش صورة. صوّره عشان محدش يدخل بكارته', { a: 'photo', l: 'صوّر' });
-  if (opt.fl && opt.fl !== 'all' && opt.fl !== R.floorOf(m)) add(rules.floorGate === 'deny' ? 'deny' : 'warn', 'floor', 'ده مدخل ' + R.floor(opt.fl).ar + '. ' + (R.floorOf(m) === 'f' ? 'العضوة دورها الأرضي' : 'العضو دوره الأول'), null);
+  if (opt.fl && opt.fl !== 'all' && opt.fl !== R.floorOf(m)) add(rules.floorGate === 'deny' ? 'deny' : 'warn', 'floor', 'ده ' + (opt.fl === 'f' ? 'باب السيدات' : 'باب الرجالة') + '. ' + (R.floorOf(m) === 'f' ? 'بابك جنب الاستقبال في الأرضي' : 'بابك هو سلم الدور الأول'), null);
   if (m.med && R.can('member_medical') && !R.private(m)) add('info', 'med', 'ملاحظة طبية: ' + m.med, null);
   if (m.dob && m.dob.slice(5) === dk.slice(5)) add('ok', 'bday', 'النهارده عيد ميلاده', null);
   const ptToday = (R.ix().pt.get(m.id) || []).find(x => x.st === 'plan' && N.today(x.at) === dk);

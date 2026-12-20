@@ -25,7 +25,7 @@ const verdictHtml = () => {
   const li = R.lastIn(m);
   const bal = R.balance(m);
   const primaryFix = ev.reasons.find(r => r.lv === 'deny' && r.fix);
-  const head = done ? ['Checked in', 'اتسجّل دخوله ' + N.ft(done.t) + (done.ov ? ' · استثنائي' : ''), 'check'] : VH[ev.v];
+  const head = done ? ['Checked in', 'اتسجّل ' + N.ft(done.t) + (done.ov ? ' · استثنائي' : '') + ' · ودّيه ' + R.door(m), 'check'] : VH[ev.v];
   return h`<div class="verdict ${v} enter" data-v>
     <div class="vh"><span class="wash"></span><span class="vi">${done ? h`<svg class="ic l check-draw" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>` : ic(head[2], 'l')}</span><div class="grow"><b>${head[0]}</b><small>${head[1]}</small></div>${done ? h`<button class="btn sm" style="background:rgba(255,255,255,.16);color:#fff;border-color:transparent" data-undo>تراجع</button>` : ''}</div>
     <div class="vb">${N.av(m, innerWidth < 720 ? 'l' : 'xl')}
@@ -49,8 +49,6 @@ N.deskOpen = (m, o = {}) => {
   if (!m) return;
   clearTimeout(clearT);
   const ev = R.evaluate(m, { b: N.branchId });
-  const fl = N.deskFl || (N.me && N.me.fl);
-  if (fl && fl !== 'all' && fl !== R.floorOf(m)) ev.reasons.unshift({ lv: 'info', k: 'otherfloor', t: 'العضو ده تبع ' + R.floor(R.floorOf(m)).ar + '، ودّيه لاستقبال دوره', fix: null });
   cur = { m, ev, done: null };
   paintVerdict();
   if (o.auto && (ev.v === 'ok' || (o.auto === 'force' && ev.v === 'warn'))) setTimeout(() => doCheckin(), 380);
@@ -75,7 +73,7 @@ const doCheckin = () => {
   if (!cur || cur.done || cur.ev.v === 'deny') return;
   const rec = R.checkin(cur.m, { ev: cur.ev, b: N.branchId });
   const sub = cur.ev.sub; const left = sub && sub.n != null ? (R.ix().sub.get(sub.id).n - R.ix().sub.get(sub.id).u) : null;
-  N.toast(cur.m.name.split(' ')[0] + ' دخل' + (left != null ? ' · فاضل ' + N.sess(left) : ''), 'ok', { l: 'تراجع', fn: () => undo(rec.id) });
+  N.toast(cur.m.name.split(' ')[0] + ' دخل' + (left != null ? ' · فاضل ' + N.sess(left) : '') + ' · ' + R.door(cur.m).split(' · ')[0], 'ok', { l: 'تراجع', fn: () => undo(rec.id) });
   N.deskDone(cur.m, rec);
   if (navigator.vibrate) navigator.vibrate(30);
   live();
@@ -95,7 +93,7 @@ const handleCode = async raw => {
 
 /* ---------- panels that refresh live ---------- */
 N.deskFl = null;
-const dfl = () => N.deskFl || (N.me && N.me.fl) || 'all';
+const dfl = () => N.deskFl || R.myFl();
 const floorCard = (fl, i) => { const f = R.floor(fl), ins = R.inside(N.branchId, N.now(), fl).length, cap = f.cap, r = ins / cap; return h`<div class="card kpi rise floor-card ${fl}" style="--i:${i}"><div class="k-l">${N.flp(fl)} <span class="mut">${f.loc}</span></div><div class="row" style="align-items:baseline;gap:6px"><span class="big num" data-count="${ins}">${ins}</span><span class="mut small">جوّه من ${cap}</span></div><div class="bar ${r > .85 ? 'bad' : r > .6 ? 'warn' : 'ok'}" style="margin-top:8px"><i style="width:${Math.min(100, r * 100).toFixed(0)}%"></i></div><div class="k-s" style="margin-top:6px">${R.todayIns(N.branchId, fl).length} دخلوا النهارده</div></div>`; };
 const kpis = () => {
   const fl = dfl();
@@ -158,7 +156,7 @@ N.views.desk = {
   live,
   render(el) {
     const sh = R.myShift(), br = R.branch(N.branchId);
-    N.set(el, h`${N.ph('Front desk', 'الاستقبال · ' + br.name + (sh ? ' · ورديتك من ' + N.ft(sh.o) : ''), h`<div class="seg" id="dfl"><span class="pill"></span>${[['all', 'الدورين'], ['m', 'رجالة'], ['f', 'سيدات']].map(x => h`<button data-v="${x[0]}" class="${dfl() === x[0] ? 'on' : ''}">${x[1]}</button>`)}</div><button class="btn" data-guide>${ic('guide', 's')} الشرح</button>`)}
+    N.set(el, h`${N.ph('Front desk', 'الاستقبال · الدور الأرضي للدورين' + (sh ? ' · ورديتك من ' + N.ft(sh.o) : ''), h`<div class="seg" id="dfl"><span class="pill"></span>${[['all', 'الدورين'], ['m', 'رجالة'], ['f', 'سيدات']].map(x => h`<button data-v="${x[0]}" class="${dfl() === x[0] ? 'on' : ''}">${x[1]}</button>`)}</div><button class="btn" data-guide>${ic('guide', 's')} الشرح</button>`)}
     <div class="desk"><div class="col" style="gap:0;min-width:0">
       <div class="scanbox">${ic('scan')}<input id="scan" class="inp" placeholder="الاسم أو الموبايل أو رقم العضوية، أو امسح الكارت" autocomplete="off" spellcheck="false" data-live="1" aria-label="دوّر على عضو"><span class="beam"></span>
         <div class="scan-acts"><button class="btn icon" data-cam title="امسح بالكاميرا" aria-label="كاميرا">${ic('qr')}</button><button class="btn pri hide-s" data-join>${ic('userplus', 's')}<span class="hide-m">عضو جديد</span></button></div>

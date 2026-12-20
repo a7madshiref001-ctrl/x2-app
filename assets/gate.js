@@ -13,7 +13,7 @@ const pairing = () => {
   let sel = mgrs[0], b = (sel && sel.b) || 'b1', fl = 'm';
   N.set(root, h`<div class="lock" style="position:static;min-height:100dvh"><div class="art"><img src="assets/img/ph/scan.webp" alt=""><div class="cap"><b>Gate</b><span>شاشة الدخول جنب الباب</span></div></div>
     <div class="pane"><div><div style="font:800 28px CG">Pair this screen</div><div class="mut">الشاشة دي بتسجّل دخول الأعضاء لوحدها، فلازم مدير يفعّلها بالـ PIN بتاعه.</div></div>
-      <div class="lbl">Entrance <small>الشاشة دي على مدخل أنهي دور</small></div><div class="chips" data-b>${[['m', 'دور الرجالة · الأول'], ['f', 'دور السيدات · الأرضي'], ['all', 'مدخل واحد للدورين']].map(x => h`<button class="chip ${x[0] === fl ? 'on' : ''}" data-fl="${x[0]}">${x[1]}</button>`)}</div>
+      <div class="lbl">Entrance <small>الشاشة دي على أنهي باب بعد الاستقبال</small></div><div class="chips" data-b>${[['m', 'باب الرجالة · سلم الدور الأول'], ['f', 'باب السيدات · الدور الأرضي'], ['all', 'عند الاستقبال للدورين']].map(x => h`<button class="chip ${x[0] === fl ? 'on' : ''}" data-fl="${x[0]}">${x[1]}</button>`)}</div>
       <div class="lbl">Manager <small>المدير</small></div><div class="chips" data-m>${mgrs.map((u, i) => h`<button class="chip ${i === 0 ? 'on' : ''}" data-u="${u.id}">${N.av(u, 's')}${u.name}</button>`)}</div>
       <div class="card pad-l"><div class="mut small" style="text-align:center" data-msg>PIN ${sel ? sel.name : ''}</div><div data-pad></div></div>
       <a class="small mut" href="app.html">الرجوع للسيستم</a></div></div>`);

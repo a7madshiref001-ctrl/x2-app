@@ -286,7 +286,7 @@ N.views.equipment = {
   title: 'Equipment', perm: 'equipment',
   render(el) {
     const b = N.branchId, dk = N.today(); let f = 'all';
-    let efl = (N.me && N.me.fl) || 'all';
+    let efl = R.myFl();
     const E = () => S().eq.filter(e => e.b === b && (efl === 'all' || e.fl === efl));
     const draw = () => {
       const list = E().filter(e => f === 'all' || (f === 'due' ? e.next <= N.addD(dk, 7) : e.st === f));

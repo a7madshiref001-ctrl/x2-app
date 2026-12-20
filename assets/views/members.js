@@ -25,7 +25,7 @@ const match = (m, f, dk) => {
 N.views.members = {
   title: 'Members', perm: null,
   render(el, a, q) {
-    let f = q.f || 'all', text = q.q || '', sort = 'recent', allB = false, lim = 60, mfl = (N.me && N.me.fl) || 'all';
+    let f = q.f || 'all', text = q.q || '', sort = 'recent', allB = false, lim = 60, mfl = R.myFl();
     const dk = N.today();
     const draw = () => {
       const pool = S().members.filter(m => (allB || m.b === N.branchId) && (mfl === 'all' || R.floorOf(m) === mfl));

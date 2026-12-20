@@ -43,10 +43,10 @@ N.seed = async (onProg = () => { }) => {
   const U = [
     ['u1', 'كريم منصور', 'owner', 'b1', '1234', 'av/c4.webp', 'm', 0, '', null],
     ['u2', 'محمد عادل', 'manager', 'b1', '1111', 'av/c9.webp', 'm', 12000, '', null],
-    ['u3', 'يوسف حسن', 'reception', 'b1', '2222', 'av/c6.webp', 'm', 6500, 'استقبال الرجالة · صباحي', 'm'],
-    ['u5', 'آدم ممدوح', 'reception', 'b1', '5555', 'av/c12.webp', 'm', 6000, 'استقبال الرجالة · مسائي', 'm'],
-    ['u4', 'منة الله سامي', 'reception', 'b1', '3333', null, 'f', 6500, 'استقبال السيدات · صباحي', 'f'],
-    ['u6', 'ريم عادل', 'reception', 'b1', '4444', null, 'f', 6000, 'استقبال السيدات · مسائي', 'f'],
+    ['u3', 'يوسف حسن', 'reception', 'b1', '2222', 'av/c6.webp', 'm', 6500, 'الاستقبال · صباحي', null],
+    ['u5', 'آدم ممدوح', 'reception', 'b1', '5555', 'av/c12.webp', 'm', 6000, 'الاستقبال · مسائي', null],
+    ['u4', 'منة الله سامي', 'reception', 'b1', '3333', null, 'f', 6500, 'الاستقبال · صباحي', null],
+    ['u6', 'ريم عادل', 'reception', 'b1', '4444', null, 'f', 6000, 'الاستقبال · مسائي', null],
     ['c1', 'عمر خالد', 'coach', 'b1', '6001', 'av/c1.webp', 'm', 6000, 'قوة وتضخيم', 'm'],
     ['c2', 'حازم رضا', 'coach', 'b1', '6002', 'av/c3.webp', 'm', 6000, 'بوكسينج', 'm'],
     ['c3', 'مصطفى جمال', 'coach', 'b1', '6003', 'av/c7.webp', 'm', 6000, 'كروس فيت', 'm'],
@@ -159,7 +159,7 @@ N.seed = async (onProg = () => { }) => {
     for (const [b, u, f, t, flr] of shiftDefs) {
       const o = at(dk, f + ri(-8, 6)), c = at(dk, t + ri(-5, 15));
       if (o > NOW) continue;
-      S.shifts.push({ id: 'h' + (S.shifts.length + 1), u, b, flr, o, fl: flr === 'm' ? 500 : 300, c: c < NOW ? c : null, _t: at(dk, t) });
+      S.shifts.push({ id: 'h' + (S.shifts.length + 1), u, b, flr, o, fl: 500, c: c < NOW ? c : null, _t: at(dk, t) });
     }
   }
   const shiftAt = (b, ts, flr) => { for (let i = S.shifts.length - 1; i >= 0; i--) { const h = S.shifts[i]; if (h.b === b && (!flr || h.flr === flr) && h.o <= ts && ts < (h.c || h._t)) return h; } if (flr) return shiftAt(b, ts); return null; };
@@ -494,13 +494,13 @@ N.seed = async (onProg = () => { }) => {
   const au = (t, u, a, tt, id, d, x, ok) => AU.push({ at: t, u, a, t: tt, id, d, x, ok });
   for (let d = 7; d >= 0; d--) {
     const dk = N.addD(TODAY, -d);
-    for (const [b, u, f] of shiftDefs) { const t = at(dk, f - 3); if (t < NOW) { S.logins.push({ at: t, u, ok: true, dev: (R1u(u) || {}).fl === 'f' ? 'Ladies desk' : 'Main desk' }); au(t, u, 'login', 'user', u, R1(u) + ' دخل'); } }
+    for (const [b, u, f] of shiftDefs) { const t = at(dk, f - 3); if (t < NOW) { S.logins.push({ at: t, u, ok: true, dev: 'Reception' }); au(t, u, 'login', 'user', u, R1(u) + ' دخل'); } }
     const t2 = at(dk, 540); if (t2 < NOW) { S.logins.push({ at: t2, u: 'u1', ok: true, dev: 'Phone' }); au(t2, 'u1', 'login', 'user', 'u1', 'كريم منصور دخل'); }
   }
   function R1(id) { return (S.users.find(u => u.id === id) || {}).name; }
   const f2 = NOW - 2 * N.DAY + 3 * H;
   for (let k = 0; k < 3; k++) { S.logins.push({ at: f2 + k * 9000, u: 'u4', ok: false, dev: 'Reception PC', why: 'PIN غلط' }); au(f2 + k * 9000, 'u4', 'login.fail', 'user', 'u4', 'PIN غلط'); }
-  S.logins.push({ at: NOW - 9 * H, u: 'u6', ok: false, dev: 'Ladies desk', why: 'PIN غلط' });
+  S.logins.push({ at: NOW - 9 * H, u: 'u6', ok: false, dev: 'Reception', why: 'PIN غلط' });
   S.invs.filter(v => v.at > NOW - 2.5 * N.DAY).forEach(v => { const m = v.m && S.members.find(x => x.id === v.m); au(v.at, v.by, 'sale', 'invoice', v.id, '#' + v.no + ' · ' + (m ? m.name : 'عميل') + ' · ' + v.lines.map(l => l.d).join(' + ') + ' · ' + N.mt(v.tot), (v.disc || v.prAmt) ? { disc: v.disc, promo: v.promo } : null); });
   S.ins.filter(x => x.t > NOW - 1.2 * N.DAY).forEach(x => { const m = S.members.find(y => y.id === x.m); au(x.t, x.by, x.ov ? 'checkin.override' : 'checkin', 'member', x.m, m.name + (x.ov ? ' · ' + x.ov.why : ''), null, x.ov && x.ov.by); if (x.v) au(x.v.at, x.v.by, 'checkin.undo', 'member', x.m, m.name); });
   S.shifts.filter(h => h.o > NOW - 2.5 * N.DAY).forEach(h => { au(h.o, h.u, 'shift.open', 'shift', h.id, 'عهدة ' + N.mt(h.fl)); if (h.c) au(h.c, h.u, 'shift.close', 'shift', h.id, 'المتوقع ' + N.mt(h.exp) + ' · المعدود ' + N.mt(h.cnt) + ' · الفرق ' + N.mt(h.var), null, h.ok); });
