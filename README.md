@@ -29,3 +29,15 @@ Built by ATHR.
 - **Opened from the home-screen icon or inside the Android app:** goes straight to `member.html`.
 
 Screenshots in `assets/img/app/shot-*.webp` come from the demo member app; the Plans screen is left out because it shows demo prices.
+
+## Without internet (sw.js), 22 Dec 2026
+
+Live copy only. A device that has opened a page once online can open it again with no internet (`sw.js`, registered by `assets/offline.js`).
+
+- **Reception and gate** open on the gym data already on the device. Work is kept there and sent when the internet returns. Devices do not see each other's work until then.
+- **Member app** opens on the entry code only. Booking and payments need a connection.
+- **Coach app on a coach's own phone** still needs internet.
+- Each reception device holds 60 or more invoice numbers and 20 or more member numbers in reserve. Past that, two devices working offline could repeat a number.
+- Online, pages always come from the network first, so nothing needs bumping in `sw.js`. Keep raising `?v=` on changed scripts. A page loading extra files from code needs them in `LATER` in `sw.js`.
+- The Synced chip in the system shows "Opens offline: Ready" once the device is prepared.
+- If a device was signed out by the server, the chip says "Sign in to sync"; unsent work stays on the device.

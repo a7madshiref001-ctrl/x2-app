@@ -18,7 +18,8 @@ const COLLS = ['branches', 'users', 'plans', 'promos', 'members', 'subs', 'ins',
 const TAG = CFG.url.replace(/^https?:\/\//, '').replace(/[^a-z0-9]/gi, '').slice(0, 32);
 const MK = 'cloud:' + TAG;                 // IndexedDB: { uid, cur, base } for staff devices
 const PK = 'x2.pool.' + TAG;               // localStorage: reserved member / invoice numbers for this device
-const POOL = { mem: [3, 1], inv: [6, 2] }; // [block size, refill below]
+const POOL = { mem: [20, 20], inv: [50, 60] }; // [block size, refill below]: enough for a busy day without internet (the server gives 50 at most per call)
+const NUMS = !document.getElementById('gate');   // the gate never adds members or invoices, so it reserves no numbers
 
 let sb = null, mode = null, base = new Map(), cur = 0, busy = false, again = false, timer = 0, leader = false, uid = null;
 
@@ -46,6 +47,10 @@ async function rpc(fn, args) {
   return data;
 }
 CL.rpc = rpc;
+const within = (p, ms) => new Promise((yes, no) => { const t = setTimeout(() => no(new Error('timed out')), ms); p.then(v => { clearTimeout(t); yes(v); }, e => { clearTimeout(t); no(e); }); });
+const noNet = () => { if (!navigator.onLine) throw new Error('no network'); };
+/* the sign-in saved on this device, read without the server (it can't be renewed while the internet is down) */
+const savedLogin = kind => { try { const s = JSON.parse(localStorage.getItem('x2-' + kind + '-' + TAG) || 'null'); return s && s.refresh_token && s.user && s.user.id ? s : null; } catch (e) { return null; } };
 
 /* ---------- what changed here: compare every record with what the server has (base) ---------- */
 function scan() {
@@ -163,6 +168,7 @@ async function pull(onProg, into) {
   while (more) {
     const r = await rpc('x2_pull', { p_since: cur, p_lim: into ? 2000 : 1000 });
     if (mode === 'staff' && !['admin', 'staff'].includes(r.kind)) { const e = new Error('not staff'); e.code = 'KICK'; throw e; }
+    if (mode === 'staff') CL.kind = r.kind;
     if (r.rows.length) {
       if (into) { const ops = plan(into, r.rows); run(into, ops); settleFast(into, ops); }
       else commit(plan(ST.S, r.rows));
@@ -186,9 +192,10 @@ CL.take = k => {
   return n;
 };
 async function refill() {
-  for (const k of Object.keys(POOL)) {
+  if (!NUMS) return;
+  for (const k of Object.keys(POOL)) for (let n = 0; n < 4; n++) {
     const p = readPool(), q = (p[k] || []).filter(r => r[0] <= r[1]);
-    if (q.reduce((a, r) => a + r[1] - r[0] + 1, 0) >= POOL[k][1]) continue;
+    if (q.reduce((a, r) => a + r[1] - r[0] + 1, 0) >= POOL[k][1]) break;
     const first = await rpc('x2_take', { p_k: k, p_n: POOL[k][0] });
     const p2 = readPool(), q2 = (p2[k] || []).filter(r => r[0] <= r[1]);
     q2.push([first, first + POOL[k][0] - 1]); p2[k] = q2;
@@ -198,7 +205,7 @@ async function refill() {
 
 /* ---------- the loop ---------- */
 let saveT = 0;
-const saveMeta = () => { if (mode !== 'staff' || ST.mem) return; clearTimeout(saveT); saveT = setTimeout(() => N.db.put(MK, { uid, cur, base, at: Date.now() }).catch(e => console.warn('cloud meta', e)), 1200); };
+const saveMeta = () => { if (mode !== 'staff' || ST.mem) return; clearTimeout(saveT); saveT = setTimeout(() => N.db.put(MK, { uid, cur, base, kind: CL.kind, at: Date.now() }).catch(e => console.warn('cloud meta', e)), 1200); };
 function soon(ms) { clearTimeout(timer); timer = setTimeout(sync, ms == null ? 400 : ms); }
 /* while the app swaps whose data it holds (sign in, sign out), no sync may compare the old screen with the new base */
 let hold = 0;
@@ -213,6 +220,11 @@ async function sync() {
   busy = true;
   try {
     const out = scan(); CL.wait = out.length;
+    noNet();
+    if (mode === 'staff') {   // never talk to the server without this device's own sign-in
+      const { data, error } = await sb.auth.getSession();
+      if (!data || !data.session) { const e = error && offline(error) ? error : new Error('signed out'); e.code = e.message === 'signed out' ? 'LOGIN' : e.code; throw e; }
+    }
     if (out.length) { CL.state = 'saving'; status(); await push(out); }
     await pull();
     if (mode === 'staff') await refill();
@@ -222,7 +234,7 @@ async function sync() {
   } catch (e) {
     CL.err = e.message;
     if (e.code === 'KICK') { CL.state = 'kicked'; leader = false; status(); return gate('kicked'); }
-    CL.state = offline(e) ? 'offline' : 'error';
+    CL.state = e.code === 'LOGIN' ? 'login' : offline(e) ? 'offline' : 'error';
     if (!offline(e)) console.warn('cloud sync', e);
   } finally {
     busy = false; status();
@@ -235,6 +247,7 @@ function startLoop() {
   const every = CFG.rt === false ? 4000 : mode === 'staff' ? 30000 : 20000;
   setInterval(() => { if (!document.hidden || mode === 'staff') sync(); }, every);
   addEventListener('online', () => soon(100));
+  addEventListener('offline', () => soon(0));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) soon(100); });
   if (CFG.rt !== false) {
     try { sb.channel('x2-rows-' + N.uid()).on('postgres_changes', { event: '*', schema: 'public', table: 'x2_rows' }, () => soon(250)).subscribe(); } catch (e) { console.warn('realtime', e); }
@@ -250,7 +263,7 @@ function status() {
   if (mode !== 'staff' || !document.body) return;
   css();
   const s = CL.state, w = CL.wait;
-  const t = s === 'ok' && !w ? ['ok', 'Synced', 'متزامن مع باقي الأجهزة'] : s === 'saving' || (s === 'ok' && w) ? ['go', 'Saving ' + w, 'بيرفع التغييرات'] : s === 'offline' ? ['off', 'Offline' + (w ? ' · ' + w : ''), 'من غير نت، هيرفع لما النت يرجع'] : s === 'follow' ? ['ok', 'Synced', 'متزامن مع باقي الأجهزة'] : ['bad', 'Sync problem', 'مشكلة في الربط'];
+  const t = s === 'ok' && !w ? ['ok', 'Synced', 'متزامن مع باقي الأجهزة'] : s === 'saving' || (s === 'ok' && w) ? ['go', 'Saving ' + w, 'بيرفع التغييرات'] : s === 'offline' ? ['off', 'Offline' + (w ? ' · ' + w : ''), 'من غير نت، هيرفع لما النت يرجع'] : s === 'login' ? ['bad', 'Sign in to sync', 'الجهاز محتاج يدخل بحساب الجيم تاني عشان يرفع. الشغل اللي عليه محفوظ'] : s === 'follow' ? ['ok', 'Synced', 'متزامن مع باقي الأجهزة'] : ['bad', 'Sync problem', 'مشكلة في الربط'];
   const live = document.querySelector('.top .live');
   if (live) {   // the system's header already has a "Live" chip: it becomes the sync status
     if (pill) { pill.remove(); pill = null; }
@@ -272,9 +285,9 @@ function panel() {
   const owner = N.me && N.me.role === 'owner';
   const box = sheet(`<h2>Cloud sync</h2><p class="ar">الجهاز ده مربوط بسيرفر الجيم. أي حاجة بتتعمل هنا بتوصل لباقي الأجهزة، واللي بيتعمل هناك بيوصل هنا.</p>
     <dl><dt>Status</dt><dd>${esc(CL.state)}${CL.wait ? ' · ' + CL.wait + ' waiting' : ''}</dd><dt>Last sync</dt><dd>${ago == null ? '—' : ago < 5 ? 'just now' : ago + 's ago'}</dd>
-    <dt>Account</dt><dd dir="ltr">${esc(CL.email || '—')} · ${esc(CL.kind || '')}</dd><dt>Device</dt><dd dir="ltr">${esc(N.device.id)}</dd>${CL.err ? `<dt>Last error</dt><dd dir="ltr">${esc(CL.err)}</dd>` : ''}</dl>
+    <dt>Account</dt><dd dir="ltr">${esc(CL.email || '—')} · ${esc(CL.kind || '')}</dd><dt>Device</dt><dd dir="ltr">${esc(N.device.id)}</dd><dt>Opens offline</dt><dd>${window.X2_OFFLINE && window.X2_OFFLINE.ready ? 'Ready' : 'Not yet'}</dd>${CL.err ? `<dt>Last error</dt><dd dir="ltr">${esc(CL.err)}</dd>` : ''}</dl>
     ${owner && CL.kind === 'admin' ? `<form data-add class="add"><label>Add a device account</label><p class="ar">لكل جهاز في الجيم (كمبيوتر الاستقبال، تابلت البوابة، موبايل المدير) اعمل له حساب في Supabase (Authentication ← Add user)، واكتب الإيميل بتاعه هنا مرة واحدة.</p><div class="row"><input name="e" type="email" dir="ltr" placeholder="desk@…" required><button class="x2c-btn">Add</button></div><div class="msg"></div></form>` : ''}
-    <div class="row"><button class="x2c-btn" data-k="now">Sync now</button>${owner ? '<button class="x2c-btn line" data-k="out">Disconnect this device</button>' : ''}<button class="x2c-btn ghost" data-k="close">Close</button></div>`);
+    <div class="row">${CL.state === 'login' ? '<button class="x2c-btn" data-k="login">Sign in again</button>' : '<button class="x2c-btn" data-k="now">Sync now</button>'}${owner ? '<button class="x2c-btn line" data-k="out">Disconnect this device</button>' : ''}<button class="x2c-btn ghost" data-k="close">Close</button></div>`);
   const add = box.querySelector('[data-add]');
   if (add) add.onsubmit = async e => {
     e.preventDefault(); const msg = add.querySelector('.msg'); msg.textContent = '…';
@@ -284,6 +297,7 @@ function panel() {
   box.onclick = async e => {
     const k = e.target.closest('[data-k]'); if (!k) return;
     if (k.dataset.k === 'now') { sync(); box.parentNode.remove(); }
+    if (k.dataset.k === 'login') location.reload();
     if (k.dataset.k === 'close') box.parentNode.remove();
     if (k.dataset.k === 'out') {
       if (CL.wait) { alert('فيه ' + CL.wait + ' تغيير لسه ما اترفعش. استنى لما يتزامن الأول.'); return; }
@@ -458,15 +472,22 @@ CL.boot = async () => {
   await client('staff');
   const hasLocal = await ST.init();
   let saved = ST.mem ? null : await N.db.get(MK).catch(() => null);
+  /* no internet (or too slow to count): open with what this device already holds and send the work later */
+  const mine = s => !!(hasLocal && saved && s && saved.uid === s.user.id && ST.S && ST.S.meta && ST.S.meta.cloud === TAG);
+  const openLocal = s => { uid = s.user.id; CL.email = s.user.email; CL.kind = saved.kind || 'staff'; base = saved.base instanceof Map ? saved.base : new Map(saved.base); cur = saved.cur || 0; };
   for (;;) {
-    const { data } = await sb.auth.getSession();
+    const kept = savedLogin('staff');
+    if (!navigator.onLine && mine(kept)) { openLocal(kept); break; }
+    let data = null, gone = null;
+    try { const r = await (mine(kept) ? within(sb.auth.getSession(), 8000) : sb.auth.getSession()); data = r.data; gone = r.error; } catch (e) { gone = e; }
     const ses = data && data.session;
+    if (!ses && gone && offline(gone) && kept) { if (mine(kept)) { openLocal(kept); break; } await errorStep(gone); continue; }
     if (!ses) { await signInStep(); continue; }
     uid = ses.user.id; CL.email = ses.user.email;
     let who;
-    try { who = await rpc('x2_whoami'); }
+    try { who = await (mine(ses) ? within(rpc('x2_whoami'), 8000) : rpc('x2_whoami')); }
     catch (e) {
-      if (offline(e) && hasLocal && saved && saved.uid === uid && ST.S.meta.cloud === TAG) { base = saved.base; cur = saved.cur; CL.kind = 'staff'; break; }   // work offline, send later
+      if (offline(e) && mine(ses)) { openLocal(ses); break; }
       await errorStep(e); continue;
     }
     if (!['admin', 'staff'].includes(who.kind)) { if (!who.hasAdmin && who.kind === 'none') await setupStep(); else await notStaffStep(ses.user.email); continue; }
@@ -477,7 +498,7 @@ CL.boot = async () => {
     await waitStep();
   }
   closeScreen();
-  N.db.put(MK, { uid, cur, base, at: Date.now() }).catch(() => { });
+  N.db.put(MK, { uid, cur, base, kind: CL.kind, at: Date.now() }).catch(() => { });
   const go = () => { leader = true; startLoop(); };
   if (navigator.locks) navigator.locks.request('x2-cloud-' + TAG, () => new Promise(() => go()));
   else go();
@@ -492,7 +513,9 @@ CL.bootMember = async () => {
   mode = 'member';
   ST.mem = true; if (ST.ch) { try { ST.ch.close(); } catch (e) { } ST.ch = null; }
   await client('member');
-  const ensure = async () => { const { data } = await sb.auth.getSession(); if (!data || !data.session) { const r = await sb.auth.signInAnonymously(); if (r.error) throw r.error; } };
+  noNet();
+  // a sign-in that could not be renewed because the line dropped is still theirs: never replace it with a new empty one
+  const ensure = async () => { const { data, error } = await sb.auth.getSession(); if (!data || !data.session) { if (error && offline(error)) throw error; const r = await sb.auth.signInAnonymously(); if (r.error) throw r.error; } };
   await ensure();
   let who;
   try { who = await reloadMember(); }
@@ -520,9 +543,16 @@ CL.memberJoin = (p, pass) => paused(async () => { must(await rpc('x2_member_join
 /* what the phone has not sent yet goes up first, then the link to this member or coach is dropped */
 CL.memberSignOut = () => paused(async () => {
   try { const out = scan(); if (out.length) await push(out); } catch (e) { }
-  try { await rpc('x2_member_logout'); } catch (e) { }
+  await CL.card.del();
+  try { noNet(); await rpc('x2_member_logout'); } catch (e) { try { localStorage.removeItem('x2-member-' + TAG); } catch (x) { } }   // no line: forget the sign-in on this phone at least
   return reloadMember();
 });
+/* the member's entry card, sealed on their phone, so the app can still show the entry code without internet */
+CL.card = {
+  async put(o) { try { await N.db.put('card', await N.crypto.seal(await ST.deviceKey(), o)); } catch (e) { console.warn('card', e); } },
+  async get() { try { const r = await N.db.get('card'); return r ? await N.crypto.open(await ST.deviceKey(), r) : null; } catch (e) { return null; } },
+  async del() { try { await N.db.del('card'); } catch (e) { } },
+};
 CL.syncNow = () => soon(0);
 CL.errText = errText;
 CL.offline = offline;
@@ -532,7 +562,9 @@ CL.bootCoach = async () => {
   mode = 'coach';
   ST.mem = true; if (ST.ch) { try { ST.ch.close(); } catch (e) { } ST.ch = null; }
   await client('member');   // the app's own sign-in, shared with member.html
-  const { data } = await sb.auth.getSession();
+  noNet();
+  const { data, error } = await sb.auth.getSession();
+  if (error && offline(error)) throw error;
   if (!data || !data.session) return { kind: 'none' };
   const who = await reloadCoach();
   if (who.kind !== 'coach') return who;

@@ -937,17 +937,41 @@ document.addEventListener('click', e => {
 
 const VIEWS = { home, classes, train, me: account };
 
+/* ================= without internet: the entry code only ================= */
+let cardSig = '';
+const keepCard = () => {
+  if (!LIVE || !me || !me.qs) return;
+  const m = R.mem(me.id) || me, st = R.status(m), p = st.sub && R.plan(st.sub.p);
+  const o = { v: 1, m: { id: m.id, no: m.no, name: m.name, qs: m.qs }, plan: p ? { en: p.en, ar: p.ar } : null, e: st.sub ? st.sub.e : null };
+  const sig = JSON.stringify(o); if (sig === cardSig) return; cardSig = sig; N.cloud.card.put(o);
+};
+const entryOnly = (c, trying) => {
+  clearInterval(qrT);
+  const line = c.plan ? planN(c.plan) + (c.e ? ' · ' + (c.e < N.today() ? L('Ended ', 'خلص ') : L('Until ', 'لحد ')) + fDate(c.e, true) : '') : '';
+  N.set(root, h`<div class="wel"><div class="wel-in"><div class="h3" style="margin-bottom:18px">${L('Entry code', 'كود الدخول')}</div><div class="qr-big" id="qroff"></div>
+    <div class="h3" style="margin-top:18px"><bdi>${c.m.name}</bdi></div><div class="small mute num" style="margin-top:4px">#${c.m.no}</div>${line ? h`<div class="small soft" style="margin-top:6px">${line}</div>` : ''}
+    <p class="soft" style="margin-top:20px;max-width:300px">${trying ? L('Slow connection. Your code works while the app loads.', 'النت بطيء. الكود شغال لحد ما الأبلكيشن يفتح.') : L('No internet. Your code still works. Booking and payments need a connection.', 'مفيش نت. الكود شغال عادي، والحجز والدفع محتاجين نت.')}</p>
+    ${trying ? '' : h`<a class="btn red" href="member.html" style="margin-top:16px">${L('Try again', 'جرّب تاني')}</a>`}</div></div>`);
+  const paint = async () => { const box = N.$('#qroff'); if (!box) return clearInterval(qrT); const code = await R.phoneCode(c.m); if (N.$('#qroff') === box) N.set(box, N.qrSvg(code, 'M')); };
+  paint(); qrT = setInterval(paint, 1000);
+  if (!trying) addEventListener('online', () => location.reload(), { once: true });
+};
+
 /* ================= boot ================= */
 (async () => {
   history.replaceState({ x2: 0 }, '');
   N.set(root, h`<div class="wel"><div class="wel-in"><img class="wel-mk" src="${IMG}mark.webp" alt="X2"><div class="wel-tag" style="margin-top:22px"><i></i>${L('Loading', 'بيحمّل')}<i></i></div></div></div>`);
   if (LIVE) {
-    let who = null;
-    try { who = await N.cloud.bootMember(); }
-    catch (e) { console.error(e); N.set(root, h`<div class="wel"><div class="wel-in"><b class="h2">${L("Can't reach the gym", 'مش قادرين نوصل للجيم')}</b><p class="soft" style="margin-top:10px">${cloudErr(e)}</p><a class="btn red" href="member.html" style="margin-top:18px">${L('Try again', 'جرّب تاني')}</a></div></div>`); return; }
-    if (who && who.kind === 'coach') return toCoach();
+    let who = null, held = await N.cloud.card.get(), up = false;
+    if (held && held.v !== 1) held = null;
+    // no line: their entry code opens at once. A slow line: the code shows first and the app takes over when it is in
+    const wait = held ? setTimeout(() => { if (!up) entryOnly(held, true); }, navigator.onLine ? 4000 : 0) : 0;
+    try { who = await N.cloud.bootMember(); up = true; clearTimeout(wait); clearInterval(qrT); }
+    catch (e) { up = true; clearTimeout(wait); console.error(e); if (held && N.cloud.offline(e)) return entryOnly(held, false); N.set(root, h`<div class="wel"><div class="wel-in"><b class="h2">${L("Can't reach the gym", 'مش قادرين نوصل للجيم')}</b><p class="soft" style="margin-top:10px">${cloudErr(e)}</p><a class="btn red" href="member.html" style="margin-top:18px">${L('Try again', 'جرّب تاني')}</a></div></div>`); return; }
+    if (who && who.kind === 'coach') { await N.cloud.card.del(); return toCoach(); }
     const m = who && who.kind === 'member' && R.mem(who.mid);
-    if (m && !m.arch) { me = m; save(); shell(); } else welcome();
+    if (m && !m.arch) { me = m; save(); shell(); keepCard(); } else { N.cloud.card.del(); welcome(); }
+    ST.on('change', () => keepCard());
     ST.on('change', e => { if (!e || !e.remote || !me) return; const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return; refresh(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden && me && !N.$('.sh-wrap')) refresh(); });
     return;
