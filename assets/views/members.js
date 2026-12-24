@@ -5,7 +5,7 @@ const N = window.N, R = N.R, ST = N.store, h = N.h, ic = N.icon;
 const S = () => ST.S;
 
 const FILTERS = [
-  ['all', 'الكل'], ['active', 'شغّال'], ['expiring', 'قرّب يخلص'], ['expired', 'منتهي'], ['frozen', 'متجمّد'], ['debt', 'عليه فلوس'], ['away', 'غايب أسبوعين'], ['waiver', 'من غير إقرار'], ['visitor', 'زوار يوم'], ['ban', 'موقوف'],
+  ['all', 'الكل'], ['active', 'شغّال'], ['expiring', 'قرّب يخلص'], ['expired', 'منتهي'], ['frozen', 'متجمّد'], ['debt', 'عليه فلوس'], ['away', 'غايب أسبوعين'], ['visitor', 'زوار يوم'], ['ban', 'موقوف'],
 ];
 const match = (m, f, dk) => {
   const st = R.status(m, dk);
@@ -16,7 +16,6 @@ const match = (m, f, dk) => {
   if (f === 'frozen') return st.k === 'frozen';
   if (f === 'debt') return R.balance(m).due > 0;
   if (f === 'away') { if (!['active', 'expiring'].includes(st.k)) return false; const li = R.lastIn(m); return !li || N.diffD(N.today(li.t), dk) >= 14; }
-  if (f === 'waiver') return ['active', 'expiring'].includes(st.k) && !m.waiver;
   if (f === 'visitor') return st.k === 'visitor';
   if (f === 'ban') return !!m.ban;
   return true;
@@ -77,15 +76,16 @@ const invMenu = (anchor, inv) => {
     { l: 'اطبع الإيصال', icon: 'print', fn: async () => N.print(await N.receipt(inv)) },
     m ? { l: 'ابعت على واتساب', icon: 'wa', fn: () => N.sendWa(m, R.fill(S().tpls.find(t => t.k === 'receipt').t, m, { inv: '#' + inv.no, total: N.mt(inv.tot) }), 'receipt') } : null,
     '-',
-    { l: 'استرجاع جزء', icon: 'receipt', dis: inv.st === 'void', fn: () => N.refundFlow(inv) },
+    R.can('refund') ? { l: 'استرجاع فلوس', icon: 'receipt', dis: inv.st === 'void', fn: () => N.refundFlow(inv) } : null,
     { l: 'إلغاء الفاتورة', icon: 'trash', tone: 'bad', dis: inv.st === 'void', fn: () => N.voidFlow(inv) },
   ].filter(Boolean));
 };
 N.invMenu = invMenu;
 N.refundFlow = async inv => {
+  if (!R.can('refund')) return N.toast('الاسترجاع للمالك بس', 'warn');
   const net = R.paid(inv) - R.refunded(inv);
   if (net <= 0) return N.toast('مفيش فلوس مدفوعة ترجع', 'warn');
-  const a = await N.ask({ title: 'Refund', text: 'فاتورة #' + inv.no + ' · اتدفع ' + N.mt(net) + ' · الفلوس هتطلع كاش من الدرج', label: 'هيرجع كام', type: 'number', value: net }); if (!a) return;
+  const a = await N.ask({ title: 'Refund', text: 'فاتورة #' + inv.no + ' · اتدفع ' + N.mt(net) + ' · الفلوس هتطلع كاش من الدرج', label: 'اكتب المبلغ اللي هيرجع', type: 'number' }); if (!a) return;
   if (!(a > 0)) return;
   if (a > net) return N.toast('أكبر من المدفوع', 'bad');
   const why = await N.ask({ title: 'Reason', label: 'السبب', options: ['اتحاسب غلط', 'طلب العميل'] }); if (!why) return;
@@ -95,7 +95,9 @@ N.refundFlow = async inv => {
 };
 N.voidFlow = async inv => {
   const why = await N.ask({ title: 'Void invoice', text: 'الإلغاء بيرجّع الفلوس بنفس طريقة دفعها، والمخزون ويقفل الاشتراك اللي في الفاتورة. الرقم بيفضل محفوظ ومكتوب عليه VOID.', label: 'السبب', options: ['اتسجلت مرتين', 'غلط في الباقة', 'العميل رجع في كلامه'] }); if (!why) return;
-  const ap = await N.approve('void', 'إلغاء فاتورة #' + inv.no + ' · ' + N.mt(inv.tot), { force: true }); if (!ap) return;
+  /* voiding a paid invoice gives all of it back, so like any refund it is the owner's */
+  const back = R.paid(inv) - R.refunded(inv);
+  const ap = await N.approve('void', 'إلغاء فاتورة #' + inv.no + ' · ' + N.mt(inv.tot) + (back > 0 ? ' · هيرجع ' + N.mt(back) : ''), back > 0 ? { force: true, filter: u => R.can('refund', u) } : { force: true }); if (!ap) return;
   if (R.paysOf(inv).some(p => p.mt === 'cash') && !(await N.needShift())) return;
   R.voidInv(inv, why, ap.ok || ap.by); N.toast('الفاتورة #' + inv.no + ' اتلغت', 'warn'); N.refresh(true);
 };
@@ -122,7 +124,7 @@ N.views.member = {
       <div class="acts row w" style="justify-content:flex-end">${coach ? '' : h`${R.can('checkin') ? h`<button class="btn ok" data-in>${ic('in', 's')} دخول</button>` : ''}<button class="btn pri" data-renew>${ic('renew', 's')} تجديد</button>${R.can('member_phone') ? h`<a class="btn icon" href="tel:${m.ph}" aria-label="اتصل">${ic('call', 's')}</a><button class="btn icon" data-wa aria-label="واتساب">${ic('wa', 's')}</button>` : ''}<button class="btn icon" data-more aria-label="المزيد">${ic('more')}</button>`}</div></div>
       <div class="stat-row"><div><b>${sub && st.left ? (st.left.sess != null ? Math.max(0, st.left.sess) : Math.max(0, st.left.days)) : 0}</b><small>${sub && sub.n != null ? 'حصص فاضلة' : 'أيام فاضلة'}</small></div><div><b>${d30}</b><small>زيارة في 30 يوم</small></div><div><b style="${bal.due ? 'color:var(--bad)' : ''}">${N.fmt(bal.due)}</b><small>عليه (ج.م)</small></div><div><b>${N.fmt(N.sum(R.invsOf(m).filter(i => i.st !== 'void'), i => R.paid(i) - R.refunded(i)))}</b><small>دفع إجمالي</small></div></div></div>
     ${m.med && R.can('member_medical') ? h`<div class="banner warn" style="margin-top:14px">${ic('heart')}<span><b>ملاحظة طبية:</b> ${m.med}</span></div>` : ''}
-    ${!m.waiver && !coach ? h`<div class="banner ac" style="margin-top:14px">${ic('sign')}<span>لسه ما مضاش إقرار السلامة</span><button class="btn sm" data-waiver>مضّيه دلوقتي</button></div>` : ''}
+    
     <div class="tabs" id="tabs" style="margin-top:18px">${[['over', 'Overview', 'نظرة'], ['subs', 'Plans', 'الاشتراكات'], ['visits', 'Visits', 'الزيارات'], ...(coach ? [] : [['pay', 'Payments', 'الفلوس']]), ['train', 'Training', 'التمرين'], ['body', 'Body', 'القياسات'], ['notes', 'Notes', 'ملاحظات'], ...(R.can('security') ? [['log', 'Activity', 'السجل']] : [])].map(t => h`<button data-v="${t[0]}" class="${tab === t[0] ? 'on' : ''}">${t[1]} <span class="mut" style="font-weight:500">${t[2]}</span></button>`)}</div>
     <div id="tabc" style="margin-top:16px"></div>`);
     const tc = el.querySelector('#tabc');
@@ -170,8 +172,7 @@ N.views.member = {
           <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th class="n">Weight</th><th class="n">Fat %</th><th class="n">Muscle</th><th class="n">Waist</th></tr></thead><tbody>${ms.slice().reverse().map(x => h`<tr><td>${N.fd(x.at)}</td><td class="n">${x.w}</td><td class="n">${x.fat ?? '—'}</td><td class="n">${x.mus ?? '—'}</td><td class="n">${x.waist ?? '—'}</td></tr>`)}</tbody></table></div>${!ms.length ? N.empty('scale', 'مفيش قياسات') : ''}</div></div>`;
       },
       notes: () => h`<div class="grid g2"><div class="card"><div class="card-h"><h3>Notes <small>ملاحظات الفريق</small></h3><span class="sp"></span><button class="btn sm" data-note>${ic('plus', 's')} ملاحظة</button></div><div class="card-b">${(m.notes || []).length ? h`<div class="tl">${m.notes.slice().reverse().map(n => h`<div class="ti"><b>${n.t}</b><div class="small mut">${R.uname(n.u)} · ${N.fdt(n.at)}</div></div>`)}</div>` : h`<span class="mut small">مفيش ملاحظات</span>`}</div></div>
-        <div class="card pad"><div class="lbl" style="margin-bottom:8px">Waiver <small>إقرار السلامة</small></div>${m.waiver ? h`<div class="small mut2">اتمضى ${N.fdt(m.waiver.at)}${m.waiver.by ? ' قدام ' + R.uname(m.waiver.by) : ''}</div>${m.waiver.sig ? h`<img src="${m.waiver.sig}" alt="الإمضاء" style="max-width:260px;margin-top:10px;border:1px solid var(--line);border-radius:10px;background:#fff">` : ''}` : h`<button class="btn" data-waiver>${ic('sign', 's')} مضّيه</button>`}
-          <div class="lbl" style="margin:16px 0 8px">Card <small>الكارت</small></div><div class="small mut2">كارت رقم ${m.card || 1}${(m.card || 1) > 1 ? ' · الكروت القديمة ملغية' : ''}</div>
+        <div class="card pad"><div class="lbl" style="margin-bottom:8px">Card <small>الكارت</small></div><div class="small mut2">كارت رقم ${m.card || 1}${(m.card || 1) > 1 ? ' · الكروت القديمة ملغية' : ''}</div>
           ${N.isDemo() ? '' : h`<div class="lbl" style="margin:16px 0 8px">Member app <small>أبلكيشن العضو</small></div><div class="small mut2">${m.app ? 'مفعّل من ' + N.fd(m.app) : m.act && m.act.exp > N.now() ? 'اتطلع له كود، لسه ما فعّلش' : 'لسه ما اتفعّلش'}</div><button class="btn sm" data-appcode style="margin-top:8px">${ic('phone', 's')} ${m.app ? 'New app code' : 'App code'}</button>`}</div></div>`,
       log: () => { const L = S().audit.filter(e => e.id === m.id || (e.t === 'invoice' && R.ix().inv.get(e.id) && R.ix().inv.get(e.id).m === m.id)).slice(-60).reverse(); return h`<div class="card"><div class="list">${L.map(e => h`<div class="li"><div class="grow"><div class="t1">${N.auditLabel(e.a)}</div><div class="t2">${e.d}</div></div><div style="text-align:end"><div class="small">${R.uname(e.u)}${e.ok ? h` <span class="tag warn">موافقة ${R.uname(e.ok)}</span>` : ''}</div><div class="tiny mut">${N.fdt(e.at)}</div></div></div>`)}${!L.length ? N.empty('history', 'مفيش عمليات مسجلة') : ''}</div></div>`; },
     };
@@ -184,7 +185,6 @@ N.views.member = {
       if (t.closest('[data-renew]')) return N.renew(m);
       if (t.closest('[data-pay]')) return N.payDebt(m);
       const uc = t.closest('[data-usecls]'); if (uc) { N.confirm({ title: 'Count a class', icon: 'zap', text: 'تتخصم حصة كلاس من ' + m.name.split(' ')[0] + '؟', ok: 'اخصم' }).then(y => { if (!y) return; const x = R.useClass({ id: uc.dataset.usecls }); N.toast(x ? 'اتخصمت. فاضل ' + (x.n - x.u) : 'الباقة خلصت', x ? 'ok' : 'bad'); N.render(); }); return; }
-      if (t.closest('[data-waiver]')) return N.waiverFlow(m);
       if (t.closest('[data-appcode]')) {
         N.cloud.makeAppCode(m).then(code => N.modal({ body: h`<div class="pad-l" style="text-align:center"><div class="lbl">App code <small>كود تفعيل الأبلكيشن</small></div>
           <div class="en" style="font:800 44px/1.1 CG;letter-spacing:.18em;margin:14px 0 6px;direction:ltr">${code.slice(0, 3)} ${code.slice(3)}</div>

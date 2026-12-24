@@ -7,15 +7,15 @@ const closeAll = () => N.$$('.sheet.on [data-x], .modal.on [data-n]').forEach(b 
 const anyActive = () => S().members.find(m => m.b === N.branchId && R.status(m).k === 'active' && m.photo && R.freezeInfo(R.status(m).sub).leftDays > 0);
 N.TOURS.push(
   { en: 'New member', ar: 'تسجيل عضو جديد', icon: 'userplus', perm: 'member_create', steps: [
-    { go: '#/desk', before: closeAll, sel: '[data-q="join"]', t: 'عضو جديد', d: 'من هنا أو F2 من أي مكان في السيستم. التسجيل 4 خطوات بس.' },
+    { go: '#/desk', before: closeAll, sel: '[data-q="join"]', t: 'عضو جديد', d: 'من هنا أو F2 من أي مكان في السيستم. التسجيل 3 خطوات بس.' },
     { before: () => N.join(), sel: '.sheet [name=name]', t: 'الاسم رباعي', d: 'ومعاه رقم التليفون وتاريخ الميلاد والعنوان والوظيفة. لو الرقم متسجل قبل كده السيستم بيقولك فوراً.' },
     { sel: '.sheet [data-g]', t: 'رجالة ولا سيدات', d: 'دي اللي بتحدد دور العضو، والبوابة بترفض الدور الغلط.' },
-    { sel: '.sheet [data-next]', t: 'وبعدين الباقة والإقرار والدفع', d: 'الخطوات اللي جاية: اختيار الباقة، الإمضاء على الإقرار، والدفع كاش أو فيزا أو إنستاباي أو جزء متأخر.' },
+    { sel: '.sheet [data-next]', t: 'وبعدين الباقة والدفع', d: 'اختار الباقة واليوم اللي هتبدأ فيه، ويوم النهاية بيتحسب لوحده. وبعدها الدفع كاش أو فيزا أو إنستاباي أو جزء متأخر.' },
   ] },
   { en: 'Freeze a membership', ar: 'تجميد اشتراك', icon: 'snow', perm: 'freeze', steps: [
-    { before: () => { closeAll(); const m = anyActive(); if (m) N.go('#/member/' + m.id); }, sel: '.prof-h [data-more]', t: 'من ملف العضو', d: 'التجميد والنقل والتمديد والإلغاء كلهم في الزرار ده.' },
+    { before: () => { closeAll(); const m = anyActive(); if (m) N.go('#/member/' + m.id); }, sel: '.prof-h [data-more]', t: 'من ملف العضو', d: 'التجميد والنقل وتعديل البيانات في الزرار ده. مد الاشتراك بيظهر للمدير والمالك، والاسترجاع للمالك بس.' },
     { before: () => { const m = anyActive(); if (m) N.freezeFlow(m); }, sel: '.sheet .grid.g3', t: 'المسموح في الباقة', d: 'السيستم بيحسب الأيام والمرات اللي فاضلة. لو طلبت أكتر بيطلب موافقة مدير.' },
-    { sel: '.sheet .tl', t: 'التواريخ بتتحسب لوحدها', d: 'بيوريك الاشتراك هيرجع إمتى وهيخلص إمتى بعد التجميد، قبل ما تأكد.' },
+    { sel: '.sheet .tl', t: 'التواريخ بتتحسب لوحدها', d: 'بيوريك الاشتراك هيرجع إمتى وهيخلص إمتى بعد التجميد، قبل ما تجمّد.' },
   ] },
   { en: 'Find a member', ar: 'دوّر على مشترك', icon: 'users', perm: null, steps: [
     { before: closeAll, go: '#/members?find=1', sel: '#mq', t: 'كل المشتركين', d: 'اكتب الاسم أو الكود أو رقم التليفون. من لوحة الاستقبال زرار «المشتركين» بيجيبك هنا.' },

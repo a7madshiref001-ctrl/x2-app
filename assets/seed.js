@@ -32,7 +32,7 @@ N.seed = async (onProg = () => { }) => {
     classes: [], sched: [], bks: [], cxl: [], pt: [], meas: [], progs: [], leads: [], prods: [], stock: [], lockers: [], eq: [], maint: [],
     tpls: [], sent: [], reqs: [], tasks: [], att: [], adv: [], audit: [], logins: [],
     settings: {
-      rules: { expDays: 5, lowSess: 2, grace: 0, passback: 120, passbackMode: 'warn', debtDays: 7, debtMode: 'warn', genderMode: 'warn', hoursMode: 'warn', waiver: true, autoOut: 180, lockMin: 5, pinTries: 5, pinLock: 60, discMax: { owner: 100, manager: 30, reception: 10, coach: 0 }, varMax: 50, lateCancel: 2, freezeMin: 7, transferFee: 200, regFee: 200, cancelFeePct: 10, shiftNeeded: true, autoScan: true, maskPhones: true, clearAfter: 9, refundDays: 3, ladiesPrivacy: true, floorGate: 'deny' },
+      rules: { expDays: 5, lowSess: 2, grace: 0, passback: 120, passbackMode: 'warn', debtDays: 7, debtMode: 'warn', genderMode: 'warn', hoursMode: 'warn', autoOut: 180, lockMin: 5, pinTries: 5, pinLock: 60, varMax: 50, lateCancel: 2, freezeMin: 7, transferFee: 200, regFee: 200, shiftNeeded: true, autoScan: true, maskPhones: true, clearAfter: 9, ladiesPrivacy: true, floorGate: 'deny' },
       receipt: { footer: 'شكراً لزيارتك. الاشتراك شخصي.' },
       tax: { on: false, rate: 14 },
     },
@@ -195,7 +195,7 @@ N.seed = async (onProg = () => { }) => {
     if (r() < .05) m.tags.push('corporate');
     if (r() < .5) m.nid = (age >= 26 ? '2' : '3') + dob.slice(2, 4) + dob.slice(5, 7) + dob.slice(8, 10) + String(ri(1, 35)).padStart(2, '0') + String(ri(100, 999)) + (g === 'm' ? pick([1, 3, 5, 7, 9]) : pick([2, 4, 6, 8])) + ri(1, 9);
     if (m.src === 'friend' && S.members.length > 5 && r() < .6) m.ref = pick(S.members).id;
-    if (r() > .025) m.waiver = { at: m.joined + 5 * MIN };
+    r();
     S.members.push(m);
 
     // subscription chain
@@ -294,7 +294,7 @@ N.seed = async (onProg = () => { }) => {
   onProg(.74, 'بنضيف الزوار');
   for (let k = 0; k < 34; k++) {
     const dk = N.addD(TODAY, -ri(0, 60)); const g = r() < .7 ? 'm' : 'f';
-    const m = { id: 'mw' + k + 'x' + ri(100, 999), no: 1001 + S.members.length, name: (g === 'm' ? pick(MALE) : pick(FEMALE)) + ' ' + pick(LAST), ph: '01' + pick(['0', '1', '2', '5']) + String(ri(10000000, 99999999)), g, dob: N.addD(TODAY, -ri(18, 40) * 365), b: 'b1', joined: at(dk, ri(700, 1260)), src: 'walkin', tags: ['day'], notes: [], card: 1, qs: hex(16), waiver: { at: at(dk, 700) } };
+    const m = { id: 'mw' + k + 'x' + ri(100, 999), no: 1001 + S.members.length, name: (g === 'm' ? pick(MALE) : pick(FEMALE)) + ' ' + pick(LAST), ph: '01' + pick(['0', '1', '2', '5']) + String(ri(10000000, 99999999)), g, dob: N.addD(TODAY, -ri(18, 40) * 365), b: 'b1', joined: at(dk, ri(700, 1260)), src: 'walkin', tags: ['day'], notes: [], card: 1, qs: hex(16) };
     if (m.joined > NOW) m.joined = NOW - ri(20, 200) * MIN;
     S.members.push(m);
     const p = S.plans.find(x => x.id === 'day');

@@ -12,7 +12,7 @@ const NEVER = /(^|\/)(app-version\.json|sw\.js)$/;
 /* files a page asks for later, so they are not in its HTML */
 const LATER = {
   'app.html': ['assets/vendor/supabase.js?v=2116', 'assets/vendor/jsQR.js', 'assets/img/x2-logo.webp', 'assets/img/x2-logo-white.webp', 'assets/img/ph/desk.webp', 'assets/img/ph/scan.webp'],
-  'gate.html': ['assets/vendor/supabase.js?v=2116', 'assets/vendor/jsQR.js', 'assets/img/x2-logo.webp', 'assets/img/ph/scan.webp'],
+  'gate.html': ['assets/vendor/supabase.js?v=2116', 'assets/vendor/jsQR.js', 'assets/tick.js?v=1', 'assets/img/x2-logo.webp', 'assets/img/ph/scan.webp'],
   'coach.html': ['assets/vendor/supabase.js?v=2116', 'assets/img/x2-logo.webp'],
   'member.html': ['assets/vendor/supabase.js?v=2116', 'assets/img/app/mark.webp', 'assets/img/app/mark-160.webp', 'assets/img/x2-logo-white.webp'],
   'index.html': [],

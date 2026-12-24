@@ -205,16 +205,18 @@ N.views.plans = {
     const act = {}; S().subs.forEach(s => { if (s.st === 'ok' && s.s <= dk && dk <= s.e) act[s.p] = (act[s.p] || 0) + 1; });
     const rev = {}; const since = N.now() - 30 * N.DAY; S().invs.filter(i => i.st !== 'void' && i.at >= since).forEach(i => i.lines.forEach(l => { if (l.ref && R.plan(l.ref)) rev[l.ref] = (rev[l.ref] || 0) + l.t; }));
     const can = R.can('plans');
-    N.set(el, h`${N.ph('Plans', 'الباقات والعروض · أي تغيير في السعر بيتسجل ومش بيأثر على الاشتراكات القديمة', can ? h`<button class="btn" data-promo>${ic('percent', 's')} كود خصم</button><button class="btn pri" data-new>${ic('plus', 's')} باقة جديدة</button>` : '')}
-      <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">${S().plans.map((p, i) => h`<div class="card rise" style="--i:${i};padding:18px;border-top:4px solid ${p.color};${p.on ? '' : 'opacity:.55'}"><div class="row"><div class="grow"><div class="tiny mut" style="font-family:CG;font-weight:700">${p.en}</div><b style="font-size:18px">${p.ar}</b></div>${p.pop ? h`<span class="tag ac">الأكثر طلباً</span>` : ''}</div>
+    N.set(el, h`${N.ph('Plans', 'الباقات والعروض · أي تغيير في السعر بيتسجل ومش بيأثر على الاشتراكات القديمة', can ? h`<button class="btn" data-secs>${ic('grid', 's')} الأقسام</button><button class="btn" data-promo>${ic('percent', 's')} كود خصم</button><button class="btn pri" data-new>${ic('plus', 's')} باقة جديدة</button>` : '')}
+      ${R.plansBySec().filter(g => g.plans.length || can).map(g => h`<div class="sec-t">${(g.sec.en || '').toUpperCase()}${g.sec.en ? ' · ' : ''}${g.sec.ar}</div>${g.plans.length ? '' : h`<div class="mut small">مفيش باقات في القسم ده. افتح أي باقة واختار لها القسم</div>`}<div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">${g.plans.map((p, i) => h`<div class="card rise" style="--i:${i};padding:18px;border-top:4px solid ${p.color};${p.on ? '' : 'opacity:.55'}"><div class="row"><div class="grow"><div class="tiny mut" style="font-family:CG;font-weight:700">${p.en}</div><b style="font-size:18px">${p.ar}</b></div>${p.pop ? h`<span class="tag ac">الأكثر طلباً</span>` : ''}</div>
         <div style="font:800 30px CG;margin:10px 0 2px">${N.fmt(p.price)} <small class="mut" style="font-size:13px">ج.م</small></div><div class="small mut2">${p.desc || ''}</div>
         <div class="row w small mut2" style="margin-top:12px;gap:10px">${p.n ? h`<span>${N.sess(p.n)}</span>` : h`<span>مفتوح</span>`}<span>${N.days(p.days)}</span>${p.fz ? h`<span>تجميد ${p.fz}</span>` : ''}${p.cls ? h`<span>كلاسات</span>` : ''}${p.br === 'all' ? h`<span>الفرعين</span>` : ''}${p.guests ? h`<span>${p.guests} ضيوف</span>` : ''}</div>
-        <div class="row" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)"><span class="small"><b class="num">${act[p.id] || 0}</b> شغّال</span>${R.can('finance') ? h`<span class="small mut">· ${N.mt(rev[p.id] || 0)} في 30 يوم</span>` : ''}<span class="sp"></span>${can ? h`<button class="btn sm" data-edit="${p.id}">${ic('edit', 's')}</button>` : ''}</div></div>`)}</div>
+        <div class="row" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)"><span class="small"><b class="num">${act[p.id] || 0}</b> شغّال</span>${R.can('finance') ? h`<span class="small mut">· ${N.mt(rev[p.id] || 0)} في 30 يوم</span>` : ''}</div>${can ? h`<div class="row" style="margin-top:8px;justify-content:flex-end;gap:6px">${i ? h`<button class="btn sm ghost" data-mv="${p.id}|-1" aria-label="قدّم ${p.ar}">${ic('arrow', 's flip')}</button>` : ''}${i < g.plans.length - 1 ? h`<button class="btn sm ghost" data-mv="${p.id}|1" aria-label="أخّر ${p.ar}">${ic('arrow', 's')}</button>` : ''}<button class="btn sm" data-edit="${p.id}" aria-label="عدّل ${p.ar}">${ic('edit', 's')}</button></div>` : ''}</div>`)}</div>`)}
       <div class="sec-t">PROMO CODES · أكواد الخصم</div>
       <div class="card"><div class="tbl-wrap"><table class="tbl cards"><thead><tr><th>Code</th><th>Discount</th><th>Valid</th><th>Plans</th><th class="n">Used</th><th>Status</th></tr></thead><tbody>${S().promos.map(p => h`<tr><td class="main"><b class="en">${p.code}</b> <span class="mut small">${p.ar}</span></td><td data-l="الخصم">${p.kind === 'pct' ? p.v + '%' : N.mt(p.v)}</td><td data-l="الصلاحية">${p.f ? N.fd(p.f) + ' ← ' + N.fd(p.t) : 'مفتوح'}</td><td data-l="الباقات">${p.plans ? p.plans.map(x => R.plan(x).ar).join('، ') : 'كل الباقات'}</td><td class="n" data-l="استخدام">${p.used}${p.max ? ' / ' + p.max : ''}</td><td data-l="الحالة">${can ? h`<label class="sw"><input type="checkbox" data-pon="${p.id}" ${p.on ? N.raw('checked') : ''}><span></span></label>` : N.pill(p.on ? 'ok' : '', p.on ? 'شغال' : 'متوقف')}</td></tr>`)}</tbody></table></div></div>`);
     el.onclick = async e => {
       const ed = e.target.closest('[data-edit]'); if (ed) return planEdit(R.plan(ed.dataset.edit));
       if (e.target.closest('[data-new]')) return planEdit(null);
+      if (e.target.closest('[data-secs]')) return secEdit();
+      const mv = e.target.closest('[data-mv]'); if (mv) { const [id, by] = mv.dataset.mv.split('|'); const ap = await N.approve('plans', 'ترتيب الباقات'); if (!ap) return; R.movePlan(id, +by); N.render(); return; }
       if (e.target.closest('[data-promo]')) return promoNew();
     };
     el.onchange = async e => { const t = e.target.closest('[data-pon]'); if (!t) return; const ap = await N.approve('plans', (t.checked ? 'تشغيل' : 'إيقاف') + ' كود ' + S().promos.find(p => p.id === t.dataset.pon).code); if (!ap) { t.checked = !t.checked; return; } N.tx(s => { const p = s.promos.find(x => x.id === t.dataset.pon); p.on = t.checked; N.audit.add(s, 'promo.toggle', 'promo', p.id, p.code + ' · ' + (p.on ? 'شغال' : 'متوقف'), null, ap.ok); }); };
@@ -228,17 +230,44 @@ const planEdit = p => {
     <div class="field"><label>Days valid <small>المدة بالأيام</small></label><input class="inp num" name="days" value="${p.days}"></div><div class="field"><label>Sessions <small>عدد الحصص (فاضي = مفتوح)</small></label><input class="inp num" name="n" value="${p.n ?? ''}"></div>
     <div class="field"><label>Freeze days <small>أيام التجميد</small></label><input class="inp num" name="fz" value="${p.fz || 0}"></div><div class="field"><label>Freeze times <small>مرات</small></label><input class="inp num" name="fzn" value="${p.fzn || 0}"></div>
     <div class="field"><label>Guest passes <small>زيارات ضيوف</small></label><input class="inp num" name="guests" value="${p.guests || 0}"></div><div class="field"><label>Color</label><input class="inp" type="color" name="color" value="${p.color}"></div>
+    <div class="field full"><label>Section <small>القسم اللي بتظهر فيه وقت الاشتراك</small></label><select class="inp" name="sec">${R.planSecs().map(x => h`<option value="${x.id}" ${R.secOf(p) === x.id ? N.raw('selected') : ''}>${x.ar}</option>`)}</select></div>
     <div class="field full"><label>Description <small>وصف قصير</small></label><input class="inp" name="desc" value="${p.desc || ''}"></div>
     <label class="row small b" style="gap:8px"><span class="sw"><input type="checkbox" name="cls" ${p.cls ? N.raw('checked') : ''}><span></span></span>شامل الكلاسات</label><label class="row small b" style="gap:8px"><span class="sw"><input type="checkbox" name="all" ${p.br === 'all' ? N.raw('checked') : ''}><span></span></span>كل الفروع</label><label class="row small b" style="gap:8px"><span class="sw"><input type="checkbox" name="on" ${p.on ? N.raw('checked') : ''}><span></span></span>متاحة للبيع</label></form>
     ${p.hist && p.hist.length > 1 ? h`<div class="sec-t">PRICE HISTORY · تاريخ السعر</div><div class="tl">${p.hist.slice().reverse().map(x => h`<div class="ti"><b class="num">${N.fmt(x.price)}</b><div class="small mut">${N.fd(x.at, true)}${x.by ? ' · ' + R.uname(x.by) : ''}</div></div>`)}</div>` : ''}`, h`<span class="sp"></span><button class="btn pri" data-go>${ic('check')} حفظ</button>`);
+  { const f = sh.body.querySelector('form'); f.k.onchange = () => { if (n) f.sec.value = R.secOf({ k: f.k.value }); }; }
   sh.foot.querySelector('[data-go]').onclick = async () => {
     const f = sh.body.querySelector('form');
-    const d = { ar: f.ar.value.trim(), en: f.en.value.trim(), k: f.k.value, price: +f.price.value || 0, days: +f.days.value || 1, n: f.n.value ? +f.n.value : null, fz: +f.fz.value || 0, fzn: +f.fzn.value || 0, guests: +f.guests.value || 0, color: f.color.value, desc: f.desc.value.trim(), cls: f.cls.checked, br: f.all.checked ? 'all' : undefined, on: f.on.checked };
+    const d = { sec: f.sec.value, ar: f.ar.value.trim(), en: f.en.value.trim(), k: f.k.value, price: +f.price.value || 0, days: +f.days.value || 1, n: f.n.value ? +f.n.value : null, fz: +f.fz.value || 0, fzn: +f.fzn.value || 0, guests: +f.guests.value || 0, color: f.color.value, desc: f.desc.value.trim(), ord: n || f.sec.value !== R.secOf(p) ? 1000 + S().plans.length : p.ord, cls: f.cls.checked, br: f.all.checked ? 'all' : undefined, on: f.on.checked };
     if (!d.ar || !(d.price > 0) || !(d.days >= 1) || d.n < 0) return N.toast('الاسم والسعر والمدة لازم يكونوا مظبوطين', 'bad');
     const ap = await N.approve('plans', (n ? 'باقة جديدة: ' : 'تعديل ' + p.ar + ': ') + d.ar + ' · ' + N.mt(d.price)); if (!ap) return;
     N.tx(s => { let x = s.plans.find(y => y.id === p.id); const ks = x ? Object.keys(d).filter(k => (d[k] ?? null) !== (x[k] ?? null)) : [], pk = o => Object.fromEntries(ks.map(k => [k, o[k] ?? null])), was = x && pk(x); if (!x) { x = Object.assign({ id: p.id, hist: [] }, d); s.plans.push(x); } else { if (x.price !== d.price) x.hist.push({ at: N.now(), price: d.price, from: x.price, by: N.me.id }); Object.assign(x, d); } if (!x.hist.length) x.hist.push({ at: N.now(), price: d.price, by: N.me.id }); N.audit.add(s, n ? 'plan.add' : 'plan.edit', 'plan', x.id, x.ar + ' · ' + N.mt(x.price), ks.length ? { before: was, after: pk(x) } : null, ap.ok); });
     sh.close(); N.toast('اتحفظ', 'ok'); N.render();
   };
+};
+/* the sections plans are grouped in when selling: names, order, new ones */
+const secEdit = () => {
+  let L = R.planSecs().map(x => Object.assign({}, x));
+  const sh = N.sheet({ title: 'Plan sections', ar: 'أقسام الباقات وترتيبها', icon: 'grid' });
+  const used = id => S().plans.filter(p => R.secOf(p) === id).length;
+  const draw = () => {
+    sh.set(h`<div class="mut small" style="margin-bottom:12px">الأقسام بتظهر تحت بعض بالترتيب ده وقت الاشتراك والتجديد.</div>
+      ${L.map((x, i) => h`<div class="card pad" style="margin-bottom:10px"><div class="fgrid"><div class="field"><label>Arabic name <small>الاسم</small></label><input class="inp" data-ar="${i}" value="${x.ar}"></div><div class="field"><label>English name</label><input class="inp" data-en="${i}" value="${x.en || ''}" dir="ltr"></div></div>
+        <div class="row" style="margin-top:10px"><span class="small mut">${used(x.id)} باقات</span><span class="sp"></span><button class="btn sm" data-up="${i}" ${i ? '' : N.raw('disabled')}>فوق</button><button class="btn sm" data-dn="${i}" ${i < L.length - 1 ? '' : N.raw('disabled')}>تحت</button><button class="btn sm ghost" data-rm="${i}" ${used(x.id) || L.length < 2 ? N.raw('disabled') : ''} aria-label="شيل القسم">${ic('trash', 's')}</button></div></div>`)}
+      <button class="btn payadd" data-add>${ic('plus', 's')} قسم جديد</button>`, h`<button class="btn ghost" data-x2>إلغاء</button><span class="sp"></span><button class="btn pri" data-go>${ic('check')} حفظ</button>`);
+    sh.foot.querySelector('[data-x2]').onclick = () => sh.close();
+    sh.foot.querySelector('[data-go]').onclick = async () => {
+      L.forEach(x => { x.ar = x.ar.trim(); x.en = (x.en || '').trim(); });
+      if (L.some(x => !x.ar)) return N.toast('اكتب اسم كل قسم', 'bad');
+      const ap = await N.approve('plans', 'أقسام الباقات'); if (!ap) return;
+      R.setPlanSecs(L, ap.ok); sh.close(); N.toast('اتحفظ', 'ok'); N.render();
+    };
+  };
+  sh.body.oninput = e => { const a = e.target.dataset; if (a.ar != null) L[a.ar].ar = e.target.value; if (a.en != null) L[a.en].en = e.target.value; };
+  sh.body.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return; const a = b.dataset, sw = (i, j) => { [L[i], L[j]] = [L[j], L[i]]; draw(); };
+    if (a.up != null) sw(+a.up, +a.up - 1); else if (a.dn != null) sw(+a.dn, +a.dn + 1); else if (a.rm != null) { L.splice(+a.rm, 1); draw(); } else if ('add' in a) { L.push({ id: N.uid('sec'), ar: '', en: '' }); draw(); const x = sh.body.querySelector('[data-ar="' + (L.length - 1) + '"]'); if (x) x.focus(); }
+  };
+  draw();
 };
 const promoNew = () => {
   const sh = N.sheet({ title: 'Promo code', ar: 'كود خصم جديد', icon: 'percent' });

@@ -71,35 +71,41 @@ N.payPanel = (host, total, opt = {}) => {
 };
 
 /* ---------- discount / promo panel ---------- */
-const DISC_QUICK = [5, 10, 15, 20, 30, 50];
+/* one button. It opens a ready 20% and a box to type any other discount. Nobody has to approve it; the sale's line in the log says how much it was. */
+const DISC_READY = 20;
 N.discPanel = (host, onChange) => {
-  const st = { promo: '', disc: '', pct: false, waive: false, prErr: '', custom: false, code: false };
+  const st = { promo: '', disc: '', pct: true, waive: false, prErr: '', open: false, own: false, code: false };
   const draw = (q) => {
-    const max = R.discMax(), was = host.contains(document.activeElement) && document.activeElement.matches('input') ? document.activeElement.dataset.f : null;
-    const on = v => !st.custom && st.pct && +st.disc === v;
-    N.set(host, h`<div class="lbl" style="margin-bottom:8px">Discount <small>خصم${max < 50 ? ' · من غير موافقة لحد ' + max + '%' : ''}</small></div>
-      <div class="chips disc-chips">
-        <button type="button" class="chip ${!st.custom && !+st.disc ? 'on' : ''}" data-d="0">بدون</button>
-        ${DISC_QUICK.map(v => h`<button type="button" class="chip ${on(v) ? 'on' : ''}" data-d="${v}">${v}%${v > max ? ic('shield', 's') : ''}</button>`)}
-        <button type="button" class="chip ${st.custom ? 'on' : ''}" data-custom>رقم تاني</button>
-      </div>
-      ${st.custom ? h`<div class="row" style="gap:6px;margin-top:10px"><input class="inp num" data-f="disc" inputmode="numeric" value="${st.disc}" placeholder="0" data-live="1"><div class="seg" data-pct><span class="pill"></span><button type="button" data-v="egp" class="${st.pct ? '' : 'on'}">ج.م</button><button type="button" data-v="pct" class="${st.pct ? 'on' : ''}">%</button></div></div>` : ''}
-      ${q && q.disc ? h`<div class="hint">خصم ${N.mt(q.disc)} (${q.discPct}%)${q.discPct > max ? ' · محتاج موافقة' : ''}</div>` : ''}
-      ${st.code || st.promo || st.prErr ? h`<div class="row" style="gap:6px;margin-top:10px"><input class="inp" data-f="promo" value="${st.promo}" placeholder="كود الخصم" style="text-transform:uppercase" data-live="1"><button type="button" class="btn" data-apply>طبّق</button></div><div class="hint ${st.prErr ? 'bad' : ''}">${st.prErr || (q && q.promo && !q.promo.err ? 'اتطبق: ' + q.promo.ar + ' · -' + N.mt(q.prAmt) : '')}</div>` : h`<button type="button" class="btn ghost sm" data-code style="margin-top:8px">عندك كود خصم؟</button>`}`);
-    const di = host.querySelector('[data-f="disc"]'); if (di) di.oninput = () => { st.disc = di.value.replace(/[^\d.]/g, ''); clearTimeout(st.t); st.t = setTimeout(onChange, 400); };
+    const was = host.contains(document.activeElement) && document.activeElement.matches('input') ? document.activeElement.dataset.f : null;
+    N.set(host, h`<div class="disc-box"><button type="button" class="btn ${st.open ? 'on' : ''}" data-open aria-expanded="${st.open}">${ic('percent', 's')} Discount <small style="font-weight:500">خصم</small></button>
+      ${st.open ? h`<button type="button" class="btn d20 ${!st.own && +st.disc === DISC_READY ? 'on' : ''}" data-ready>${DISC_READY}%</button>
+      <div class="disc-own"><input class="inp num" data-f="disc" inputmode="decimal" value="${st.own ? st.disc : ''}" placeholder="اكتب الخصم" aria-label="اكتب الخصم" data-live="1"><div class="seg" data-pct><span class="pill"></span><button type="button" data-v="egp" class="${st.own && st.pct ? '' : 'on'}">ج.م</button><button type="button" data-v="pct" class="${st.own && st.pct ? 'on' : ''}">%</button></div></div>` : ''}</div>
+      ${q && q.disc ? h`<div class="hint">خصم ${N.mt(q.disc)}${q.discPct ? ' (' + q.discPct + '%)' : ''}</div>` : ''}
+      ${!st.open || !S().promos.some(p => p.on) ? '' : st.code || st.promo || st.prErr ? h`<div class="row" style="gap:6px;margin-top:10px"><input class="inp" data-f="promo" value="${st.promo}" placeholder="كود الخصم" style="text-transform:uppercase" data-live="1"><button type="button" class="btn" data-apply>طبّق</button></div><div class="hint ${st.prErr ? 'bad' : ''}">${st.prErr || (q && q.promo && !q.promo.err ? 'اتطبق: ' + q.promo.ar + ' · -' + N.mt(q.prAmt) : '')}</div>` : h`<button type="button" class="btn ghost sm" data-code style="margin-top:8px">عندك كود خصم؟</button>`}`);
+    const di = host.querySelector('[data-f="disc"]');
+    if (di) di.oninput = () => {
+      const v = N.latin(di.value).replace(/[^\d.]/g, '');
+      if (!st.own) { st.own = true; st.pct = false; }
+      st.disc = v; clearTimeout(st.t); st.t = setTimeout(onChange, 400);
+    };
     const pi = host.querySelector('[data-f="promo"]'); if (pi) pi.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); apply(); } };
-    const sg = host.querySelector('[data-pct]'); if (sg) N.seg(sg, v => { st.pct = v === 'pct'; onChange(); });
+    const sg = host.querySelector('[data-pct]'); if (sg) N.seg(sg, v => { if (!st.own) { st.own = true; st.disc = ''; } st.pct = v === 'pct'; onChange(); host.querySelector('[data-f="disc"]').focus(); });
     if (was) { const i = host.querySelector('[data-f="' + was + '"]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
   };
   const apply = () => { st.promo = host.querySelector('[data-f="promo"]').value.trim().toUpperCase(); onChange(); };
   host.onclick = e => {
-    const d = e.target.closest('[data-d]');
-    if (d) { clearTimeout(st.t); st.custom = false; st.pct = true; st.disc = +d.dataset.d ? d.dataset.d : ''; return onChange(); }
-    if (e.target.closest('[data-custom]')) { if (!st.custom) { st.custom = true; st.pct = false; st.disc = ''; onChange(); } return host.querySelector('[data-f="disc"]').focus(); }
+    if (e.target.closest('[data-open]')) {
+      clearTimeout(st.t); st.open = !st.open;
+      if (!st.open) { st.disc = ''; st.own = false; st.promo = ''; st.code = false; }   // closing it takes the discount off
+      return onChange();
+    }
+    if (e.target.closest('[data-ready]')) { clearTimeout(st.t); const off = !st.own && +st.disc === DISC_READY; st.own = false; st.pct = true; st.disc = off ? '' : String(DISC_READY); return onChange(); }
     if (e.target.closest('[data-code]')) { st.code = true; onChange(); return host.querySelector('[data-f="promo"]').focus(); }
     if (e.target.closest('[data-apply]')) apply();
   };
-  return { st, draw };
+  /* a number typed a moment before pressing pay still counts */
+  const settle = () => { if (st.t) { clearTimeout(st.t); st.t = null; } };
+  return { st, draw, settle };
 };
 
 /* ---------- checkout (shared by every sale) ---------- */
@@ -126,30 +132,28 @@ N.checkout = (o) => {
       <div class="r tot"><span>الإجمالي</span><span class="v">${N.fmt(q.tot)} ج.م</span></div></div>`);
     const w = sumH.querySelector('[data-waive]'); if (w) w.onclick = () => { disc.st.waive = !disc.st.waive; recalc(); };
   };
-  const payLabel = (paid, due) => { const b = sh.foot && sh.foot.querySelector('[data-pay] span'); if (!b || !q) return; b.textContent = !q.tot ? 'أكّد' : !due ? 'ادفع ' + N.mt(q.tot) : paid ? 'ادفع ' + N.mt(paid) + ' · الباقي ' + N.mt(due) : 'سجّل ' + N.mt(due) + ' متأخرات'; };
+  const payLabel = (paid, due) => { const b = sh.foot && sh.foot.querySelector('[data-pay] span'); if (!b || !q) return; b.textContent = !q.tot ? 'سجّل الاشتراك' : !due ? 'ادفع ' + N.mt(q.tot) : paid ? 'ادفع ' + N.mt(paid) + ' · الباقي ' + N.mt(due) : 'سجّل ' + N.mt(due) + ' متأخرات'; };
   const pay = N.payPanel(payH, () => q ? q.tot : 0, { onChange: payLabel });
   const recalc = () => {
     q = quote();
     disc.st.prErr = q.promo && q.promo.err ? q.promo.err : '';
     if (o.top) N.set(topH, o.top());
     drawSum(); disc.draw(q); pay.redraw();
-    N.set(sh.foot, h`<button class="btn ghost" data-x2>إلغاء</button><span class="sp"></span><button class="btn pri lg" data-pay ${q.lines.length ? '' : N.raw('disabled')}>${ic('check')}<span>${q.tot ? 'ادفع ' + N.mt(q.tot) : 'أكّد'}</span></button>`);
+    N.set(sh.foot, h`<button class="btn ghost" data-x2>إلغاء</button><span class="sp"></span><button class="btn pri lg" data-pay ${q.lines.length ? '' : N.raw('disabled')}>${ic('check')}<span>${q.tot ? 'ادفع ' + N.mt(q.tot) : 'سجّل الاشتراك'}</span></button>`);
     sh.foot.querySelector('[data-x2]').onclick = () => sh.close();
     sh.foot.querySelector('[data-pay]').onclick = go;
     const now = pay.get(); payLabel(now.paid, now.due);
     o.onRecalc && o.onRecalc(q);
   };
   const go = async () => {
+    const seen = q.tot; disc.settle();
+    if (quote().tot !== seen) { recalc(); return N.toast('الإجمالي اتغيّر بعد الخصم. راجعه وادفع', 'info'); }
     if (o.validate) { const err = o.validate(); if (err) { N.toast(err, 'bad'); return; } }
     const p = pay.get();
     if (p.cash && !(await N.needShift())) return;
     let ok = null;
     const full = R.quote({ plan: o.plan ? o.plan() : null, m: o.m && o.m(), extra: o.lines ? o.lines() : [] });
-    const waived = full.sub - q.sub; const pct = full.sub ? Math.round((q.disc + waived) / full.sub * 100) : 0;
-    if ((q.disc || waived) && pct > R.discMax()) {
-      const ap = await N.approve('discount', 'خصم ' + pct + '% (' + N.mt(q.disc + waived) + ') على ' + (o.m && o.m() ? o.m().name : o.who ? o.who() : 'العميل'), { force: true, filter: u => R.discMax(u) >= pct });
-      if (!ap) return; ok = ap.ok;
-    }
+    const waived = full.sub - q.sub;
     if (p.due > 0) {
       if (!o.needMember && (!o.m || !o.m())) { N.toast('البيع بالآجل لازم يبقى على عضو', 'bad'); return; }
       const ap = await N.approve('debt_allow', 'يدفع ' + N.mt(p.paid) + ' والباقي ' + N.mt(p.due) + ' لحد ' + N.fd(p.dd));
@@ -160,7 +164,7 @@ N.checkout = (o) => {
     if (o.beforeSell) { m = await o.beforeSell(m); if (!m && o.needMember) { btn.disabled = false; return; } }
     const lines = q.lines.map(l => Object.assign({}, l));
     if (o.decorate) o.decorate(lines);
-    const res = R.sell({ m, name: o.name ? o.name() : null, lines, disc: q.disc + (disc.st.waive ? 0 : 0), prAmt: q.prAmt, promo: q.promo && !q.promo.err ? q.promo.code : null, tot: q.tot, pays: p.pays, dd: p.due ? p.dd : null, ok, sh: (R.curShift() || {}).id });
+    const res = R.sell({ m, name: o.name ? o.name() : null, lines, disc: q.disc, waived, prAmt: q.prAmt, promo: q.promo && !q.promo.err ? q.promo.code : null, tot: q.tot, pays: p.pays, dd: p.due ? p.dd : null, ok, sh: (R.curShift() || {}).id });
     if (o.after) await o.after(res, sh);
     N.saleDone(sh, res, Object.assign({ m }, o.done || {}));
   };
@@ -189,18 +193,21 @@ N.saleDone = (sh, res, o = {}) => {
 };
 
 /* ---------- plan picker ---------- */
-N.planCards = (sel, filter = () => true, m) => {
-  const ps = S().plans.filter(p => p.on && filter(p));
-  return h`<div class="planpick">${ps.map(p => h`<button type="button" class="pp ${sel === p.id ? 'on' : ''}" data-plan="${p.id}">${p.pop ? h`<span class="pop-t">POPULAR</span>` : ''}<span class="stripe" style="background:${p.color}"></span><span class="pp-en">${p.en}</span><span class="pn">${p.ar}</span><span class="tiny mut">${p.desc || ''}</span><span class="pr">${N.fmt(p.price)} <small>ج.م</small></span></button>`)}</div>`;
+N.planCards = (sel, filter = () => true) => {
+  const gs = R.plansBySec(p => p.on && filter(p)).filter(g => g.plans.length);
+  return h`${gs.map(g => h`<section class="plansec">${gs.length > 1 ? h`<h4>${g.sec.ar} <small>${g.sec.en || ''}</small></h4>` : ''}<div class="planpick">${g.plans.map(p => h`<button type="button" class="pp ${sel === p.id ? 'on' : ''}" data-plan="${p.id}">${p.pop ? h`<span class="pop-t">POPULAR</span>` : ''}<span class="stripe" style="background:${p.color}"></span><span class="pp-en">${p.en}</span><span class="pn">${p.ar}</span><span class="tiny mut">${p.desc || ''}</span><span class="pr">${N.fmt(p.price)} <small>ج.م</small></span></button>`)}</div></section>`)}`;
 };
+/* a start day is picked while selling only. The end day follows it. */
+const startBox = (name, val, min, p, note) => h`<div class="field"><label>Starts <small>يبدأ من</small></label><input class="inp" type="date" ${N.raw(name)} value="${val}" min="${min}"><div class="hint">بيخلص ${N.fd(N.addD(val, p.days - 1), true)}${note ? ' · ' + note : ''}</div></div>`;
+const startOk = (v, min) => v && v >= min ? v : min;
 
-/* ---------- JOIN: new member in 4 steps ---------- */
+/* ---------- JOIN: new member in 3 steps ---------- */
 N.join = (pre = {}) => {
   if (!R.can('member_create')) return N.toast('مش ضمن صلاحياتك', 'warn');
-  const d = Object.assign({ name: '', ph: '', g: 'm', dob: '', addr: '', job: '', src: '', photo: null, plan: 'm1', start: N.today(), coach: '', ref: null, sig: null, later: false, tags: [] }, pre);
+  const d = Object.assign({ name: '', ph: '', g: 'm', dob: '', addr: '', job: '', src: '', photo: null, plan: 'm1', start: N.today(), coach: '', ref: null, tags: [] }, pre);
   let step = 1, dupes = [];
-  const sh = N.sheet({ title: 'New member', ar: 'عضو جديد في 4 خطوات', wide: true, icon: 'userplus' });
-  const steps = () => h`<div class="steps">${[1, 2, 3, 4].map(i => h`<span class="st ${i < step ? 'done' : i === step ? 'on' : ''}"></span>`)}</div><div class="row small mut" style="margin:-10px 0 16px;justify-content:space-between"><span>${['البيانات', 'الباقة', 'الإقرار', 'الدفع'][step - 1]}</span><span>${step}/4</span></div>`;
+  const sh = N.sheet({ title: 'New member', ar: 'عضو جديد في 3 خطوات', wide: true, icon: 'userplus' });
+  const steps = () => h`<div class="steps">${[1, 2, 3].map(i => h`<span class="st ${i < step ? 'done' : i === step ? 'on' : ''}"></span>`)}</div><div class="row small mut" style="margin:-10px 0 16px;justify-content:space-between"><span>${['البيانات', 'الباقة', 'الدفع'][step - 1]}</span><span>${step}/3</span></div>`;
   const s1 = () => {
     sh.set(h`${steps()}<form data-f autocomplete="off"><div class="fgrid">
         <div class="field full"><label>Full name <small>الاسم رباعي</small></label><input class="inp" name="name" value="${d.name}" placeholder="مثلاً: محمد أحمد محمود علي" autocomplete="off"></div>
@@ -244,35 +251,18 @@ N.join = (pre = {}) => {
     sh.set(h`${steps()}<div class="lbl" style="margin-bottom:10px">Plan <small>اختار الباقة</small></div>
       ${N.planCards(d.plan, p2 => p2.k !== 'pass' && (!p2.tag || d.tags.includes(p2.tag)))}
       <div class="fgrid" style="margin-top:16px">
-        <div class="field"><label>Starts <small>يبدأ من</small></label><input class="inp" type="date" name="start" value="${d.start}" min="${N.today()}"><div class="hint">بيخلص ${N.fd(N.addD(d.start, p.days - 1), true)}</div></div>
+        ${startBox('name="start"', d.start, N.today(), p)}
         ${p.k === 'pt' ? h`<div class="field"><label>Coach <small>الكابتن</small></label><select class="inp" name="coach">${coaches.map(c => h`<option value="${c.id}" ${d.coach === c.id ? N.raw('selected') : ''}>${R.uname(c.id)} · ${c.sp}</option>`)}</select></div>` : ''}
       </div>
       <div class="banner ac" style="margin-top:14px">${ic('info')}<span>${p.ar}: ${p.n ? N.sess(p.n) + ' في ' : ''}${N.days(p.days)}${p.fz ? ' · تجميد لحد ' + N.days(p.fz) : ''}${p.cls ? ' · شامل الكلاسات' : ''}${p.win ? ' · من ' + N.fmin(p.win[0]) + ' لـ ' + N.fmin(p.win[1]) : ''}${p.br === 'all' ? ' · الفرعين' : ''}</span></div>`,
-      h`<button class="btn ghost" data-back>${ic('arrow', 's flip')} رجوع</button><span class="sp"></span><button class="btn pri lg" data-next>الإقرار ${ic('arrow', 's')}</button>`);
+      h`<button class="btn ghost" data-back>${ic('arrow', 's flip')} رجوع</button><span class="sp"></span><button class="btn pri lg" data-next>الدفع ${ic('arrow', 's')}</button>`);
     sh.body.onclick = e => { const b = e.target.closest('[data-plan]'); if (b) { d.plan = b.dataset.plan; if (R.plan(d.plan).k === 'pt' && !d.coach) d.coach = coaches[0] && coaches[0].id; s2(); } };
-    sh.body.querySelector('[name=start]').onchange = e => { d.start = e.target.value || N.today(); s2(); };
+    sh.body.querySelector('[name=start]').onchange = e => { d.start = startOk(e.target.value, N.today()); s2(); };
     const c = sh.body.querySelector('[name=coach]'); if (c) c.onchange = () => d.coach = c.value;
     sh.foot.querySelector('[data-back]').onclick = () => { step = 1; s1(); };
     sh.foot.querySelector('[data-next]').onclick = () => { if (R.plan(d.plan).k === 'pt') d.coach = sh.body.querySelector('[name=coach]').value; step = 3; s3(); };
   };
-  let pad;
   const s3 = () => {
-    sh.set(h`${steps()}<div class="card pad" style="max-height:220px;overflow:auto;font-size:13.5px;line-height:1.8"><b>إقرار السلامة واللوائح</b><br>
-      أقر إني لائق صحياً لممارسة الرياضة، وهبلّغ الكابتن بأي إصابة أو مرض عندي.<br>هلتزم بتعليمات الكابتن وأمان الأجهزة، والجيم مش مسؤول عن أي إصابة بسبب مخالفة التعليمات.<br>
-      الاشتراك شخصي ومينفعش يتنقل غير بطلب ورسوم. التجميد بيتطلب من الاستقبال أو الأبلكيشن.<br>الكاميرات شغالة في الصالة للأمان. الأغراض الشخصية مسؤوليتي في اللوكر.</div>
-      <div class="lbl" style="margin:14px 0 8px">Signature <small>الإمضاء</small></div><canvas class="sig"></canvas>
-      <div class="row" style="margin-top:8px"><button type="button" class="btn ghost sm" data-clr>امسح</button><span class="sp"></span><label class="row small b" style="gap:8px;cursor:pointer"><span class="sw"><input type="checkbox" data-later ${d.later ? N.raw('checked') : ''}><span></span></span>هيمضي بعدين</label></div>`,
-      h`<button class="btn ghost" data-back>${ic('arrow', 's flip')} رجوع</button><span class="sp"></span><button class="btn pri lg" data-next>الدفع ${ic('arrow', 's')}</button>`);
-    pad = N.sigPad(sh.body.querySelector('.sig'));
-    sh.body.querySelector('[data-clr]').onclick = () => pad.clear();
-    sh.foot.querySelector('[data-back]').onclick = () => { step = 2; s2(); };
-    sh.foot.querySelector('[data-next]').onclick = () => {
-      d.later = sh.body.querySelector('[data-later]').checked;
-      if (pad.empty && !d.later) { N.toast('محتاج إمضاء أو علّم «هيمضي بعدين»', 'bad'); return; }
-      d.sig = pad.get(); step = 4; s4();
-    };
-  };
-  const s4 = () => {
     const pl = R.plan(d.plan);
     let created = null;
     N.checkout({
@@ -281,7 +271,7 @@ N.join = (pre = {}) => {
       plan: () => d.plan, m: () => null, who: () => d.name + ' (عضو جديد)',
       decorate: lines => lines.forEach(l => { if (l.k === 'sub') { l.start = d.start; if (pl.k === 'pt') { l.coach = d.coach; l.k = 'pt'; } if (pl.k === 'cls') l.k = 'cls'; } }),
       beforeSell: () => {
-        created = R.addMember({ name: d.name, ph: d.ph, g: d.g, dob: d.dob, addr: d.addr, job: d.job, src: d.src, photo: d.photo, ref: d.ref, tags: d.tags, waiver: d.later ? null : { at: N.now(), sig: d.sig, by: N.me.id } });
+        created = R.addMember({ name: d.name, ph: d.ph, g: d.g, dob: d.dob, addr: d.addr, job: d.job, src: d.src, photo: d.photo, ref: d.ref, tags: d.tags });
         return created;
       },
       needMember: true,
@@ -304,11 +294,13 @@ N.renew = (m, planId, onDone) => {
   const lastEnd = active ? live.map(x => x.e).sort().pop() : null;
   const queued = live.filter(x => x.s > N.today());
   const coaches = S().users.filter(u => u.role === 'coach' && u.on && (!u.b || u.b === N.branchId));
-  let mode = active ? 'after' : 'today', coach = coaches[0] && coaches[0].id;
+  let mode = active ? 'after' : 'today', from = null, coach = coaches[0] && coaches[0].id;
   /* a PT or class pack sits beside the membership: it never replaces it */
   const isAccess = () => { const p = R.plan(plan); return R.ACCESS.includes(p.k) && p.k !== 'pass'; };
   const upgrading = () => mode === 'now' && active && isAccess();
-  const startOf = () => mode === 'after' && active ? N.addD(lastEnd, 1) : N.today();
+  /* the first day it may start: after what they already have, or today. PT and class packs run beside the membership, so today. */
+  const minStart = () => mode === 'after' && active && isAccess() ? N.addD(lastEnd, 1) : N.today();
+  const startOf = () => upgrading() ? N.today() : startOk(from, minStart());
   const credit = () => upgrading() ? N.sum(live, x => R.upgradeCredit(x)) : 0;
   let co = null;
   co = N.checkout({
@@ -316,23 +308,25 @@ N.renew = (m, planId, onDone) => {
     top: () => { const p = R.plan(plan); return h`<div class="row">${N.av(m, 'm')}<div class="grow"><div class="b">${m.name} <span class="mut">#${m.no}</span></div><div class="small mut">${cur ? (R.plan(cur.p) || {}).ar + ' · ' + st.ar + (cur.e ? ' · لحد ' + N.fd(cur.e) : '') : 'مفيش اشتراك قبل كده'}</div></div>${N.stp(st)}</div>
       ${queued.length && isAccess() ? h`<div class="banner warn" style="margin:12px 0 0">${ic('alert')}<span>عنده اشتراك متجدد بالفعل من ${N.fd(queued[0].s)} لحد ${N.fd(lastEnd)}. اتأكد إنك مش بتجدد مرتين</span></div>` : ''}
       <div class="lbl" style="margin:16px 0 10px">Plan <small>الباقة</small></div>${N.planCards(plan, p2 => (p2.k !== 'pass' && (!p2.tag || (m.tags || []).includes(p2.tag))) || p2.id === plan)}
-      ${active && isAccess() ? h`<div class="lbl" style="margin:16px 0 8px">Start <small>يبدأ إمتى</small></div><div class="seg" data-mode><span class="pill"></span><button type="button" data-v="after" class="${mode === 'after' ? 'on' : ''}">بعد ما الحالي يخلص (${N.fd(N.addD(lastEnd, 1))})</button><button type="button" data-v="now" class="${mode === 'now' ? 'on' : ''}">النهارده (ترقية)</button></div>
+      ${active && isAccess() ? h`<div class="lbl" style="margin:16px 0 8px">Start <small>يبدأ إمتى</small></div><div class="seg" data-mode><span class="pill"></span><button type="button" data-v="after" class="${mode === 'after' ? 'on' : ''}">بعد ما الحالي يخلص</button><button type="button" data-v="now" class="${mode === 'now' ? 'on' : ''}">النهارده (ترقية)</button></div>
         ${mode === 'now' ? h`<div class="banner ac" style="margin:10px 0 0">${ic('info')}<span>الباقي من اشتراكه الحالي بيتحسب رصيد ${N.mt(credit())} ويتقفل النهارده</span></div>` : ''}` : ''}
-      ${p.k === 'pt' ? h`<div class="field" style="margin-top:14px"><label>Coach <small>الكابتن</small></label><select class="inp" data-coach>${coaches.map(c => h`<option value="${c.id}" ${coach === c.id ? N.raw('selected') : ''}>${R.uname(c.id)} · ${c.sp}</option>`)}</select></div>` : ''}`; },
+      <div class="fgrid" style="margin-top:14px">${upgrading() ? h`<div class="field"><label>Ends <small>بيخلص</small></label><div class="b">${N.fd(N.addD(N.today(), p.days - 1), true)}</div></div>` : startBox('data-from', startOf(), minStart(), p)}
+      ${p.k === 'pt' ? h`<div class="field"><label>Coach <small>الكابتن</small></label><select class="inp" data-coach>${coaches.map(c => h`<option value="${c.id}" ${coach === c.id ? N.raw('selected') : ''}>${R.uname(c.id)} · ${c.sp}</option>`)}</select></div>` : ''}</div>`; },
     plan: () => plan, m: () => m,
     lines: () => credit() ? [{ k: 'credit', d: 'رصيد الاشتراك الحالي', q: 1, p: -credit(), t: -credit() }] : [],
     validate: () => upgrading() && credit() > R.plan(plan).price ? 'رصيده الباقي أكبر من سعر الباقة دي. اختار باقة أغلى، أو خليها تبدأ بعد ما الحالي يخلص' : null,
-    decorate: lines => { const p = R.plan(plan); lines.forEach(l => { if (l.k === 'sub') { l.start = R.ACCESS.includes(p.k) ? startOf() : N.today(); if (p.k === 'pt') { l.k = 'pt'; l.coach = coach; } if (p.k === 'cls') l.k = 'cls'; if (credit()) l.credit = credit(); } }); },
+    decorate: lines => { const p = R.plan(plan); lines.forEach(l => { if (l.k === 'sub') { l.start = startOf(); if (p.k === 'pt') { l.k = 'pt'; l.coach = coach; } if (p.k === 'cls') l.k = 'cls'; if (credit()) l.credit = credit(); } }); },
     after: res => {
       if (upgrading()) { const why = 'ترقية لـ ' + R.plan(plan).ar + ' برصيد ' + N.mt(credit()), nw = res.subs[0] && res.subs[0].id; live.forEach(x => R.closeForUpgrade(x, why, nw)); }
       onDone && onDone();
     },
-    get done() { return { checkin: !active || upgrading() }; },
+    get done() { return { checkin: isAccess() && startOf() === N.today() && (!active || upgrading()) }; },
     onRecalc: () => {
       const b = co && co.sh.body;
       if (!b) return;
       b.onclick = e => { const x = e.target.closest('[data-plan]'); if (x) { plan = x.dataset.plan; co.recalc(); } };
-      const sg = b.querySelector('[data-mode]'); if (sg) N.seg(sg, v => { mode = v; co.recalc(); });
+      const sg = b.querySelector('[data-mode]'); if (sg) N.seg(sg, v => { mode = v; from = null; co.recalc(); });
+      const fr = b.querySelector('[data-from]'); if (fr) fr.onchange = () => { from = startOk(fr.value, minStart()); co.recalc(); };
       const cs = b.querySelector('[data-coach]'); if (cs) cs.onchange = () => { coach = cs.value; };
     },
   });
@@ -411,14 +405,7 @@ N.override = async (m, ev) => {
   return R.checkin(m, { ev, ov: { by: ap.ok || N.me.id, why } });
 };
 
-/* ---------- waiver, photo, card ---------- */
-N.waiverFlow = m => {
-  const sh = N.sheet({ title: 'Sign waiver', ar: 'إقرار السلامة · ' + m.name, icon: 'sign' });
-  sh.set(h`<div class="card pad" style="font-size:13.5px;line-height:1.8">أقر إني لائق صحياً لممارسة الرياضة، وهلتزم بتعليمات الكابتن واللوائح. الاشتراك شخصي.</div><div class="lbl" style="margin:14px 0 8px">Signature <small>الإمضاء</small></div><canvas class="sig"></canvas>`, h`<button class="btn ghost" data-c>امسح</button><span class="sp"></span><button class="btn pri" data-y>${ic('check')} حفظ</button>`);
-  const pad = N.sigPad(sh.body.querySelector('.sig'));
-  sh.foot.querySelector('[data-c]').onclick = () => pad.clear();
-  sh.foot.querySelector('[data-y]').onclick = () => { if (pad.empty) return N.toast('محتاج إمضاء', 'bad'); R.editMember(m, { waiver: { at: N.now(), sig: pad.get(), by: N.me.id } }, 'member.waiver'); sh.close(); N.toast('الإقرار اتمضى', 'ok'); N.refresh(true); };
-};
+/* ---------- photo, card ---------- */
 N.photoFlow = async m => { const p = await N.capture(); if (!p) return; R.editMember(m, { photo: p }, 'member.photo'); N.toast('الصورة اتحفظت', 'ok'); N.refresh(true); if (N.deskOpen && location.hash.startsWith('#/desk')) N.deskOpen(R.mem(m.id)); };
 N.cardFlow = async (m, reissue) => {
   if (reissue) {
@@ -450,28 +437,43 @@ N.transferFlow = m => {
     N.checkout({ title: 'Transfer fee', ar: 'رسوم النقل', m: () => m, lines: () => [{ k: 'xfer', d: 'رسوم نقل اشتراك', q: 1, p: fee, t: fee }], after: () => { R.transfer(sub, to, ap.ok); } });
   };
 };
-N.cancelFlow = m => {
-  const sub = R.status(m).sub; if (!sub || sub.st !== 'ok') return;
-  const q = R.refundQuote(sub);
-  const inv = sub.inv && R.ix().inv.get(sub.inv); const paid = inv ? R.paid(inv) - R.refunded(inv) : 0;
-  const daysIn = N.diffD(sub.s, N.today());
-  const sh = N.sheet({ title: 'Cancel & refund', ar: 'إلغاء الاشتراك واسترجاع · ' + m.name, icon: 'receipt' });
-  sh.set(h`<div class="sum"><div class="r"><span>${(R.plan(sub.p) || {}).ar} · اتدفع</span><span class="v">${N.fmt(paid)}</span></div><div class="r"><span>قيمة الباقي من الاشتراك</span><span class="v">${N.fmt(q.credit)}</span></div><div class="r"><span>رسوم إلغاء ${S().settings.rules.cancelFeePct}%</span><span class="v">-${N.fmt(q.fee)}</span></div><div class="r tot"><span>المقترح</span><span class="v">${N.fmt(Math.min(paid, q.suggest))}</span></div></div>
-    ${daysIn > S().settings.rules.refundDays ? h`<div class="banner warn" style="margin-top:12px">${ic('alert')}<span>عدّى ${N.days(daysIn)} من بداية الاشتراك، وسياسة الجيم ${S().settings.rules.refundDays} أيام. الاسترجاع محتاج موافقة</span></div>` : ''}
-    <div class="fgrid" style="margin-top:14px"><div class="field"><label>Refund <small>هيرجع كام</small></label><input class="inp num" data-a value="${Math.min(paid, q.suggest)}" inputmode="numeric"></div><div class="field"><label>Method <small>إزاي</small></label><select class="inp" data-mt>${Object.entries(R.METHODS).map(([k, v]) => h`<option value="${k}">${v[1]}</option>`)}</select></div>
-    <div class="field full"><label>Reason <small>السبب</small></label><input class="inp" data-why placeholder="مثلاً: نقل سكن، ظرف صحي"></div></div>`,
-    h`<button class="btn ghost" data-x2>رجوع</button><span class="sp"></span><button class="btn bad" data-go>${ic('receipt', 's')} الغِ واسترجع</button>`);
-  sh.foot.querySelector('[data-x2]').onclick = () => sh.close();
-  sh.foot.querySelector('[data-go]').onclick = async () => {
-    const a = +sh.body.querySelector('[data-a]').value || 0, mt = sh.body.querySelector('[data-mt]').value, why = sh.body.querySelector('[data-why]').value.trim();
-    if (!why) return N.toast('اكتب السبب', 'bad');
-    if (a > paid) return N.toast('الاسترجاع أكبر من المدفوع', 'bad');
-    const ap = await N.approve('refund', 'إلغاء ' + (R.plan(sub.p) || {}).ar + ' لـ ' + m.name + ' واسترجاع ' + N.mt(a), { force: true }); if (!ap) return;
-    if (mt === 'cash' && a && !(await N.needShift())) return;
-    R.cancelSub(sub, a, mt, why, ap.ok || ap.by, (R.curShift() || {}).id); sh.close(); N.toast('الاشتراك اتلغى' + (a ? ' واترجع ' + N.mt(a) : ''), 'ok'); N.refresh(true);
+/* the owner only, signed in as themself. The system says what is left by what was used; the owner types what goes back. */
+N.cancelFlow = (m, subId) => {
+  if (!R.can('refund')) return N.toast('استرجاع الاشتراك للمالك بس', 'warn');
+  const list = R.refundable(m); if (!list.length) return N.toast('مفيش اشتراك شغّال يترجع', 'warn');
+  const cur = R.status(m).sub;
+  let sub = list.find(x => x.id === subId) || list.find(x => cur && x.id === cur.id) || list[0], mt = 'cash', why = '', amt = '';
+  const sh = N.sheet({ title: 'Refund', ar: 'استرجاع اشتراك · ' + m.name, icon: 'receipt' });
+  const unit = (q, n) => q.by === 'sess' ? N.sess(n) : N.days(n);
+  const draw = () => {
+    const q = R.refundQuote(sub), p = R.plan(sub.p) || {};
+    sh.set(h`${list.length > 1 ? h`<div class="field" style="margin-bottom:14px"><label>Which one <small>أنهي اشتراك</small></label><select class="inp" data-sub>${list.map(x => h`<option value="${x.id}" ${x.id === sub.id ? N.raw('selected') : ''}>${(R.plan(x.p) || {}).ar} · ${N.fd(x.s)} لـ ${N.fd(x.e)}</option>`)}</select></div>` : ''}
+      <div class="sum" data-q><div class="r"><span>${p.ar} · سعره</span><span class="v">${N.fmt(q.price)}</span></div>
+        <div class="r"><span>استهلك ${unit(q, q.used)} من ${N.fmt(q.all)}</span><span class="v">-${N.fmt(q.eaten)}</span></div>
+        ${q.owed ? h`<div class="r"><span>لسه ما دفعهوش</span><span class="v">-${N.fmt(q.owed)}</span></div>` : ''}
+        <div class="r tot"><span>المفروض يرجع</span><span class="v">${N.fmt(q.suggest)} ج.م</span></div></div>
+      <div class="hint">اتدفع في فاتورته ${N.mt(q.net)}، ومينفعش يرجع أكتر منها${q.used < q.all ? '. فاضل له ' + unit(q, q.left) : ''}</div>
+      <div class="fgrid" style="margin-top:14px"><div class="field"><label>Refund <small>اكتب المبلغ اللي هيرجع</small></label><input class="inp num" data-a value="${amt}" placeholder="0" inputmode="numeric"></div><div class="field"><label>Method <small>إزاي</small></label><select class="inp" data-mt>${Object.entries(R.METHODS).map(([k, v]) => h`<option value="${k}" ${k === mt ? N.raw('selected') : ''}>${v[1]}</option>`)}</select></div>
+      <div class="field full"><label>Reason <small>السبب</small></label><input class="inp" data-why value="${why}" placeholder="مثلاً: نقل سكن، ظرف صحي"></div></div>`,
+      h`<button class="btn ghost" data-x2>رجوع</button><span class="sp"></span><button class="btn bad" data-go>${ic('receipt', 's')} الغِ الاشتراك واسترجع</button>`);
+    const $ = s => sh.body.querySelector(s);
+    const pick = $('[data-sub]'); if (pick) pick.onchange = () => { sub = list.find(x => x.id === pick.value); amt = ''; draw(); };
+    $('[data-a]').oninput = e => { amt = e.target.value; }; $('[data-mt]').onchange = e => { mt = e.target.value; }; $('[data-why]').oninput = e => { why = e.target.value; };
+    sh.foot.querySelector('[data-x2]').onclick = () => sh.close();
+    sh.foot.querySelector('[data-go]').onclick = async () => {
+      const raw = String(amt).trim(), a = Math.round(+raw);
+      if (!raw || !(a >= 0)) return N.toast('اكتب المبلغ اللي هيرجع. لو مفيش اكتب 0', 'bad');
+      if (a > q.net) return N.toast('أكبر من اللي اتدفع (' + N.mt(q.net) + ')', 'bad');
+      if (!why.trim()) return N.toast('اكتب السبب', 'bad');
+      const ap = await N.approve('refund', 'إلغاء ' + p.ar + ' لـ ' + m.name + ' واسترجاع ' + N.mt(a), { force: true }); if (!ap) return;
+      if (mt === 'cash' && a && !(await N.needShift())) return;
+      R.cancelSub(sub, a, mt, why.trim(), ap.ok || ap.by, (R.curShift() || {}).id); sh.close(); N.toast('الاشتراك اتلغى' + (a ? ' واترجع ' + N.mt(a) : ''), 'ok'); N.refresh(true);
+    };
   };
+  draw();
 };
 N.extendFlow = async m => {
+  if (!R.can('extend')) return N.toast('مد الاشتراك للمالك والمدير بس', 'warn');
   const sub = R.status(m).sub; if (!sub) return;
   const days = await N.ask({ title: 'Extend', text: 'تعويض أيام (عطل في الجيم، إجازة رسمية، مجاملة)', label: 'كام يوم', type: 'number', value: 3 }); if (!days) return;
   const why = await N.ask({ title: 'Reason', label: 'السبب', options: ['تعويض عطل التكييف', 'إجازة العيد', 'مجاملة الإدارة'], ok: 'كمّل' }); if (!why) return;
@@ -497,7 +499,7 @@ N.dayPass = () => {
       <div class="field"><label>Gender <small>النوع</small></label><div class="seg" data-g><span class="pill"></span><button type="button" data-v="m" class="${d.g === 'm' ? 'on' : ''}">راجل</button><button type="button" data-v="f" class="${d.g === 'f' ? 'on' : ''}">ست</button></div></div><div class="field" data-ex></div></div>`,
     lines: () => [{ k: 'day', ref: 'day', d: p.ar, q: 1, p: p.price, t: p.price }], m: () => existing,
     validate: () => { if (!d.name.trim()) return 'اكتب الاسم'; if (!N.okPhone(d.ph)) return 'رقم الموبايل مش مظبوط'; if (existing && ['active', 'expiring'].includes(R.status(existing).k)) return existing.name.split(' ')[0] + ' اشتراكه شغّال. سجّل دخوله على طول من غير تذكرة'; },
-    beforeSell: () => existing || R.addMember({ name: d.name.trim(), ph: N.normPhone(d.ph), g: d.g, src: 'walkin', tags: ['day'], waiver: { at: N.now(), by: N.me.id } }),
+    beforeSell: () => existing || R.addMember({ name: d.name.trim(), ph: N.normPhone(d.ph), g: d.g, src: 'walkin', tags: ['day'] }),
     decorate: lines => lines.forEach(l => { if (l.k === 'day') l.start = N.today(); }),
     done: { checkin: true },
     onRecalc: () => {
@@ -568,10 +570,10 @@ N.memberMenu = (anchor, m) => {
     { l: 'بدل فاقد للكارت', icon: 'idcard', fn: () => N.cardFlow(m, true) },
     '-',
     { l: 'نقل الاشتراك', icon: 'swap', fn: () => N.transferFlow(m) },
-    { l: 'تمديد (تعويض)', icon: 'calendar', fn: () => N.extendFlow(m) },
-    { l: 'إلغاء واسترجاع', icon: 'receipt', tone: 'bad', fn: () => N.cancelFlow(m) },
+    R.can('extend') ? { l: 'مد الاشتراك', icon: 'calendar', fn: () => N.extendFlow(m) } : null,
+    R.can('refund') ? { l: 'استرجاع الاشتراك', icon: 'receipt', tone: 'bad', fn: () => N.cancelFlow(m) } : null,
     { l: m.ban ? 'شيل الإيقاف' : 'إيقاف العضو', icon: 'ban', tone: 'bad', fn: () => N.banFlow(m) },
-  ]);
+  ].filter(Boolean));
 };
 N.fix = async (fx, m, ev) => {
   if (!fx) return;
@@ -579,7 +581,6 @@ N.fix = async (fx, m, ev) => {
   if (a === 'renew') return N.renew(m);
   if (a === 'pay') return N.payDebt(m);
   if (a === 'unfreeze') return N.unfreezeFlow(m);
-  if (a === 'waiver') return N.waiverFlow(m);
   if (a === 'photo') return N.photoFlow(m);
   if (a === 'reqs') return N.go('#/requests');
   if (a === 'checkout') { R.checkout(fx.id); N.toast('اتسجّل خروجه', 'ok'); return N.deskOpen && N.deskOpen(R.mem(m.id)); }

@@ -15,7 +15,6 @@ R.PERMS = [
   ['member_medical', 'See medical notes', 'يشوف الملاحظات الطبية'],
   ['member_ban', 'Block members', 'إيقاف عضو'],
   ['sell', 'Sell & renew', 'بيع وتجديد'],
-  ['discount', 'Give discounts', 'خصومات'],
   ['debt_allow', 'Sell on credit', 'بيع بالآجل'],
   ['freeze', 'Freeze', 'تجميد'],
   ['freeze_over', 'Freeze beyond plan', 'تجميد فوق المسموح'],
@@ -41,12 +40,15 @@ R.PERMS = [
 ];
 R.ROLES = {
   owner: { en: 'Owner', ar: 'صاحب الجيم', perms: R.PERMS.map(p => p[0]) },
-  manager: { en: 'Manager', ar: 'مدير فرع', perms: R.PERMS.map(p => p[0]).filter(p => !['roles', 'backup'].includes(p)) },
-  reception: { en: 'Reception', ar: 'استقبال', perms: ['checkin', 'member_create', 'member_edit', 'member_phone', 'sell', 'discount', 'freeze', 'messages', 'cash_move'] },
+  manager: { en: 'Manager', ar: 'مدير فرع', perms: R.PERMS.map(p => p[0]).filter(p => !['roles', 'backup', 'refund'].includes(p)) },
+  reception: { en: 'Reception', ar: 'استقبال', perms: ['checkin', 'member_create', 'member_edit', 'member_phone', 'sell', 'freeze', 'messages', 'cash_move'] },
   coach: { en: 'Coach', ar: 'كابتن', perms: ['member_medical'] },
 };
+/* some things stay with these roles whatever the permissions page or one person's extras say */
+R.ONLY = { refund: ['owner'], extend: ['owner', 'manager'] };
 R.can = (perm, u = N.me) => {
   if (!u) return false;
+  if (R.ONLY[perm] && !R.ONLY[perm].includes(u.role)) return false;
   /* a permission given to (or taken from) one person comes before their role's. The owner always has everything. */
   const px = u.id && u.role !== 'owner' && (R.user(u.id) || u).px;
   if (px && perm in px) return !!px[perm];
@@ -60,7 +62,6 @@ R.grant = (u, perm, on, ok) => N.tx(s => {
   x.px = x.px || {}; if (on == null) delete x.px[perm]; else x.px[perm] = !!on;
   A(s, 'perm.change', 'user', x.id, R.uname(x.id) + ' · «' + R.PERMS.find(p => p[0] === perm)[2] + '» ' + (R.can(perm, x) ? 'اتفتحت' : 'اتقفلت'), null, ok);
 });
-R.discMax = (u = N.me) => (S().settings.rules.discMax || {})[u && u.role] ?? 0;
 
 /* ---------- indexes (rebuilt when data changes) ---------- */
 let IX = null, IXv = -1;
@@ -210,7 +211,7 @@ R.evaluate = (m, opt = {}) => {
   if (!sub) add('deny', 'none', 'مفيش اشتراك', { a: 'renew', l: 'اشترك' });
   else {
     const L = R.left(sub, dk), p = R.plan(sub.p) || {};
-    if (sub.s > dk) add('deny', 'future', 'الاشتراك بيبدأ ' + N.fd(sub.s), { a: 'startnow', l: 'ابدأه النهارده' });
+    if (sub.s > dk) add('deny', 'future', 'الاشتراك بيبدأ ' + N.fd(sub.s), R.can('extend') ? { a: 'startnow', l: 'ابدأه النهارده' } : null);
     else if (sub.e < dk) {
       const ago = N.diffD(sub.e, dk);
       if (ago <= (rules.grace || 0)) add('warn', 'grace', 'خلص من ' + N.days(ago) + ' (فترة سماح)', { a: 'renew', l: 'جدّد' });
@@ -236,7 +237,6 @@ R.evaluate = (m, opt = {}) => {
     if (bal.over > 0 && rules.debtDays && bal.lateDays >= rules.debtDays) add(rules.debtMode === 'deny' ? 'deny' : 'warn', 'debt', 'عليه ' + N.mt(bal.due) + ' متأخرين من ' + N.days(bal.lateDays), { a: 'pay', l: 'ادفع' });
     else add('warn', 'debt', 'عليه ' + N.mt(bal.due) + (bal.next ? ' (ميعادها ' + N.fd(bal.next) + ')' : ''), { a: 'pay', l: 'ادفع' });
   }
-  if (rules.waiver && !m.waiver) add('warn', 'waiver', 'لسه ما مضاش إقرار السلامة', { a: 'waiver', l: 'مضّيه' });
   if (!m.photo) add('info', 'photo', 'مفيش صورة. صوّره عشان محدش يدخل بكارته', { a: 'photo', l: 'صوّر' });
   if (opt.fl && opt.fl !== 'all' && opt.fl !== R.floorOf(m)) add(rules.floorGate === 'deny' ? 'deny' : 'warn', 'floor', 'ده ' + (opt.fl === 'f' ? 'باب السيدات' : 'باب الرجالة') + '. ' + (R.floorOf(m) === 'f' ? 'بابك جنب الاستقبال في الأرضي' : 'بابك هو سلم الدور الأول'), null);
   if (m.med && R.can('member_medical') && !R.private(m)) add('info', 'med', 'ملاحظة طبية: ' + m.med, null);
@@ -301,7 +301,7 @@ R.quote = ({ plan, m, promo, disc = 0, discPct = false, regFee, extra = [] }) =>
   const sub = N.sum(lines, l => l.t);
   let pr = null, prAmt = 0;
   if (promo) { pr = R.promo(promo, plan); if (pr && !pr.err) prAmt = Math.round(pr.kind === 'pct' ? (p ? p.price : sub) * pr.v / 100 : Math.min(pr.v, sub)); }
-  const d = Math.round(discPct ? sub * (+disc || 0) / 100 : +disc || 0);
+  const d = N.clamp(Math.round(discPct ? sub * (+disc || 0) / 100 : +disc || 0), 0, Math.max(0, sub - prAmt));
   const tot = Math.max(0, sub - prAmt - d);
   const pct = sub ? Math.round((prAmt + d) / sub * 100) : 0;
   return { lines, sub, promo: pr, prAmt, disc: d, tot, pct, discPct: sub ? Math.round(d / sub * 100) : 0 };
@@ -338,6 +338,24 @@ R.checkAppOrder = (o, m) => {
   return { ok: true, tot };
 };
 
+/* plans are shown in sections, one under the other. The gym edits them from the Plans page; until it does, these are the ones.
+   A plan with no section of its own goes by its type. */
+R.PLAN_SECS = [{ id: 'gym', ar: 'اشتراكات الجيم', en: 'Gym' }, { id: 'cls', ar: 'اشتراكات التمارين والكلاسات', en: 'Training & classes' }, { id: 'pt', ar: 'اشتراكات البرايفت', en: 'Private' }, { id: 'day', ar: 'تذاكر اليوم', en: 'Day pass' }];
+R.planSecs = () => { const x = S().settings.planSecs; return x && x.length ? x : R.PLAN_SECS; };
+R.secOf = p => { const L = R.planSecs(), k = p.k === 'pt' ? 'pt' : p.k === 'cls' ? 'cls' : p.k === 'pass' ? 'day' : 'gym'; return (L.find(x => x.id === p.sec) || L.find(x => x.id === k) || L[0]).id; };
+R.plansBySec = (filter = () => true) => {
+  const all = S().plans, at = p => p.ord ?? all.indexOf(p);
+  return R.planSecs().map(sec => ({ sec, plans: all.filter(p => R.secOf(p) === sec.id && filter(p)).sort((a, b) => at(a) - at(b)) }));
+};
+R.setPlanSecs = (L, ok) => N.tx(s => { s.settings.planSecs = L; A(s, 'plan.sections', 'plan', null, L.map(x => x.ar).join(' ← '), null, ok); });
+/* move a plan one place inside its section */
+R.movePlan = (id, by) => N.tx(s => {
+  const p = s.plans.find(x => x.id === id), g = p && R.plansBySec().find(x => x.sec.id === R.secOf(p)); if (!g) return;
+  const L = g.plans.slice(), i = L.indexOf(p), j = i + by; if (i < 0 || j < 0 || j >= L.length) return;
+  [L[i], L[j]] = [L[j], L[i]]; L.forEach((x, n) => { const y = s.plans.find(q => q.id === x.id); if (y.ord !== n) y.ord = n; });
+  A(s, 'plan.order', 'plan', p.id, 'ترتيب ' + p.ar);
+});
+
 /* the one place money comes in */
 R.sell = o => N.tx(s => {
   const dk = N.today();
@@ -362,8 +380,7 @@ R.sell = o => N.tx(s => {
     }
   });
   const what = inv.lines.map(l => l.d).join(' + ');
-  A(s, 'sale', 'invoice', inv.id, '#' + inv.no + ' · ' + (o.m ? o.m.name : (o.name || 'عميل')) + ' · ' + what + ' · ' + N.mt(inv.tot), (inv.disc || inv.prAmt) ? { disc: inv.disc, promo: inv.promo } : null, o.ok);
-  if (inv.disc && o.ok) A(s, 'discount.approved', 'invoice', inv.id, N.mt(inv.disc) + ' خصم', null, o.ok);
+  A(s, 'sale', 'invoice', inv.id, '#' + inv.no + ' · ' + (o.m ? o.m.name : (o.name || 'عميل')) + ' · ' + what + ' · ' + N.mt(inv.tot) + (inv.disc ? ' · خصم ' + N.mt(inv.disc) : '') + (o.waived ? ' · إعفاء من رسوم ' + N.mt(o.waived) : ''), (inv.disc || inv.prAmt) ? { disc: inv.disc, promo: inv.promo } : null, o.ok);
   return { inv, subs: created };
 });
 R.collect = (m, amount, mt, sh) => N.tx(s => {
@@ -453,12 +470,19 @@ R.cancelSub = (sub, refund, mt, why, ok, sh) => N.tx(s => {
   if (refund > 0 && inv) s.pays.push({ id: N.uid('p'), inv: inv.id, at: N.now(), a: -Math.round(refund), mt, by: N.me && N.me.id, sh: sh || null, b: N.branchId || 'b1', kind: 'refund', why, ok });
   A(s, 'sub.cancel', 'member', x.m, (R.mem(x.m) || {}).name + ' · ' + (R.plan(x.p) || {}).ar + ' · استرجاع ' + N.mt(refund) + ' · ' + why, null, ok);
 });
-R.refundQuote = sub => {
-  const used = R.left(sub); const p = R.plan(sub.p) || {};
-  const credit = R.upgradeCredit(sub);
-  const fee = Math.round((S().settings.rules.cancelFeePct || 0) * (sub.price || 0) / 100);
-  return { credit, fee, suggest: Math.max(0, credit - fee), used, p };
+/* what a cancelled plan should give back: what was paid for it less what was used, by sessions if it has them, by days if not */
+R.refundQuote = (sub, dk = N.today()) => {
+  const inv = sub.inv && R.ix().inv.get(sub.inv), price = sub.price || 0;
+  const net = inv && inv.st !== 'void' ? Math.max(0, R.paid(inv) - R.refunded(inv)) : 0;
+  /* frozen days are not used days */
+  const fz = N.sum(sub.fz || [], z => z.days), fzPast = N.sum(sub.fz || [], z => z.f >= dk ? 0 : Math.min(z.days, N.diffD(z.f, dk)));
+  const all = sub.n != null ? sub.n : Math.max(1, N.diffD(sub.s, sub.e) + 1 - fz);
+  const used = sub.n != null ? Math.min(all, sub.u || 0) : N.clamp(N.diffD(sub.s, dk) - fzPast, 0, all);
+  const eaten = all ? Math.round(price * used / all) : 0;
+  const owed = inv ? R.due(inv) : 0;   // not paid yet, so it is not theirs to get back
+  return { net, price, all, used, left: all - used, by: sub.n != null ? 'sess' : 'days', eaten, owed, suggest: N.clamp(Math.round(price - eaten - owed), 0, net) };
 };
+R.refundable = m => R.subsOf(m).filter(x => x.st === 'ok' && x.e >= N.today());
 
 /* ---------- one drawer per branch ----------
    There is one box of cash. Whoever holds it opens a shift on it, and hands it over by closing. Nobody types what they
@@ -615,7 +639,7 @@ R.editMember = (m, patch, what) => N.tx(s => {
   const x = s.members.find(y => y.id === m.id);
   const before = {}; Object.keys(patch).forEach(k => before[k] = x[k]);
   Object.assign(x, patch);
-  const keys = Object.keys(patch).filter(k => !['photo', 'waiver'].includes(k));
+  const keys = Object.keys(patch).filter(k => k !== 'photo');
   const cut = v => typeof v === 'string' ? v.slice(0, 200) : v === undefined ? null : v, pickOf = o => Object.fromEntries(keys.map(k => [k, cut(o[k])]));
   A(s, what || 'member.edit', 'member', x.id, x.name, keys.length ? { before: pickOf(before), after: pickOf(x) } : null);
   return x;
@@ -678,7 +702,7 @@ R.alerts = (b = N.branchId) => {
   const s = S(), dk = N.today(), rules = s.settings.rules, out = [];
   const mine = m => !b || m.b === b;
   const act = s.members.filter(m => !m.arch && mine(m));
-  const exp3 = [], expired = [], debts = [], bday = [], frozenEnd = [], away = [], noWaiver = [];
+  const exp3 = [], expired = [], debts = [], bday = [], frozenEnd = [], away = [];
   for (const m of act) {
     const st = R.status(m, dk);
     if (st.k === 'expiring' && st.left.days <= 3) exp3.push(m);
@@ -687,7 +711,6 @@ R.alerts = (b = N.branchId) => {
     if (m.dob && m.dob.slice(5) === dk.slice(5)) bday.push(m);
     if (st.sub) { const z = R.frozenOn(st.sub, dk); if (z && N.diffD(dk, z.t) <= 2) frozenEnd.push(m); }
     if (['active', 'expiring'].includes(st.k)) { const li = R.lastIn(m); if (!li || N.diffD(N.today(li.t), dk) >= 14) away.push(m); }
-    if (['active', 'expiring'].includes(st.k) && !m.waiver) noWaiver.push(m);
   }
   const reqs = s.reqs.filter(r => r.st === 'new');
   if (reqs.length) out.push({ k: 'reqs', tone: 'ac', n: reqs.length, t: 'طلبات من الأبلكيشن', go: '#/requests' });
@@ -698,7 +721,6 @@ R.alerts = (b = N.branchId) => {
   if (frozenEnd.length) out.push({ k: 'frz', tone: 'vio', n: frozenEnd.length, t: 'تجميد بيخلص قريب', go: '#/members?f=frozen', list: frozenEnd });
   if (away.length) out.push({ k: 'away', tone: 'warn', n: away.length, t: 'بقالهم أسبوعين مجوش', go: '#/members?f=away', list: away });
   if (R.can('finance')) { const off = s.shifts.filter(x => x.c && x.c > N.now() - N.DAY && mine(x) && Math.abs(x.var || 0) > (rules.varMax || 0)); if (off.length) out.push({ k: 'var', tone: 'bad', n: off.length, t: 'وردية اتقفلت بفرق في الدرج', go: '#/money/shift' }); }
-  if (noWaiver.length && rules.waiver) out.push({ k: 'waiver', tone: 'warn', n: noWaiver.length, t: 'مامضوش إقرار السلامة', go: '#/members?f=waiver', list: noWaiver });
   return out;
 };
 

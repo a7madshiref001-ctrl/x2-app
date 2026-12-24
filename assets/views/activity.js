@@ -6,7 +6,7 @@ const S = () => ST.S;
 
 /* labels for every logged action. Sections that were removed keep theirs, so old lines stay readable. */
 N.AUDIT = {
-  checkin: 'دخول عضو', 'checkin.override': 'دخول استثنائي', 'checkin.undo': 'إلغاء دخول', checkout: 'خروج عضو', guest: 'دخول ضيف', 'scan.reject': 'كود مرفوض', 'gate.deny': 'البوابة منعت دخول', 'gate.pair': 'تشغيل البوابة', 'gate.unpair': 'إيقاف البوابة',
+  checkin: 'دخول عضو', 'checkin.override': 'دخول استثنائي', 'checkin.undo': 'إلغاء دخول', checkout: 'خروج عضو', guest: 'دخول ضيف', 'scan.reject': 'كود مرفوض', 'gate.deny': 'البوابة منعت دخول', 'gate.pair': 'تشغيل البوابة', 'gate.unpair': 'إيقاف البوابة', 'gate.cam': 'تشغيل كاميرا الدخول',
   sale: 'بيع', 'debt.collect': 'تحصيل متأخرات', refund: 'استرجاع فلوس', 'invoice.void': 'إلغاء فاتورة', 'discount.approved': 'خصم بموافقة', 'shift.open': 'فتح وردية', 'shift.close': 'قفل وردية', 'drawer.view': 'كشف الدرج', 'day.close': 'قفل اليوم', 'day.view': 'كشف إيراد يوم', 'cash.in': 'إدخال للدرج', 'cash.out': 'صرف من الدرج', expense: 'مصروف', payroll: 'سلفة موظف',
   'member.add': 'عضو جديد', 'member.edit': 'تعديل بيانات عضو', 'member.photo': 'صورة عضو', 'member.waiver': 'إقرار السلامة', 'member.ban': 'إيقاف عضو', 'member.unban': 'رفع إيقاف', 'member.note': 'ملاحظة على عضو', 'member.restore': 'رجوع عضو من الأرشيف', 'member.appcode': 'كود أبلكيشن لعضو', 'member.weight': 'وزن من الأبلكيشن', 'card.reissue': 'بدل فاقد كارت',
   freeze: 'تجميد', unfreeze: 'فك تجميد', extend: 'تمديد', 'sub.start': 'بدء اشتراك', upgrade: 'ترقية', transfer: 'نقل اشتراك', 'sub.cancel': 'إلغاء اشتراك',
@@ -14,7 +14,7 @@ N.AUDIT = {
   'pt.book': 'حجز برايفت', 'pt.done': 'حصة برايفت اتعملت', 'pt.noshow': 'غياب برايفت', 'pt.cancel': 'إلغاء برايفت', 'meas.add': 'قياس', 'program.assign': 'برنامج تمرين لعضو', 'program.template': 'برنامج جاهز', 'workout.log': 'تمرين اتسجل',
   'request.new': 'طلب من الأبلكيشن', 'request.done': 'طلب اتنفذ', 'request.no': 'طلب اترفض', 'request.mismatch': 'طلب سعره مش مطابق', 'wa.sent': 'رسالة واتساب', 'template.edit': 'تعديل قالب رسالة', 'task.add': 'مهمة جديدة', 'task.done': 'مهمة خلصت',
   'staff.add': 'موظف جديد', 'staff.pin': 'تغيير PIN', 'staff.toggle': 'إيقاف أو تشغيل موظف', 'staff.appcode': 'كود أبلكيشن لكابتن', 'perm.change': 'تغيير صلاحية', 'clock.in': 'حضور موظف', 'clock.out': 'انصراف موظف',
-  settings: 'تغيير في الإعدادات', 'plan.price': 'تغيير سعر', 'plan.edit': 'تعديل باقة', 'plan.add': 'باقة جديدة', 'promo.add': 'كود خصم جديد', 'promo.toggle': 'تشغيل أو إيقاف كود خصم',
+  settings: 'تغيير في الإعدادات', 'plan.price': 'تغيير سعر', 'plan.edit': 'تعديل باقة', 'plan.add': 'باقة جديدة', 'plan.sections': 'أقسام الباقات', 'plan.order': 'ترتيب الباقات', 'promo.add': 'كود خصم جديد', 'promo.toggle': 'تشغيل أو إيقاف كود خصم',
   login: 'دخول موظف', 'login.fail': 'PIN غلط', 'login.locked': 'قفل بعد محاولات', logout: 'خروج موظف', unlock: 'فتح الشاشة', lock: 'قفل الشاشة', 'lock.idle': 'قفل تلقائي', 'lock.all': 'قفل طوارئ', approval: 'موافقة مدير', export: 'تصدير بيانات', backup: 'نسخة احتياطية', restore: 'استرجاع نسخة', 'system.seed': 'تجهيز السيستم', 'clock.warn': 'تحذير الساعة',
   'stock.adjust': 'جرد', 'stock.in': 'وارد', 'price.change': 'سعر منتج', 'lead.add': 'عميل محتمل', 'lead.stage': 'مرحلة عميل', 'lead.won': 'عميل اشترك', 'lead.trial': 'يوم تجربة', 'locker.free': 'تفضية لوكر', 'locker.broken': 'لوكر عطلان', 'locker.fixed': 'لوكر اتصلح',
 };

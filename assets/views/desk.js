@@ -83,12 +83,13 @@ const undo = id => { R.undoCheckin(id); N.toast('اتلغى تسجيل الدخ�
 const handleCode = async raw => {
   const r = await R.readCode(raw);
   if (r.err) {
-    cur = { bad: r.err, m: r.m }; paintVerdict();
+    cur = { bad: r.err, m: r.m }; paintVerdict(); N.sound.play('deny');
     N.tx(s => N.audit.add(s, 'scan.reject', 'member', r.m ? r.m.id : null, r.err + (r.m ? ' · ' + r.m.name : ''), { code: String(raw).slice(0, 24) }));
     if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
     return;
   }
   N.deskOpen(r.m, { auto: S().settings.rules.autoScan });
+  if (cur.ev.v === 'deny') N.sound.play('deny'); else if (cur.ev.v === 'ok' && S().settings.rules.autoScan) N.sound.play('ok');
 };
 
 /* ---------- panels that refresh live ---------- */
@@ -139,6 +140,13 @@ const side = () => {
     <div class="card"><div class="card-h"><h3>Inside <small>جوّه الجيم</small></h3><span class="sp"></span><span class="tag">${ins.length}</span></div><div class="list" style="max-height:340px;overflow:auto">${ins.slice(0, 30).map(x => { const m = x.m ? R.mem(x.m) : { name: x.gn }; return h`<div class="li">${N.av(m, 's')}<div class="grow"><div class="t1 ell">${m.name}</div><div class="t2">من ${N.ago(x.t).replace('من ', '')}</div></div>${fl === 'all' ? N.flp(R.recFl(x), true) : ''}<button class="btn ghost sm" data-out="${x.id}" title="سجّل خروج">${ic('out', 's')}</button></div>`; })}${!ins.length ? h`<div class="card-b mut small">مفيش حد جوّه</div>` : ''}</div></div>
   </div>`;
 };
+/* green: the camera window is open and reading. Red: this computer uses it and it is closed. */
+const camBtn = () => {
+  const b = N.$('#camb'); if (!b) return;
+  if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { b.hidden = true; return; }
+  const k = N.cam.live ? 'on' : N.cam.wanted ? 'off' : 'new'; if (b.dataset.k === k) return; b.dataset.k = k;
+  N.set(b, h`<span class="dot ${k === 'on' ? 'ok' : k === 'off' ? 'bad' : ''}"></span>${k === 'on' ? 'كاميرا الدخول شغّالة' : k === 'off' ? 'كاميرا الدخول مقفولة. شغّلها' : 'شغّل كاميرا الدخول'}`);
+};
 const live = () => {
   if (!N.$('#kpis')) return;
   N.set(N.$('#kpis'), kpis()); N.count(N.$('#kpis'));
@@ -154,7 +162,7 @@ N.views.desk = {
   live,
   render(el) {
     const sh = R.curShift(), br = R.branch(N.branchId);
-    N.set(el, h`${N.ph('Front desk', 'الاستقبال · الدور الأرضي للدورين' + (sh ? ' · الدرج مع ' + R.uname(sh.u) + ' من ' + N.ft(sh.o) : ''), h`<div class="seg" id="dfl"><span class="pill"></span>${[['all', 'الدورين'], ['m', 'رجالة'], ['f', 'سيدات']].map(x => h`<button data-v="${x[0]}" class="${dfl() === x[0] ? 'on' : ''}">${x[1]}</button>`)}</div><button class="btn" data-guide>${ic('guide', 's')} الشرح</button>`)}
+    N.set(el, h`${N.ph('Front desk', 'الاستقبال · الدور الأرضي للدورين' + (sh ? ' · الدرج مع ' + R.uname(sh.u) + ' من ' + N.ft(sh.o) : ''), h`<div class="seg" id="dfl"><span class="pill"></span>${[['all', 'الدورين'], ['m', 'رجالة'], ['f', 'سيدات']].map(x => h`<button data-v="${x[0]}" class="${dfl() === x[0] ? 'on' : ''}">${x[1]}</button>`)}</div><button class="btn hide-s" data-camwin id="camb"></button><button class="btn" data-guide>${ic('guide', 's')} الشرح</button>`)}
     <div class="desk"><div class="col" style="gap:0;min-width:0">
       <div class="scanbox">${ic('scan')}<input id="scan" class="inp" placeholder="الاسم أو الموبايل أو رقم العضوية، أو امسح الكارت" autocomplete="off" spellcheck="false" data-live="1" aria-label="دوّر على عضو"><span class="beam"></span>
         <div class="scan-acts"><button class="btn icon" data-cam title="امسح بالكاميرا" aria-label="كاميرا">${ic('qr')}</button><button class="btn pri hide-s" data-join>${ic('userplus', 's')}<span class="hide-m">عضو جديد</span></button></div>
@@ -202,6 +210,7 @@ N.views.desk = {
       if (t2.closest('[data-cam]')) return N.scanCam(handleCode);
       if (t2.closest('[data-join]')) return N.join();
       if (t2.closest('[data-guide]')) return N.guide();
+      if (t2.closest('[data-camwin]')) return N.cam.open();
       if (t2.closest('[data-openshift]')) { if (await N.openShift()) live(); return; }
       if (t2.closest('[data-dayclose]')) return N.dayPeek();
       const q = t2.closest('[data-q]');
@@ -221,7 +230,8 @@ N.views.desk = {
     const keep = e => { if (e.key && e.key.length === 1 && !N.overlayOpen() && document.activeElement === document.body && /[\dA-Za-z؀-ۿ]/.test(e.key) && !e.ctrlKey && !e.metaKey) { inp.focus(); } };
     document.addEventListener('keydown', keep);
     const tick = setInterval(() => { if (!N.overlayOpen()) live(); }, 30000);
-    return () => { document.removeEventListener('keydown', keep); clearInterval(tick); };
+    camBtn(); const cb = setInterval(camBtn, 2000);
+    return () => { document.removeEventListener('keydown', keep); clearInterval(tick); clearInterval(cb); };
   },
 };
 
@@ -232,6 +242,9 @@ N.TOURS.push(
     { sel: '#scan', before: () => { const m = N.store.S.members.find(x => R.status(x).k === 'active' && x.photo && !R.inside().some(i => i.m === x.id)); if (m) N.deskOpen(m); }, t: 'النتيجة بلون واحد', d: 'أخضر يدخل، أصفر يدخل بس فيه ملاحظة، أحمر ميدخلش. السبب مكتوب، وجنبه زرار بيحل المشكلة.' },
     { sel: '[data-v] .vring', t: 'الحصص والأيام', d: 'الدايرة بتقولك فاضله كام حصة أو كام يوم على طول من غير ما تفتح حاجة.' },
     { sel: '[data-in]', t: 'Enter وخلاص', d: 'اضغط الزرار أو Enter. بيتسجل الدخول وتتخصم الحصة، ولو غلطت فيه «تراجع» بيرجّعها.' },
+  ] },
+  { en: 'Entry camera', ar: 'كاميرا الدخول', icon: 'camera', perm: 'checkin', steps: [
+    { go: '#/desk', sel: '#camb', t: 'نافذة لوحدها', d: 'بتفتح جنب السيستم وتفضل شغّالة. كمّل شغلك عادي، وأي عضو يوري الكود للكاميرا دخوله بيتسجل لوحده. رنّة خفيفة يعني دخل واتحسبت، وصوت تقيل يعني ميدخلش.' },
   ] },
   { en: 'Wrong period or expired', ar: 'لما الإجابة تبقى لأ', icon: 'ban', perm: 'checkin', steps: [
     { go: '#/desk', sel: '#vbox', before: () => { const m = N.store.S.members.find(x => R.status(x).k === 'expired' && x.photo); if (m) N.deskOpen(m); }, t: 'أحمر = ميدخلش', d: 'السبب الأول بيبقى هو الزرار الكبير. هنا «جدّد» بتفتح التجديد على نفس العضو.' },

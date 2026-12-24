@@ -40,7 +40,7 @@ const login = pre => {
       const r = await N.verifyPin(sel, pin, 'تطبيق الكباتن');
       if (!r.ok) { msg.textContent = r.err; msg.style.color = 'var(--bad)'; return pad.fail(); }
       pad.ok(); pad.off();
-      N.me = sel; N.branchId = sel.b || 'b1'; N.locked = false; saveSess();
+      N.me = sel; N.branchId = sel.b || 'b1'; N.locked = false; N.markLock(false); saveSess();
       N.tx(s => { s.logins.push({ at: N.now(), u: sel.id, ok: true, dev: 'Coach app' }); N.audit.add(s, pre && pre.id === sel.id ? 'unlock' : 'login', 'user', sel.id, R.uname(sel.id) + ' · تطبيق الكباتن'); });
       setTimeout(app, 250);
     }
@@ -254,7 +254,7 @@ const bootApp = async () => {
   if (!ok) { N.set(root, h`<div class="mp-login"><div class="mp-card" style="margin-top:30vh;text-align:center"><b>افتح السيستم الأول</b><p class="mut">تطبيق الكباتن التجريبي بيقرا بيانات الجيم من نفس الجهاز.</p><a class="btn pri" href="app.html">افتح السيستم</a></div></div>`); return; }
   let s = null; try { s = JSON.parse(sessionStorage.getItem(SK) || 'null'); } catch (e) { }
   const u = s && R.user(s.u);
-  if (u && u.role === 'coach' && Date.now() - s.t < S().settings.rules.lockMin * 60000) { N.me = u; N.branchId = u.b || 'b1'; N.locked = false; app(); } else login(u);
+  if (u && u.role === 'coach' && !N.wasLocked() && Date.now() - s.t < S().settings.rules.lockMin * 60000) { N.me = u; N.branchId = u.b || 'b1'; N.locked = false; app(); } else login(u);
   ST.on('change', e => { if (e && e.remote && N.me && !N.locked && !N.overlayOpen()) draw(); });
   ['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, () => { if (N.me && !N.locked) saveSess(); }, { passive: true }));
 })();

@@ -5,6 +5,8 @@ const N = window.N, R = N.R, ST = N.store, h = N.h, ic = N.icon;
 const S = () => ST.S;
 const root = document.getElementById('gate');
 const GK = 'x2.gate' + N.NS;
+/* ?desk=1: the small window the front desk keeps open beside the system (N.cam in ui.js) */
+const DESK = new URLSearchParams(location.search).has('desk');
 let pair = null, last = { code: '', at: 0 }, busy = false, cam = null;
 N.me = { id: 'gate', name: 'البوابة', role: 'gate' };
 
@@ -66,52 +68,114 @@ const main = () => {
 
 const show = (tone, m, title, sub) => {
   N.$$('.gate-res').forEach(x => x.remove());
+  /* a window opened by script may not be allowed sound until someone clicks in it: then the system's own page plays it */
+  const heard = N.sound.play(tone);
+  if (DESK) ST.say({ t: 'gate', tone, beep: !heard, m: m ? m.id : null, text: tone === 'deny' ? (m ? m.name + ': ' : '') + sub : m.name + ' دخل' + (sub ? ' · ' + sub : '') });
   const el = N.el(String(h`<div class="gate-res ${tone}" role="alert"><div class="inr">${m ? N.av(m, '') : h`<span class="av" style="background:rgba(255,255,255,.18)">${ic(tone === 'deny' ? 'x' : 'check', 'xl')}</span>`}<b>${title}</b>${sub ? h`<span>${sub}</span>` : ''}</div></div>`));
   document.body.appendChild(el);
   if (navigator.vibrate) try { navigator.vibrate(tone === 'deny' ? [90, 60, 90] : 40); } catch (e) { }
-  setTimeout(() => { el.style.transition = 'opacity .3s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 320); busy = false; N.set(N.$('#tick'), tickHtml()); }, tone === 'deny' ? 3600 : 2600);
+  setTimeout(() => { el.style.transition = 'opacity .3s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 320); busy = false; N.set(N.$('#tick'), tickHtml()); }, DESK ? (tone === 'deny' ? 2400 : 1500) : tone === 'deny' ? 3600 : 2600);
 };
 
-const handle = async code => {
-  if (busy) return; if (code === last.code && Date.now() - last.at < 4000) return;
-  last = { code, at: Date.now() }; busy = true;
-  const r = await R.readCode(code);
-  if (r.err) { N.tx(s => N.audit.add(s, 'scan.reject', 'member', r.m ? r.m.id : null, 'البوابة: ' + r.err + (r.m ? ' · ' + r.m.name : ''), { code: String(code).slice(0, 24) })); return show('deny', null, 'الكود مرفوض', r.err); }
+/* someone still standing in front of the camera is one visit, not many. Each is ignored until they have been out of sight for a while. */
+const seenAt = new Map(), again = (k, ms) => { const at = seenAt.get(k), now = Date.now(); if (at && now - at.t < at.ms) { at.t = now; return true; } if (ms) seenAt.set(k, { t: now, ms }); if (seenAt.size > 300) seenAt.delete(seenAt.keys().next().value); return false; };
+const handle = async (code, byCam) => {
+  if (busy) return; if (code === last.code && Date.now() - last.at < 1500) return;
+  last = { code, at: Date.now() };
+  if (again('c' + code)) return;
+  busy = true;
+  /* the camera takes only the gym's own signed codes: a plain number drawn as a QR is not a card */
+  const r = byCam && !/^HD1\./.test(code) ? { err: 'الكود ده مش بتاع الجيم' } : await R.readCode(code);
+  if (r.err) { again('c' + code, 20000); N.tx(s => N.audit.add(s, 'scan.reject', 'member', r.m ? r.m.id : null, 'البوابة: ' + r.err + (r.m ? ' · ' + r.m.name : ''), { code: String(code).slice(0, 24) })); return show('deny', null, 'الكود مرفوض', r.err); }
+  if (again('m' + r.m.id)) { busy = false; return; }
   if (r.kind === 'no' && !pair.typed) { /* typed member number is allowed but logged */ }
   const ev = R.evaluate(r.m, { b: pair.b, fl: pair.fl });
   const pb = ev.reasons.find(x => x.k === 'passback');
   const deny = ev.reasons.find(x => x.lv === 'deny') || pb;
+  again('m' + r.m.id, deny ? 8000 : 60000);
   if (deny) { N.tx(s => N.audit.add(s, 'gate.deny', 'member', r.m.id, r.m.name + ' · ' + deny.t)); return show('deny', r.m, 'مش هينفع تدخل', deny.t + '. كلّم الاستقبال'); }
   R.checkin(r.m, { ev, b: pair.b, by: 'gate', src: r.kind });
   const sub = ev.sub && R.ix().sub.get(ev.sub.id); const L = sub && R.left(sub);
   const warn = ev.reasons.find(x => x.lv === 'warn');
-  show(warn ? 'warn' : 'ok', r.m, 'اتفضل يا ' + r.m.name.split(' ')[0], warn ? warn.t : L ? (L.sess != null ? 'فاضل ' + N.sess(Math.max(0, L.sess)) : 'فاضل ' + N.days(Math.max(0, L.days))) : '');
+  show(warn ? 'warn' : 'ok', r.m, 'اتفضل يا ' + r.m.name.split(' ')[0], [warn && !['exp', 'lowsess'].includes(warn.k) ? warn.t : '', L ? (L.sess != null ? 'فاضل ' + N.sess(Math.max(0, L.sess)) : 'فاضل ' + N.days(Math.max(0, L.days))) : ''].filter(Boolean).join(' · '));
 };
 
+const CAMID = 'x2.camid' + N.NS;
+let beat = null, starting = false;
 const stopCam = () => { if (cam) { cam.stop = true; cam.stream && cam.stream.getTracks().forEach(t => t.stop()); cam = null; } };
+const camNote = t => { const n = N.$('#camst'); if (n) { n.textContent = t || 'الكاميرا شغّالة'; n.classList.toggle('bad', !!t); } };
 const startCam = async () => {
+  if (starting) return; starting = true;
   stopCam();
   const box = N.$('#cam');
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
-    cam = { stream, stop: false };
+    const want = localStorage.getItem(CAMID), size = { width: { ideal: 1280 }, height: { ideal: 720 } };
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: want ? { deviceId: { exact: want }, ...size } : { facingMode: 'user', ...size } }); }
+    catch (e) { if (!want || e.name === 'NotAllowedError') throw e; stream = await navigator.mediaDevices.getUserMedia({ video: size }); }   // the chosen camera is unplugged: use any other
+    const track = stream.getVideoTracks()[0];
+    const me = cam = { stream, stop: false, grab: null, work: false };
+    try { if ('ImageCapture' in window) me.grab = new ImageCapture(track); } catch (e) { }
     N.set(box, h`<video playsinline muted></video><div class="gate-frame"></div>`);
-    const v = box.querySelector('video'); v.srcObject = stream; await v.play();
-    let det = null; if ('BarcodeDetector' in window) { try { det = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { } }
+    const v = box.querySelector('video'); v.srcObject = stream; await v.play().catch(() => { });
+    let det = null; if ('BarcodeDetector' in window) { try { if ((await BarcodeDetector.getSupportedFormats()).includes('qr_code')) det = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { } }
     if (!det) await N.loadScript('assets/vendor/jsQR.js');
     const c = document.createElement('canvas'), cx = c.getContext('2d', { willReadFrequently: true });
-    const tick = async () => {
-      if (!cam || cam.stop) return;
+    const look = async () => {
+      if (me.stop || me.work) return; me.work = true;
+      let bmp = null;
       try {
+        /* covered by another window, the video on the page stops moving, so the picture is taken from the camera itself */
+        let src = v, w = v.videoWidth, hh = v.videoHeight;
+        if (document.hidden && me.grab) { bmp = await Promise.race([me.grab.grabFrame(), new Promise((_, no) => setTimeout(() => no(new Error('slow frame')), 1500))]); src = bmp; w = bmp.width; hh = bmp.height; }
         let code = null;
-        if (det) { const r = await det.detect(v); if (r[0]) code = r[0].rawValue; }
-        else if (v.videoWidth) { c.width = v.videoWidth / 2; c.height = v.videoHeight / 2; cx.drawImage(v, 0, 0, c.width, c.height); const d = cx.getImageData(0, 0, c.width, c.height); const r = window.jsQR(d.data, c.width, c.height, { inversionAttempts: 'dontInvert' }); if (r) code = r.data; }
-        if (code) await handle(code);
+        if (det) { const r = await det.detect(src); if (r[0]) code = r[0].rawValue; }
+        else if (w) { const k = Math.min(1, 800 / w); c.width = Math.round(w * k); c.height = Math.round(hh * k); cx.drawImage(src, 0, 0, c.width, c.height); const d = cx.getImageData(0, 0, c.width, c.height); const r = window.jsQR(d.data, c.width, c.height, { inversionAttempts: 'dontInvert' }); if (r && r.data) code = r.data; }
+        if (code) await handle(code, true);
       } catch (e) { }
-      setTimeout(tick, 180);
+      if (bmp && bmp.close) bmp.close();
+      me.work = false;
     };
-    tick();
-  } catch (e) { N.toast('الكاميرا مش متاحة. استخدم السكانر أو رقم العضوية', 'warn'); }
+    if (beat) beat.terminate && beat.terminate();
+    try { beat = new Worker('assets/tick.js?v=1'); beat.onmessage = look; beat.onerror = () => { beat = null; me.t = setInterval(() => me.stop ? clearInterval(me.t) : look(), 180); }; }
+    catch (e) { me.t = setInterval(() => me.stop ? clearInterval(me.t) : look(), 180); }
+    camNote('');
+    track.onended = () => { if (me.stop) return; camNote('الكاميرا اتفصلت. بنحاول نرجّعها'); retry(); };
+    if (DESK) camList(track);
+  } catch (e) {
+    const t = e.name === 'NotAllowedError' ? 'اسمح للموقع يستخدم الكاميرا من علامة القفل فوق' : 'الكاميرا مش متاحة. اتأكد إنها متوصلة';
+    if (DESK) { camNote(t); retry(); } else N.toast('الكاميرا مش متاحة. استخدم السكانر أو رقم العضوية', 'warn');
+  }
+  starting = false;
+};
+const retry = () => { clearTimeout(retry.t); retry.t = setTimeout(startCam, 4000); };
+
+/* ---------- the front desk's camera window ---------- */
+const camList = async track => {
+  const sel = N.$('#camsel'); if (!sel) return;
+  const L = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'), on = track.getSettings().deviceId;
+  sel.hidden = L.length < 2;
+  N.set(sel, L.map((d, i) => h`<option value="${d.deviceId}" ${d.deviceId === on ? N.raw('selected') : ''}>${d.label || 'كاميرا ' + (i + 1)}</option>`));
+  sel.onchange = () => { localStorage.setItem(CAMID, sel.value); startCam(); };
+};
+const deskMain = () => {
+  document.title = 'كاميرا الدخول · X2 GYM';
+  N.set(root, h`<div class="camw"><div class="camw-h"><img src="assets/img/x2-logo.webp" alt="${S().gym.name}"><b>كاميرا الدخول</b><span class="sp"></span><span id="camst">بنشغّل الكاميرا</span></div>
+    <div class="gate-cam mir" id="cam"></div>
+    <button class="btn block" id="snd" hidden>${ic('bell', 's')} دوس هنا مرة عشان الصوت يشتغل</button>
+    <div class="mut small" style="text-align:center">سيب النافذة دي مفتوحة. وري الكود للكاميرا والدخول بيتسجل لوحده</div>
+    <div class="camw-l" id="tick">${tickHtml()}</div>
+    <div class="row"><select class="inp" id="camsel" hidden aria-label="الكاميرا"></select><span class="sp"></span><button class="btn ghost sm" data-try>جرّب الصوت</button><button class="btn ghost sm" data-bye>اقفل الكاميرا</button></div></div>`);
+  const hb = () => { if (cam && !cam.stop && !starting) localStorage.setItem(N.cam.HB, Date.now()); const b = N.$('#snd'); if (b) b.hidden = N.sound.ready; };
+  N.sound.wake(); hb(); setInterval(hb, 2000);
+  addEventListener('pointerdown', () => { N.sound.wake(); setTimeout(hb, 150); });
+  addEventListener('pagehide', () => localStorage.removeItem(N.cam.HB));
+  root.onclick = e => {
+    if (e.target.closest('[data-try]')) { N.sound.play('ok'); setTimeout(() => N.sound.play('deny'), 900); }
+    if (e.target.closest('[data-bye]')) { localStorage.removeItem(N.cam.ON); localStorage.removeItem(N.cam.HB); stopCam(); window.close(); }
+  };
+  N.tx(s => N.audit.add(s, 'gate.cam', 'device', N.device.id, 'كاميرا الدخول اتفتحت', null, pair.by));
+  startCam();
 };
 
 const demo = async () => {
@@ -130,12 +194,23 @@ const demo = async () => {
     pair.fl && pair.fl !== 'all' && (() => { const o = S().members.find(m => R.floorOf(m) !== pair.fl && R.status(m).k === 'active'); return o ? ['wrong', pair.fl === 'f' ? 'راجل على مدخل السيدات' : 'عضوة على مدخل الرجالة', o, async () => R.phoneCode(o)] : null; })(),
   ].filter(Boolean);
   sh.set(h`<div class="col" style="gap:8px">${cases.map(c => h`<button class="qa" data-c="${c[0]}">${N.av(c[2], 's')}<span class="bi"><b style="direction:rtl">${c[1]}</b><small>${c[2].name}</small></span></button>`)}</div>`);
-  sh.body.onclick = async e => { const b = e.target.closest('[data-c]'); if (!b) return; const c = cases.find(x => x[0] === b.dataset.c); sh.close(); const code = await c[3](); last = { code: '', at: 0 }; setTimeout(() => handle(code), 350); };
+  sh.body.onclick = async e => { const b = e.target.closest('[data-c]'); if (!b) return; const c = cases.find(x => x[0] === b.dataset.c); sh.close(); const code = await c[3](); last = { code: '', at: 0 }; seenAt.clear(); setTimeout(() => handle(code), 350); };
 };
 
 (async () => {
   const ok = N.cloud && N.cloud.on ? await N.cloud.boot() : await ST.init();
   if (!ok) { N.set(root, h`<div style="min-height:100dvh;display:grid;place-items:center;text-align:center"><div><b style="font:800 24px CG">Open the system first</b><p class="mut">البوابة التجريبية بتقرا بيانات الجيم من نفس الجهاز.</p><a class="btn pri" href="app.html">افتح السيستم</a></div></div>`); return; }
+  if (DESK) {   // opened from a signed-in system page: it carries that sign-in, so no pairing
+    /* kept under its own name: any click here rewrites the system's own sign-in note */
+    let ss = null; try { ss = JSON.parse(sessionStorage.getItem('x2.camsess' + N.NS) || sessionStorage.getItem('x2.sess' + N.NS) || 'null'); } catch (e) { }
+    const u = ss && R.user(ss.u);
+    if (u && u.on && R.can('checkin', u)) { pair = { b: ss.b || u.b || 'b1', fl: 'all', by: u.id, dev: N.device.id }; sessionStorage.setItem('x2.camsess' + N.NS, JSON.stringify(ss));
+      /* this window only reads codes: it must not be a way into the system while the screen is locked */
+      N.saveSess = () => { }; sessionStorage.removeItem('x2.sess' + N.NS); deskMain(); }
+    else N.set(root, h`<div style="min-height:100dvh;display:grid;place-items:center;text-align:center;padding:20px"><div><b style="font:800 22px CG">Sign in first</b><p class="mut">افتح السيستم وسجّل دخولك، وبعدها شغّل الكاميرا من لوحة الاستقبال.</p><a class="btn pri" href="app.html">افتح السيستم</a></div></div>`);
+    ST.on('change', e => { if (e && e.remote && pair && N.$('#tick')) N.set(N.$('#tick'), tickHtml()); });
+    return;
+  }
   try { pair = JSON.parse(localStorage.getItem(GK) || 'null'); } catch (e) { }
   if (pair && pair.dev === N.device.id && R.branch(pair.b)) main(); else pairing();
   ST.on('change', e => { if (e && e.remote && pair && N.$('#tick')) N.set(N.$('#tick'), tickHtml()); });

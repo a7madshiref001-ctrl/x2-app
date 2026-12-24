@@ -98,7 +98,7 @@ N.sheet = (o) => {
   api.set(o.body || '', o.footHtml || '');
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
   o.onOpen && o.onOpen(api);
-  setTimeout(() => { const f = api.body.querySelector('[autofocus], input:not([type=hidden]):not([readonly]), select, textarea'); if (f && innerWidth > 720) f.focus(); }, 120);
+  setTimeout(() => { const f = api.body.querySelector('[autofocus], input:not([type=hidden]):not([readonly]), select, textarea'); if (f && innerWidth > 720 && f.type !== 'date' && f.getBoundingClientRect().bottom < innerHeight - 80) f.focus({ preventScroll: true }); }, 120);
   return api;
 };
 N.modal = (o) => {
@@ -265,6 +265,45 @@ N.qrSvg = (text, ecl = 'M') => {
 };
 N.loadScript = src => new Promise((res, rej) => { if (N.$(`script[src="${src}"]`)) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
 
+/* ---------- entry sounds: one for "in", one for "no" ---------- */
+let AC = null;
+N.sound = {
+  wake() { try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); if (AC.state !== 'running') AC.resume().catch(() => { }); } catch (e) { } return this.ready; },
+  get ready() { return !!AC && AC.state === 'running'; },
+  play(tone) {
+    this.wake(); if (!AC) return false;
+    const seq = tone === 'deny' ? [[185, 0, .24, 'square', .16], [150, .3, .42, 'square', .16]] : [[880, 0, .13, 'sine', .45], [1318, .13, .3, 'sine', .45]];
+    const t0 = AC.currentTime + .02;
+    seq.forEach(([f, at, len, type, vol]) => { const o = AC.createOscillator(), g = AC.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(0, t0 + at); g.gain.linearRampToValueAtTime(vol, t0 + at + .012); g.gain.setValueAtTime(vol, t0 + at + len * .6); g.gain.exponentialRampToValueAtTime(.001, t0 + at + len); o.connect(g).connect(AC.destination); o.start(t0 + at); o.stop(t0 + at + len + .02); });
+    return this.ready;
+  },
+};
+
+/* ---------- the entry camera in its own window (gate.html?desk=1) ----------
+   It stays open and keeps checking people in whatever is happening on this page. It tells us it is alive every two seconds. */
+const CAM_HB = 'x2.cam.hb' + N.NS, CAM_ON = 'x2.cam.on' + N.NS;
+let camWin = null;
+N.cam = {
+  HB: CAM_HB, ON: CAM_ON,
+  get live() { return Date.now() - (+localStorage.getItem(CAM_HB) || 0) < 8000; },
+  get wanted() { return localStorage.getItem(CAM_ON) === '1'; },
+  open() {
+    if (this.live) { if (camWin && !camWin.closed) camWin.focus(); else N.toast('كاميرا الدخول شغّالة في نافذتها', 'info'); return true; }
+    N.saveSess();   // the new window starts with this sign-in
+    camWin = window.open('gate.html?desk=1', 'x2cam', `popup,width=400,height=640,left=${Math.max(0, screen.availWidth - 420)},top=30`);
+    if (!camWin) { N.toast('المتصفح منع نافذة الكاميرا. اسمح بالنوافذ المنبثقة للموقع', 'warn', { l: 'افتحها', fn: () => N.cam.open() }, 9000); return false; }
+    localStorage.setItem(CAM_ON, '1'); return true;
+  },
+  /* this computer had it open before: bring it back when someone signs in */
+  auto() { if (this.wanted && !this.live && R.can('checkin')) this.open(); },
+};
+ST.on('msg', m => {
+  if (m.t !== 'gate' || !N.staffMe()) return;
+  if (m.beep) N.sound.play(m.tone);
+  if (N.locked) return;
+  N.toast(m.text, m.tone === 'deny' ? 'bad' : m.tone === 'warn' ? 'warn' : 'ok', m.m && m.tone === 'deny' && R.can('checkin') ? { l: 'افتحه', fn: () => { N.go('#/desk'); setTimeout(() => N.deskOpen && N.deskOpen(R.mem(m.m)), 300); } } : null, m.tone === 'deny' ? 7000 : 3800);
+});
+
 /* camera QR scanner (BarcodeDetector, falls back to jsQR) */
 N.scanCam = (onCode) => {
   let stream, stop = false, det = null;
@@ -303,22 +342,17 @@ N.capture = () => new Promise(res => {
   m.body.querySelector('[data-y]').onclick = () => { const c = document.createElement('canvas'); const s = Math.min(v.videoWidth, v.videoHeight); c.width = c.height = 240; const cx = c.getContext('2d'); cx.translate(240, 0); cx.scale(-1, 1); cx.drawImage(v, (v.videoWidth - s) / 2, (v.videoHeight - s) / 2, s, s, 0, 0, 240, 240); done = true; res(c.toDataURL('image/jpeg', .78)); m.close(); };
   m.body.querySelector('input[type=file]').onchange = async e => { const f = e.target.files[0]; if (!f) return; const url = URL.createObjectURL(f); const d = await shrink(url); done = true; res(d); m.close(); };
 });
-/* signature pad */
-N.sigPad = cv => {
-  const cx = cv.getContext('2d'); let draw = false, last = null, empty = true;
-  const fit = () => { const r = cv.getBoundingClientRect(); cv.width = r.width * 2; cv.height = r.height * 2; cx.scale(2, 2); cx.lineWidth = 2.4; cx.lineCap = 'round'; cx.lineJoin = 'round'; cx.strokeStyle = '#141413'; };
-  fit();
-  const pt = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  cv.onpointerdown = e => { draw = true; last = pt(e); cv.setPointerCapture(e.pointerId); };
-  cv.onpointermove = e => { if (!draw) return; const p = pt(e); cx.beginPath(); cx.moveTo(...last); cx.lineTo(...p); cx.stroke(); last = p; empty = false; };
-  cv.onpointerup = () => { draw = false; };
-  return { get: () => empty ? null : cv.toDataURL('image/png'), clear: () => { cx.clearRect(0, 0, cv.width, cv.height); empty = true; }, get empty() { return empty; } };
-};
-
 /* ---------- printing ---------- */
-N.print = html => {
+N.print = async html => {
   let a = N.$('.print-area'); if (!a) { a = N.el('<div class="print-area print-only"></div>'); document.body.appendChild(a); }
-  N.set(a, html); setTimeout(() => window.print(), 120);
+  N.set(a, html);
+  /* the logo and photo have to be ready, or they come out empty */
+  await Promise.race([Promise.all([...a.querySelectorAll('img')].map(i => i.decode().catch(() => { }))), new Promise(r => setTimeout(r, 2500))]);
+  if (document.fonts && document.fonts.ready) await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]);
+  document.body.classList.add('printing');
+  /* phones come back from print() at once and draw the page a little later, so the class stays until the page is used again */
+  const off = () => { document.body.classList.remove('printing'); removeEventListener('pointerdown', off, true); };
+  setTimeout(() => { window.print(); addEventListener('pointerdown', off, true); }, 60);
 };
 N.receipt = async (inv) => {
   const s = ST.S, m = inv.m ? R.mem(inv.m) : null, pays = R.paysOf(inv);
@@ -382,7 +416,11 @@ N.animRings = root => requestAnimationFrame(() => requestAnimationFrame(() => N.
 /* ---------- session, lock, login ---------- */
 N.me = null; N.branchId = 'b1';
 const SK = 'x2.sess' + N.NS;
-N.saveSess = () => { try { sessionStorage.setItem(SK, JSON.stringify({ u: N.me && N.me.id, b: N.branchId, t: Date.now() })); } catch (e) { } };
+/* a locked screen stays locked through a refresh: only a PIN takes this mark off */
+const LK = 'x2.locked' + N.NS;
+N.markLock = on => { try { if (on) sessionStorage.setItem(LK, '1'); else sessionStorage.removeItem(LK); } catch (e) { } };
+N.wasLocked = () => { try { return sessionStorage.getItem(LK) === '1'; } catch (e) { return false; } };
+N.saveSess = () => { if (N.locked) return; try { sessionStorage.setItem(SK, JSON.stringify({ u: N.me && N.me.id, b: N.branchId, t: Date.now() })); } catch (e) { } };
 let lastAct = Date.now();
 ['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(ev => addEventListener(ev, () => { lastAct = Date.now(); if (N.me) N.saveSess(); }, { passive: true }));
 N.staffMe = () => !!(N.me && R.ROLES[N.me.role]);
@@ -394,7 +432,7 @@ setInterval(() => {
 N.locked = false;
 N.lock = (why) => {
   if (N.locked) return;
-  N.locked = true;
+  N.locked = true; N.markLock(true);
   if (N.me && why) N.tx(s => N.audit.add(s, why === 'idle' ? 'lock.idle' : 'lock', 'user', N.me.id, N.me.name));
   N.lockScreen(N.me);
 };
@@ -428,7 +466,7 @@ N.lockScreen = (pre) => {
       pad.ok();
       const prev = N.me;
       N.me = sel; N.branchId = sel.b || (prev && prev.id === sel.id ? N.branchId : 'b1');
-      N.locked = false; lastAct = Date.now(); N.saveSess();
+      N.locked = false; N.markLock(false); lastAct = Date.now(); N.saveSess(); N.cam.auto();
       N.tx(s2 => {
         s2.logins.push({ at: N.now(), u: sel.id, ok: true, dev: N.device.name });
         N.audit.add(s2, pre && pre.id === sel.id ? 'unlock' : 'login', 'user', sel.id, sel.name + ' · ' + N.device.name);

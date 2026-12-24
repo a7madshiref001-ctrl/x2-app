@@ -445,7 +445,13 @@ table.tbl{width:100%;border-collapse:collapse;font-size:14px}
 .steps .st::after{content:"";position:absolute;inset:0;background:var(--ink);transform:scaleX(0);transform-origin:right;transition:transform var(--d3) var(--e)}
 [dir=ltr] .steps .st::after{transform-origin:left}
 .steps .st.done::after,.steps .st.on::after{transform:scaleX(1)}
-.planpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.planpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:10px}
+.plansec+.plansec{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.plansec>h4{display:flex;align-items:baseline;gap:8px;margin:0 0 12px;font:800 15px "ES","CG"} .plansec>h4 small{font:700 11.5px "CG";color:var(--ink3)}
+.disc-box{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
+.disc-box .btn{min-height:46px} .disc-box .d20{font:800 18px "CG";min-width:84px;justify-content:center}
+.disc-box .btn.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.disc-own{display:flex;flex:1;min-width:210px;gap:6px} .disc-own .inp{flex:1;min-width:0;min-height:46px}
 .pp{position:relative;padding:14px;border-radius:14px;border:1.5px solid var(--line);background:var(--card);text-align:start;transition:all var(--d2) var(--e);display:flex;flex-direction:column;gap:4px;min-height:112px}
 .pp:hover{border-color:var(--ink4);transform:translateY(-2px)}
 .pp.on{border-color:var(--ink);box-shadow:0 0 0 2px var(--ink);background:#fff}
@@ -463,10 +469,8 @@ table.tbl{width:100%;border-collapse:collapse;font-size:14px}
 .pm .ic{width:22px;height:22px}
 .payrow{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;gap:8px;align-items:center;margin-bottom:8px}
 .payadd{width:100%;justify-content:center;border-style:dashed;margin-top:8px}
-.disc-chips .chip{padding:9px 14px;font-size:14px;min-height:40px}
 .photo-cap{width:132px;height:132px;border-radius:22px;background:var(--bg2);display:grid;place-items:center;overflow:hidden;position:relative;border:2px dashed var(--line2);cursor:pointer;flex:none}
 .photo-cap video,.photo-cap img{width:100%;height:100%;object-fit:cover}
-.sig{width:100%;height:150px;border-radius:12px;border:1.5px dashed var(--line2);background:#fff;touch-action:none;display:block}
 
 /* classes */
 .week{display:grid;grid-template-columns:repeat(7,minmax(150px,1fr));gap:10px;overflow-x:auto;padding-bottom:6px}
@@ -532,11 +536,15 @@ table.tbl{width:100%;border-collapse:collapse;font-size:14px}
 
 /* printable */
 .print-only{display:none}
+/* only the receipt goes to the printer: everything else is taken out of the page, not just hidden, or it prints as blank paper.
+   It sits on the left edge because a receipt printer driven as a wide page cuts off whatever is on the right. */
 @media print{
-  body *{visibility:hidden!important}
-  .print-area,.print-area *{visibility:visible!important}
-  .print-area{position:absolute;inset:0 auto auto 0;display:block!important}
-  @page{margin:6mm}
+  html,body{background:#fff!important;min-height:0!important;height:auto!important;overflow:visible!important}
+  body.printing>*:not(.print-area){display:none!important}
+  body.printing>.print-area{display:block!important;direction:ltr;padding:3mm;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .print-area>*{break-inside:avoid;box-shadow:none!important}
+  .print-area .rcpt{width:100%;max-width:72mm;padding:0 1mm}
+  @page{margin:0}
 }
 .rcpt{width:72mm;font:500 12px/1.45 "ES","CG";color:#000;background:#fff;padding:4mm;direction:rtl}
 .rcpt h4{margin:0;text-align:center;font:800 16px "CG","ES"}
@@ -613,6 +621,15 @@ table.tbl{width:100%;border-collapse:collapse;font-size:14px}
 .gate-tick{display:flex;gap:10px;overflow:hidden;padding:18px 28px 24px}
 .gate-tick .li{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:8px 12px;flex:none}
 @media (max-width:900px){.gate-main{grid-template-columns:minmax(0,1fr)}.gate-top{padding:16px}.gate-main{padding:0 16px}}
+/* the front desk's camera window */
+.camw{min-height:100dvh;display:flex;flex-direction:column;gap:12px;padding:14px}
+.camw-h{display:flex;align-items:center;gap:10px} .camw-h img{height:24px;width:auto} .camw-h b{font-size:15px}
+#camst{font-weight:700;font-size:12.5px;color:var(--ok)} #camst.bad{color:var(--bad)}
+.camw .gate-cam{border-radius:18px;flex:none} .gate-cam.mir video{transform:scaleX(-1)}
+.camw .gate-frame{border-width:3px;border-radius:16px}
+.camw-l{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px} .camw-l .li{border:1px solid var(--line);border-radius:12px;background:var(--card);padding:8px 12px;flex:none}
+.camw .btn.block{width:100%;justify-content:center} .camw select.inp{width:auto;max-width:60%;min-height:38px}
+@media (max-width:480px){.gate-res .av{width:120px;height:120px}}
 @media (max-width:480px){.gate-top{gap:10px}.gate-top .mk{height:30px}}
 
 /* ---------- X2 floors ---------- */
@@ -627,11 +644,12 @@ table.tbl{width:100%;border-collapse:collapse;font-size:14px}
 
 /* activity */
 .ppl{display:flex;gap:10px;overflow-x:auto;margin-top:14px;padding-bottom:4px;scrollbar-width:thin}
-.pp{display:flex;align-items:center;gap:10px;flex:none;min-width:168px;max-width:250px;padding:10px 12px;border-radius:14px;border:1px solid var(--line);background:var(--card);text-align:start;cursor:pointer}
-.pp.on{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
-.pp .grow{min-width:0} .pp b,.pp small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .pp b{font-size:14px}
-.pp small{font-size:12px;color:var(--ink3)} .pp small i{font-style:normal;color:var(--bad)}
-.pp .av:not(:has(img)):has(svg){background:var(--bg2);color:var(--ink2)}
+.ppl .pp{display:flex;flex-direction:row;min-height:0;align-items:center;gap:10px;flex:none;min-width:168px;max-width:250px;padding:10px 12px;border-radius:14px;border:1px solid var(--line);background:var(--card);text-align:start;cursor:pointer}
+.ppl .pp.on{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.ppl .pp:hover{transform:none}
+.ppl .pp .grow{min-width:0} .ppl .pp b,.ppl .pp small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .ppl .pp b{font-size:14px}
+.ppl .pp small{font-size:12px;color:var(--ink3)} .ppl .pp small i{font-style:normal;color:var(--bad)}
+.ppl .pp .av:not(:has(img)):has(svg){background:var(--bg2);color:var(--ink2)}
 .act-d{padding:9px 18px;background:var(--bg);font-weight:700;font-size:13px;border-bottom:1px solid var(--line)}
 .li.act{width:100%;text-align:start;align-items:flex-start}
 .li.act .grow{min-width:0} .li.act .t1,.li.act .t2{display:block;overflow-wrap:anywhere} .li.act .tag{margin-inline-start:4px}

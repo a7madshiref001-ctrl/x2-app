@@ -22,7 +22,7 @@ try {
   let sess = null; try { sess = JSON.parse(sessionStorage.getItem('x2.sess' + N.NS) || 'null'); } catch (e) { }
   const u = sess && R.user(sess.u);
   if (splash) { splash.style.opacity = '0'; setTimeout(() => splash.remove(), 400); }
-  if (u && u.on && Date.now() - sess.t < S.settings.rules.lockMin * 60000) {
+  if (u && u.on && !N.wasLocked() && Date.now() - sess.t < S.settings.rules.lockMin * 60000) {
     N.me = u; N.branchId = sess.b || u.b || 'b1'; N.locked = false;
     N.shell(); if (!location.hash || location.hash === '#') N.go(N.home(), true); else N.render();
   } else { N.locked = true; N.lockScreen(u && u.on ? u : null); }

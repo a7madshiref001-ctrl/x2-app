@@ -214,7 +214,7 @@ N.views.requests = {
     N.set(el, h`${N.ph('App requests', 'طلبات جاية من أبلكيشن الأعضاء')}
       <div class="card"><div class="list">${rq.map(r => { const m = R.mem(r.m); return h`<div class="li" style="align-items:flex-start">${N.av(m, 'm')}<div class="grow"><div class="t1">${m.name} <span class="tag ac">${R.REQ[r.k]}</span></div><div class="small" style="margin:4px 0">${r.d}</div><div class="t2">${N.ago(r.at)}${r.st !== 'new' ? ' · ' + (r.st === 'done' ? 'اتعمل' : 'اترفض') + ' بواسطة ' + R.uname(r.by) : ''}</div></div>
         ${r.k === 'pay' && r.o ? h`<div class="row w" style="gap:8px;margin:2px 0 6px">${r.o.proof ? h`<button class="btn sm" data-act="proof" data-r="${r.id}" style="padding:0;overflow:hidden;width:44px;height:44px"><img src="${r.o.proof}" alt="الإيصال" style="width:100%;height:100%;object-fit:cover;object-position:top"></button>` : ''}<span class="tag">${({ insta: 'إنستاباي', vf: 'فودافون كاش', desk: 'هيدفع في الاستقبال' })[r.o.mt] || r.o.mt}</span><b class="num">${N.mt(r.o.tot)}</b>${r.st === 'new' && !R.checkAppOrder(r.o, m).ok ? N.pill('bad', 'مش مطابق للأسعار') : ''}</div>` : ''}
-        ${r.st === 'new' ? h`<div class="row w" style="gap:6px;justify-content:flex-end">${r.k === 'pay' && r.o ? h`<button class="btn sm pri" data-act="pay" data-r="${r.id}">${r.o.mt === 'desk' ? 'استلم ' + N.mt(r.o.tot) : 'أكّد التحويل'}</button>` : r.k === 'freeze' ? h`<button class="btn sm pri" data-act="freeze" data-r="${r.id}">جمّد</button>` : r.k === 'renew' ? h`<button class="btn sm pri" data-act="renew" data-r="${r.id}">جدّد</button>` : ''}<button class="btn sm" data-act="wa" data-r="${r.id}">${ic('wa', 's')}</button><button class="btn sm ok" data-act="done" data-r="${r.id}">${ic('check', 's')}</button><button class="btn sm ghost" data-act="no" data-r="${r.id}">${ic('x', 's')}</button></div>` : N.pill(r.st === 'done' ? 'ok' : '', r.st === 'done' ? 'اتعمل' : 'اترفض')}</div>`; })}${!rq.length ? N.empty('phone', 'مفيش طلبات') : ''}</div></div>`);
+        ${r.st === 'new' ? h`<div class="row w" style="gap:6px;justify-content:flex-end">${r.k === 'pay' && r.o ? h`<button class="btn sm pri" data-act="pay" data-r="${r.id}">استلم ${N.mt(r.o.tot)}</button>` : r.k === 'freeze' ? h`<button class="btn sm pri" data-act="freeze" data-r="${r.id}">جمّد</button>` : r.k === 'renew' ? h`<button class="btn sm pri" data-act="renew" data-r="${r.id}">جدّد</button>` : ''}<button class="btn sm" data-act="wa" data-r="${r.id}">${ic('wa', 's')}</button><button class="btn sm ok" data-act="done" data-r="${r.id}">${ic('check', 's')}</button><button class="btn sm ghost" data-act="no" data-r="${r.id}">${ic('x', 's')}</button></div>` : N.pill(r.st === 'done' ? 'ok' : '', r.st === 'done' ? 'اتعمل' : 'اترفض')}</div>`; })}${!rq.length ? N.empty('phone', 'مفيش طلبات') : ''}</div></div>`);
     el.onclick = async e => {
       const b = e.target.closest('[data-act]'); if (!b) return; const r = S().reqs.find(x => x.id === b.dataset.r); const m = R.mem(r.m);
       const close = (st, why) => { N.tx(s => { const x = s.reqs.find(y => y.id === r.id); x.st = st; x.by = N.me.id; x.at2 = N.now(); if (why) x.why = why; N.audit.add(s, 'request.' + st, 'member', m.id, m.name + ' · ' + R.REQ[r.k] + (why ? ' · ' + why : '')); }); N.render(); };
@@ -224,11 +224,10 @@ N.views.requests = {
         const chk = R.checkAppOrder(o, m);
         if (!chk.ok) {   // never confirm an order whose prices came out wrong: sell from the desk or reject it
           N.tx(s => N.audit.add(s, 'request.mismatch', 'member', m.id, m.name + ' · ' + chk.why));
-          await N.confirm({ title: 'Order does not match', icon: 'alert', tone: 'bad', no: 'رجوع', text: 'الطلب ده مش مطابق للأسعار الحالية: ' + chk.why + '. متأكدهوش من هنا. لو الفلوس وصلت فعلًا اعمل البيع من الديسك بالسعر الصح، أو ارفض الطلب.', ok: 'تمام' });
+          await N.confirm({ title: 'Order does not match', icon: 'alert', tone: 'bad', no: 'رجوع', text: 'الطلب ده مش مطابق للأسعار الحالية: ' + chk.why + '. لو الفلوس وصلت فعلًا اعمل البيع من الديسك بالسعر الصح، أو ارفض الطلب.', ok: 'تمام' });
           return;
         }
         if (mt === 'desk') { const pick = await N.ask({ title: 'Collect', text: m.name + ' · ' + N.mt(o.tot), label: 'دفع إزاي', options: ['كاش', 'فيزا', 'إنستاباي', 'فودافون كاش'], ok: 'استلمت' }); if (!pick) return; mt = { 'كاش': 'cash', 'فيزا': 'card', 'إنستاباي': 'insta', 'فودافون كاش': 'vf' }[pick]; if (!mt) return N.toast('اختار طريقة الدفع من الزراير', 'bad'); if (mt === 'cash' && !(await N.needShift())) return; }
-        else if (!(await N.confirm({ title: 'Confirm transfer', text: 'اتأكدت إن ' + N.mt(o.tot) + ' وصلوا على ' + R.METHODS[mt][1] + '؟ بعد التأكيد الباقة بتشتغل على طول.', ok: 'أيوه وصلوا' }))) return;
         const shId = (R.curShift() || {}).id;
         if (o.kind === 'due') R.collect(m, o.tot, mt, shId);
         else {
@@ -239,7 +238,7 @@ N.views.requests = {
           });
           R.sell({ m, lines, prAmt: o.prAmt || 0, promo: o.promo || null, tot: o.tot, pays: [{ a: o.tot, mt }], sh: shId, note: 'طلب من الأبلكيشن' });
         }
-        close('done'); N.toast('اتأكد. ' + m.name + ' هيشوفه في الأبلكيشن على طول', 'ok'); return;
+        close('done'); N.toast((o.kind === 'due' ? 'الفلوس اتسجلت. ' : 'الاشتراك بدأ. ') + m.name + ' هيشوفه في الأبلكيشن على طول', 'ok'); return;
       }
       if (b.dataset.act === 'freeze') N.freezeFlow(m, () => close('done'));
       if (b.dataset.act === 'renew') N.renew(m, null, () => close('done'));
