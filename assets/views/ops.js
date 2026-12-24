@@ -11,15 +11,6 @@ const memberPicker = (host, onPick, filter = () => true) => {
 };
 
 /* ---------- editing the weekly schedule ---------- */
-/* who has to be told after a change: one ready WhatsApp message each */
-const tellSheet = (r, cls) => {
-  const L = [...r.gone.map(y => ({ y, gone: true })), ...r.moved.map(y => ({ y }))]; if (!L.length) return;
-  const now = r.now, sh = N.sheet({ title: 'Tell members', ar: r.gone.length ? N.ppl(L.length) + ' حجزهم اتلغى ورجعلهم' : N.ppl(L.length) + ' حجزهم زي ما هو والساعة اتغيّرت', icon: 'wa' });
-  const text = o => { const m = R.mem(o.y.m), d = N.WD[N.wd(o.y.d)] + ' ' + N.fd(o.y.d); return 'أهلاً يا ' + m.name.split(' ')[0] + '، كلاس ' + cls.ar + ' يوم ' + d + (o.gone ? ' الساعة ' + N.fmin(r.was.tm) + ' اتلغى والحجز رجعلك. تقدر تحجز ميعاد تاني من الأبلكيشن أو الاستقبال.' : ' بقى الساعة ' + N.fmin(now.tm) + ' بدل ' + N.fmin(r.was.tm) + '. حجزك زي ما هو.'); };
-  sh.set(h`<div class="card"><div class="list">${L.map((o, i) => { const m = R.mem(o.y.m); return m ? h`<div class="li">${N.av(m, 's')}<div class="grow"><div class="t1">${m.name}</div><div class="t2">${N.WD[N.wd(o.y.d)]} ${N.fd(o.y.d)}${o.y.st === 'wait' ? ' · كان في الانتظار' : ''}</div></div><button class="btn sm pri" data-w="${i}">${ic('wa', 's')} ابعت</button></div>` : ''; })}</div></div>`, h`<span class="sp"></span><button class="btn" data-x2>تمام</button>`);
-  sh.foot.querySelector('[data-x2]').onclick = () => sh.close();
-  sh.body.onclick = e => { const b = e.target.closest('[data-w]'); if (!b) return; const o = L[+b.dataset.w]; N.sendWa(R.mem(o.y.m), text(o), 'class'); b.outerHTML = String(N.pill('ok', 'اتفتحت')); };
-};
 const hhmm = t => String(Math.floor(t / 60) % 24).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
 const WEEK = [6, 0, 1, 2, 3, 4, 5];
 const slotEdit = (sl, done) => {
@@ -32,15 +23,7 @@ const slotEdit = (sl, done) => {
   const spots = () => [...new Set(R.slotsNow().filter(x => x.fl === d.fl).map(x => String(x.room || '').split(' · ')[1]).filter(Boolean))];
   const read = () => { const f = sh.body.querySelector('form'); if (!f) return; const t = f.tm.value.split(':'); d.c = f.c.value; d.tm = t.length === 2 ? +t[0] * 60 + +t[1] : NaN; d.dur = Math.round(+N.latin(f.dur.value)); d.cap = Math.round(+N.latin(f.cap.value)); d.coach = f.coach.value; d.spot = f.spot.value.trim().slice(0, 40); };
   const row = dw => ({ c: d.c, dw, tm: d.tm, dur: d.dur, coach: d.coach, cap: d.cap, fl: d.fl, room: R.floor(d.fl).ar + (d.spot ? ' · ' + d.spot : ''), b: sl ? sl.b : b });
-  const effect = () => {
-    if (n || !(d.tm >= 0)) return [];
-    const x = row(d.dws[0]), from = R.slotFrom(sl, x), L = R.slotAhead(sl.id, from), out = [];
-    if (L.length && (x.c !== sl.c || x.dw !== sl.dw || x.fl !== sl.fl)) out.push(N.ppl(L.length) + ' حاجزين جاي: حجزهم هيتلغى ويرجعلهم، وهتلاقي رسالة جاهزة لكل واحد');
-    else if (L.length && x.tm !== sl.tm) out.push(N.ppl(L.length) + ' حاجزين جاي: حجزهم هيفضل على الساعة الجديدة، وهتلاقي رسالة جاهزة لكل واحد');
-    if (x.cap < sl.cap && L.length) { const c = {}; L.filter(y => y.st === 'in').forEach(y => c[y.d] = (c[y.d] || 0) + 1); if (Object.values(c).some(v => v > x.cap)) out.push('فيه يوم حاجز فيه أكتر من ' + x.cap + '. الحاجزين هيفضلوا، ومحدش جديد هيحجز'); }
-    return out;
-  };
-  const notes = () => { read(); const w = d.tm >= 0 && d.dur > 0 && d.coach ? [...new Set(d.dws.flatMap(dw => R.slotWarn(row(dw), sl && sl.id)))] : [], ef = effect(); N.set(sh.body.querySelector('[data-notes]'), h`${w.map(x => h`<div class="banner warn">${ic('alert')}<span>${x}</span></div>`)}${ef.map(x => h`<div class="banner ac">${ic('info')}<span>${x}</span></div>`)}`); return w; };
+  const notes = () => { read(); const w = d.tm >= 0 && d.dur > 0 && d.coach ? [...new Set(d.dws.flatMap(dw => R.slotWarn(row(dw), sl && sl.id)))] : []; N.set(sh.body.querySelector('[data-notes]'), h`${w.map(x => h`<div class="banner warn">${ic('alert')}<span>${x}</span></div>`)}`); return w; };
   const draw = () => {
     const cs = S().users.filter(u => u.role === 'coach' && u.on && (!u.b || u.b === b) && (R.myFl(u) === d.fl || u.id === d.coach && sl && u.id === sl.coach && d.fl === sl.fl));
     if (!cs.some(u => u.id === d.coach)) d.coach = '';
@@ -48,7 +31,7 @@ const slotEdit = (sl, done) => {
       <div class="field full"><label>Floor <small>الدور</small></label><div class="chips">${R.floors(b).map(x => h`<button type="button" class="chip ${x.id === d.fl ? 'on' : ''}" data-fl="${x.id}">${x.ar}</button>`)}</div></div>
       <div class="field full"><label>${n ? 'Days' : 'Day'} <small>${n ? 'اختار يوم أو أكتر' : 'اليوم'}</small></label><div class="chips">${WEEK.map(w => h`<button type="button" class="chip ${d.dws.includes(w) ? 'on' : ''}" data-dw="${w}">${N.WD[w]}</button>`)}</div></div>
       <div class="field"><label>Time <small>الساعة</small></label><input class="inp num" type="time" name="tm" value="${d.tm >= 0 ? hhmm(d.tm) : ''}"></div><div class="field"><label>Minutes <small>المدة بالدقايق</small></label><input class="inp num" name="dur" inputmode="numeric" value="${d.dur || ''}"></div>
-      <div class="field"><label>Coach <small>الكابتن</small></label><select class="inp" name="coach"><option value="">اختار</option>${cs.map(u => h`<option value="${u.id}" ${u.id === d.coach ? N.raw('selected') : ''}>${R.uname(u.id)}</option>`)}</select></div><div class="field"><label>Places <small>كام واحد يحجز</small></label><input class="inp num" name="cap" inputmode="numeric" value="${d.cap || ''}"></div>
+      <div class="field"><label>Coach <small>الكابتن</small></label><select class="inp" name="coach"><option value="">اختار</option>${cs.map(u => h`<option value="${u.id}" ${u.id === d.coach ? N.raw('selected') : ''}>${R.uname(u.id)}</option>`)}</select></div><div class="field"><label>Places <small>بيكفي كام واحد</small></label><input class="inp num" name="cap" inputmode="numeric" value="${d.cap || ''}"></div>
       <div class="field full"><label>Place <small>المكان جوه الدور (اختياري)</small></label><input class="inp" name="spot" list="spots" value="${d.spot}" autocomplete="off"><datalist id="spots">${spots().map(x => h`<option value="${x}"></option>`)}</datalist></div></form><div data-notes style="margin-top:14px"></div>
       <p class="small mut" style="margin:12px 0 0">${n ? 'بينزل كل أسبوع في الجدول وفي أبلكيشن الأعضاء.' : 'التعديل بيمشي على كل الأسابيع الجاية. اللي فات بيفضل زي ما كان.'}</p>`,
       h`${n ? '' : h`<button class="btn line-bad" data-del>${ic('trash', 's')} شيله من الجدول</button>`}<span class="sp"></span><button class="btn pri" data-go>${ic('check')} حفظ</button>`);
@@ -69,19 +52,17 @@ const slotEdit = (sl, done) => {
     if (!(d.tm >= 0)) return N.toast('اكتب الساعة', 'bad');
     if (!(d.dur >= 10 && d.dur <= 240)) return N.toast('المدة من 10 لـ 240 دقيقة', 'bad');
     if (!d.coach) return N.toast('اختار الكابتن', 'bad');
-    if (!(d.cap >= 1 && d.cap <= 200)) return N.toast('اكتب كام واحد يحجز', 'bad');
-    const ef = effect();
-    busy = true; const go = !(w.length || ef.length) || await N.confirm({ title: 'Save class', icon: 'alert', text: [...w, ...ef].join('. ') + '. أحفظ؟', ok: 'احفظ', no: 'رجوع' }); busy = false; if (!go) return;
+    if (!(d.cap >= 1 && d.cap <= 200)) return N.toast('اكتب الكلاس بيكفي كام واحد', 'bad');
+    busy = true; const go = !w.length || await N.confirm({ title: 'Save class', icon: 'alert', text: w.join('. ') + '. أحفظ؟', ok: 'احفظ', no: 'رجوع' }); busy = false; if (!go) return;
     let r = null;
     if (n) { const { dw, ...x } = row(0); R.addSlots(x, d.dws); N.toast(d.dws.length > 1 ? 'الكلاسات نزلت في الجدول' : 'الكلاس نزل في الجدول', 'ok'); }
-    else { const x = row(d.dws[0]); r = R.editSlot(sl.id, x); if (!r) return N.toast('الكلاس ده اتغيّر من جهاز تاني. افتحه من الجدول تاني', 'bad'); r.now = x; N.toast(r.from ? 'اتعدّل من ' + N.fd(r.from) : 'مفيش حاجة اتغيّرت', 'ok'); }
-    sh.close(); done && done(); N.render(); if (r) setTimeout(() => tellSheet(r, R.cls(r.was ? r.was.c : sl.c)), 450);
+    else { const x = row(d.dws[0]); r = R.editSlot(sl.id, x); if (!r) return N.toast('الكلاس ده اتغيّر من جهاز تاني. افتحه من الجدول تاني', 'bad'); N.toast(r.from ? 'اتعدّل من ' + N.fd(r.from) : 'مفيش حاجة اتغيّرت', 'ok'); }
+    sh.close(); done && done(); N.render();
   };
   const remove = async () => {
-    const L = R.slotAhead(sl.id, R.slotFrom(sl));
-    if (!(await N.confirm({ title: 'Remove class', icon: 'trash', tone: 'bad', text: R.cls(sl.c).ar + ' ' + N.WD[sl.dw] + ' ' + N.fmin(sl.tm) + ' هيتشال من كل الأسابيع الجاية.' + (L.length ? ' ' + N.ppl(L.length) + ' حاجزين، حجزهم هيتلغى ويرجعلهم.' : '') + ' اللي فات بيفضل محفوظ.', ok: 'شيله' }))) return;
+    if (!(await N.confirm({ title: 'Remove class', icon: 'trash', tone: 'bad', text: R.cls(sl.c).ar + ' ' + N.WD[sl.dw] + ' ' + N.fmin(sl.tm) + ' هيتشال من كل الأسابيع الجاية.' + ' اللي فات بيفضل محفوظ.', ok: 'شيله' }))) return;
     const r = R.delSlot(sl.id); if (!r) return N.toast('الكلاس ده اتغيّر من جهاز تاني. افتحه من الجدول تاني', 'bad');
-    sh.close(); done && done(); N.toast('اتشال من الجدول', 'ok'); N.render(); setTimeout(() => tellSheet(r, R.cls(r.was.c)), 450);
+    sh.close(); done && done(); N.toast('اتشال من الجدول', 'ok'); N.render();
   };
   draw();
 };
@@ -116,34 +97,20 @@ const slotSheet = (inst) => {
   const sh = N.sheet({ title: inst.cls.en, ar: inst.cls.ar + ' · ' + N.WD[N.wd(inst.d)] + ' ' + N.fd(inst.d) + ' · ' + N.fmin(inst.sl.tm), wide: true });
   const draw = () => {
     inst = R.slotsOn(inst.d, inst.sl.b).find(x => x.sl.id === inst.sl.id) || inst;
-    const past = inst.start < N.now(), started = inst.start - 15 * N.MIN < N.now();
-    const list = inst.all.filter(b => b.st !== 'cxl').sort((a, b) => ({ in: 0, came: 0, no: 1, wait: 2, late: 3 }[a.st] - { in: 0, came: 0, no: 1, wait: 2, late: 3 }[b.st]) || a.at - b.at);
+    const past = inst.start < N.now();
     sh.set(h`<div class="row top" style="gap:16px"><div style="width:120px;height:120px;border-radius:18px;overflow:hidden;flex:none"><img src="assets/img/${inst.cls.img}" alt="" style="width:100%;height:100%;object-fit:cover"></div>
-      <div class="grow col" style="gap:6px"><div class="row w" style="gap:6px">${N.pill('', N.fmin(inst.sl.tm) + ' · ' + inst.sl.dur + ' دقيقة')}${N.pill('', inst.sl.room)}${inst.sl.g !== 'any' ? N.pill('vio', inst.sl.g === 'f' ? 'سيدات' : 'رجالة') : ''}${inst.cx ? N.pill('bad', 'اتلغى: ' + inst.cx.why) : ''}</div><div class="row">${N.av(R.user(inst.sl.coach), 's')}<b>${R.uname(inst.sl.coach)}</b></div>
-        <div><div class="row small" style="justify-content:space-between"><span>${inst.in.length} من ${inst.sl.cap}</span><span class="mut">${inst.wait.length ? inst.wait.length + ' في الانتظار' : ''}</span></div><div class="bar ${inst.in.length >= inst.sl.cap ? 'bad' : 'ac'}" style="margin-top:4px"><i style="width:${Math.min(100, inst.in.length / inst.sl.cap * 100)}%"></i></div></div></div></div>
-      ${!past && !inst.cx && R.can('bookings') ? h`<div class="lbl" style="margin:18px 0 8px">Add booking <small>احجز لعضو</small></div><div data-pick></div>` : ''}
-      <div class="card" style="margin-top:16px"><div class="list">${list.map(b => { const m = R.mem(b.m); return h`<div class="li">${N.av(m, 's')}<div class="grow"><div class="t1">${m.name}</div><div class="t2">${b.by === 'app' ? 'من الأبلكيشن' : R.uname(b.by)} · ${N.ago(b.at)}${b.prom ? ' · طلع من الانتظار' : ''}</div></div>
-        ${b.st === 'wait' ? N.pill('warn', 'انتظار ' + (inst.wait.indexOf(b) + 1)) : b.st === 'came' ? N.pill('ok', 'حضر') : b.st === 'no' ? N.pill('bad', 'ماجاش') : b.st === 'late' ? N.pill('bad', 'لغى متأخر') : ''}
-        ${b.st === 'in' && started && !inst.cx ? h`<button class="btn sm ok" data-came="${b.id}">حضر</button><button class="btn sm" data-no="${b.id}">ماجاش</button>` : ''}
-        ${['in', 'wait'].includes(b.st) && !past ? h`<button class="btn ghost sm icon" data-cx="${b.id}" title="الغِ الحجز">${ic('x', 's')}</button>` : ''}</div>`; })}${!list.length ? N.empty('users', 'محدش حاجز لسه') : ''}</div></div>`,
+      <div class="grow col" style="gap:6px"><div class="row w" style="gap:6px">${N.pill('', N.fmin(inst.sl.tm) + ' · ' + inst.sl.dur + ' دقيقة')}${N.pill('', inst.sl.room)}${inst.sl.g !== 'any' ? N.pill('vio', inst.sl.g === 'f' ? 'سيدات' : 'رجالة') : ''}${inst.cx ? N.pill('bad', 'اتلغى: ' + inst.cx.why) : ''}</div><div class="row">${N.av(R.user(inst.sl.coach), 's')}<b>${R.uname(inst.sl.coach)}</b></div><div class="small mut2">بيكفي ${N.ppl(inst.sl.cap)}</div></div></div>
+      <p class="small mut" style="margin:16px 0 0">الكلاس من غير حجز: العضو بييجي في الميعاد.</p>`,
       h`${R.can('classes') && !inst.sl.off ? h`<button class="btn pri" data-edit>${ic('edit', 's')} عدّل الكلاس</button>` : ''}${R.can('classes') && !past && !inst.cx ? h`<button class="btn line-bad" data-cancel>${ic('ban', 's')} الغِ يوم ${N.fd(inst.d)} بس</button>` : ''}<span class="sp"></span><button class="btn" data-close2>تمام</button>`);
-    const pk = sh.body.querySelector('[data-pick]');
-    if (pk) memberPicker(pk, m => { const err = R.canBook(m, inst); if (err) return N.toast(err, 'warn'); const b = R.book(m, inst); N.toast(b.st === 'wait' ? m.name + ' في الانتظار' : m.name + ' اتحجز', b.st === 'wait' ? 'warn' : 'ok'); draw(); });
     sh.foot.querySelector('[data-close2]').onclick = () => sh.close();
     const eb = sh.foot.querySelector('[data-edit]'); if (eb) eb.onclick = () => { sh.close(); slotEdit(R.slot(inst.sl.id)); };
     const cb = sh.foot.querySelector('[data-cancel]');
     if (cb) cb.onclick = async () => {
-      const why = await N.ask({ title: 'Cancel class', text: inst.in.length + ' حاجزين هيتلغى حجزهم وهيترجعلهم', label: 'السبب', options: ['الكابتن تعبان', 'مشكلة في الاستوديو', 'عدد قليل'] }); if (!why) return;
+      const why = await N.ask({ title: 'Cancel class', text: 'الكلاس هيظهر ملغي في اليوم ده بس', label: 'السبب', options: ['الكابتن تعبان', 'مشكلة في الاستوديو', 'عدد قليل'] }); if (!why) return;
       const ap = await N.approve('classes', 'إلغاء ' + inst.cls.ar + ' ' + N.fd(inst.d)); if (!ap) return;
-      const who = inst.all.filter(b => ['in', 'wait'].includes(b.st)).map(b => R.mem(b.m));
       R.cancelClass(inst, why);
-      N.toast('الكلاس اتلغى. فيه ' + who.length + ' رسالة جاهزة', 'warn', { l: 'أول رسالة', fn: () => who[0] && N.sendWa(who[0], R.fill(S().tpls.find(t => t.k === 'classcxl').t, who[0], { class: inst.cls.ar }), 'classcxl') });
+      N.toast('الكلاس اتلغى يوم ' + N.fd(inst.d), 'warn'); N.render();
       draw();
-    };
-    sh.body.onclick = e => {
-      const c = e.target.closest('[data-came]'); if (c) { R.mark({ id: c.dataset.came }, true); draw(); }
-      const n = e.target.closest('[data-no]'); if (n) { R.mark({ id: n.dataset.no }, false); draw(); }
-      const x = e.target.closest('[data-cx]'); if (x) { const r = R.cancelBooking({ id: x.dataset.cx }); N.toast(r.late ? 'اتلغى متأخر واتحسب عليه غياب' : 'الحجز اتلغى', r.late ? 'warn' : 'ok'); if (r.promoted) N.toast(R.mem(r.promoted.m).name + ' طلع من الانتظار', 'info'); draw(); }
     };
   };
   draw();
@@ -158,7 +125,7 @@ N.views.classes = {
       const days = [...Array(7).keys()].map(i => N.addD(start, i));
       const now = N.now();
       N.set(el.querySelector('#wk'), days.map(dk => { const sl = R.slotsOn(dk).filter(x => !only || x.cls.id === only); return h`<div class="day-c"><div class="day-h ${dk === N.today() ? 'today' : ''}"><b>${N.WD[N.wd(dk)]}</b><span class="small num" style="opacity:.75">${N.fd(dk).split(' ').slice(0, 2).join(' ')}</span></div>
-        ${sl.map(x => h`<button class="slot ${x.end < now ? 'past' : ''} ${x.start <= now && now < x.end ? 'now' : ''} ${x.cx ? 'cancel' : ''}" style="--c:${x.cls.color}" data-d="${dk}" data-s="${x.sl.id}"><span class="tm">${N.fmin(x.sl.tm)}</span><b>${x.cls.ar}</b><span class="small mut ell">${R.uname(x.sl.coach)}</span><span class="cap">${ic('users', 's')}<span class="num">${x.in.length}/${x.sl.cap}</span>${x.wait.length ? h`<span class="tag warn">+${x.wait.length}</span>` : ''}${x.sl.g === 'f' ? h`<span class="tag vio">سيدات</span>` : ''}</span></button>`)}${!sl.length ? h`<div class="mut small" style="padding:10px;text-align:center">مفيش</div>` : ''}</div>`; }));
+        ${sl.map(x => h`<button class="slot ${x.end < now ? 'past' : ''} ${x.start <= now && now < x.end ? 'now' : ''} ${x.cx ? 'cancel' : ''}" style="--c:${x.cls.color}" data-d="${dk}" data-s="${x.sl.id}"><span class="tm">${N.fmin(x.sl.tm)}</span><b>${x.cls.ar}</b><span class="small mut ell">${R.uname(x.sl.coach)}</span>${x.cx ? h`<span class="tag bad">ملغي</span>` : x.sl.g === 'f' ? h`<span class="tag vio">سيدات</span>` : ''}</button>`)}${!sl.length ? h`<div class="mut small" style="padding:10px;text-align:center">مفيش</div>` : ''}</div>`; }));
       el.querySelector('#wl').textContent = N.fd(days[0]) + ' ← ' + N.fd(days[6]);
     };
     N.set(el, h`${N.ph('Classes', 'جدول الكلاسات · فرع ' + R.branch(N.branchId).name, h`${R.can('classes') ? h`<button class="btn pri" data-newslot>${ic('plus', 's')} كلاس جديد</button>` : ''}<span class="row" style="gap:8px;flex-wrap:nowrap"><button class="btn icon" data-w="-1">${ic('chev', 's flip')}</button><button class="btn" data-w="0">الأسبوع ده</button><button class="btn icon" data-w="1">${ic('chev', 's')}</button></span>`)}
@@ -229,7 +196,7 @@ N.views.coach = {
     N.set(el, h`${N.ph('My day', 'يومك يا ' + R.uname(me.id))}
       <div class="grid g3">${N.kpi({ l: 'Sessions today · حصص النهارده', v: sess.length, i: 0 })}${N.kpi({ l: 'Clients · عملاءك', v: packs.length, i: 1 })}${N.kpi({ l: 'This month · حصص الشهر', v: done.length, i: 2 })}</div>
       <div class="grid g2" style="margin-top:14px"><div class="card"><div class="card-h"><h3>Personal training <small>البرايفت</small></h3></div>${sess.length ? sess.map(ptRow) : h`<div class="card-b mut small">مفيش حصص النهارده</div>`}</div>
-        <div class="card"><div class="card-h"><h3>My classes <small>كلاساتك</small></h3></div>${cls.length ? cls.map(x => h`<button class="li click" style="width:100%" data-d="${x.d}" data-s="${x.sl.id}"><span class="av s sq" style="background:${x.cls.color}">${ic('zap', 's')}</span><div class="grow" style="text-align:start"><div class="t1">${x.cls.ar} · ${N.fmin(x.sl.tm)}</div><div class="t2">${x.in.length}/${x.sl.cap} حاجزين</div></div>${ic('chev', 's')}</button>`) : h`<div class="card-b mut small">مفيش كلاسات النهارده</div>`}</div></div>
+        <div class="card"><div class="card-h"><h3>My classes <small>كلاساتك</small></h3></div>${cls.length ? cls.map(x => h`<button class="li click" style="width:100%" data-d="${x.d}" data-s="${x.sl.id}"><span class="av s sq" style="background:${x.cls.color}">${ic('zap', 's')}</span><div class="grow" style="text-align:start"><div class="t1">${x.cls.ar} · ${N.fmin(x.sl.tm)}</div><div class="t2">${x.sl.room}</div></div>${ic('chev', 's')}</button>`) : h`<div class="card-b mut small">مفيش كلاسات النهارده</div>`}</div></div>
       <div class="card" style="margin-top:14px"><div class="card-h"><h3>Clients <small>عملاءك</small></h3></div><div class="list">${packs.map(p => { const m = R.mem(p.m); return h`<a class="li click" href="#/member/${m.id}">${N.av(m, 's')}<div class="grow"><div class="t1">${m.name}</div><div class="t2">${m.goal || ''} · فاضل ${p.n - p.u} من ${p.n}${m.med ? ' · ' + m.med : ''}</div></div>${ic('chev', 's')}</a>`; })}</div></div>`);
     el.onclick = e => {
       const d = e.target.closest('[data-done]'); if (d) { R.ptDone({ id: d.dataset.done }, true); N.render(); return; }
@@ -262,7 +229,7 @@ N.views.requests = {
         }
         if (mt === 'desk') { const pick = await N.ask({ title: 'Collect', text: m.name + ' · ' + N.mt(o.tot), label: 'دفع إزاي', options: ['كاش', 'فيزا', 'إنستاباي', 'فودافون كاش'], ok: 'استلمت' }); if (!pick) return; mt = { 'كاش': 'cash', 'فيزا': 'card', 'إنستاباي': 'insta', 'فودافون كاش': 'vf' }[pick]; if (!mt) return N.toast('اختار طريقة الدفع من الزراير', 'bad'); if (mt === 'cash' && !(await N.needShift())) return; }
         else if (!(await N.confirm({ title: 'Confirm transfer', text: 'اتأكدت إن ' + N.mt(o.tot) + ' وصلوا على ' + R.METHODS[mt][1] + '؟ بعد التأكيد الباقة بتشتغل على طول.', ok: 'أيوه وصلوا' }))) return;
-        const shId = (R.myShift() || {}).id;
+        const shId = (R.curShift() || {}).id;
         if (o.kind === 'due') R.collect(m, o.tot, mt, shId);
         else {
           if (o.upgrade) { const sub = S().subs.find(x => x.id === o.upgrade); if (sub && sub.st === 'ok') R.closeForUpgrade(sub, 'ترقية من الأبلكيشن'); }
@@ -293,7 +260,7 @@ N.views.messages = {
     const tc = el.querySelector('#tc');
     const T = {
       queue: () => { const q = R.queue(); const g = N.groupBy(q, x => x.k); return q.length ? h`${[...g.entries()].map(([k, items]) => h`<div class="card" style="margin-bottom:14px"><div class="card-h"><h3>${items[0].tpl.n} <small>${items.length}</small></h3><span class="sp"></span><button class="btn sm" data-copy="${k}">${ic('copy', 's')} انسخ الأرقام</button></div><div class="list">${items.map(x => h`<div class="li" data-row="${x.m.id}|${k}">${N.av(x.m, 's')}<div class="grow" style="min-width:0"><div class="t1">${x.m.name}</div><div class="t2 ell">${x.text}</div></div><button class="btn sm pri" data-send="${x.m.id}|${k}">${ic('wa', 's')} ابعت</button><button class="btn sm ghost" data-skip="${x.m.id}|${k}">تخطّي</button></div>`)}</div></div>`)}` : N.empty('check', 'مفيش رسايل مطلوبة النهارده', 'السيستم بيجهّز الرسايل لوحده كل يوم'); },
-      tpl: () => h`<div class="banner ac">${ic('info')}<span>المتغيرات: {name} {full} {no} {gym} {plan} {end} {days} {amount} {due} {phone}</span></div>${S().tpls.map(t => h`<div class="card pad" style="margin-bottom:10px"><div class="row"><b class="grow">${t.n}</b><span class="tag en">${t.k}</span></div><textarea class="inp" data-tpl="${t.id}" style="margin-top:10px;min-height:70px">${t.t}</textarea></div>`)}`,
+      tpl: () => h`<div class="banner ac">${ic('info')}<span>المتغيرات: {name} {full} {no} {gym} {plan} {end} {days} {amount} {due} {phone}</span></div>${S().tpls.filter(t => !['class', 'classcxl'].includes(t.k)).map(t => h`<div class="card pad" style="margin-bottom:10px"><div class="row"><b class="grow">${t.n}</b><span class="tag en">${t.k}</span></div><textarea class="inp" data-tpl="${t.id}" style="margin-top:10px;min-height:70px">${t.t}</textarea></div>`)}`,
       log: () => h`<div class="card"><div class="list">${S().sent.slice(-80).reverse().map(x => { const m = R.mem(x.m); return m ? h`<div class="li">${N.av(m, 's')}<div class="grow"><div class="t1">${m.name}</div><div class="t2">${(S().tpls.find(t => t.k === x.k) || { n: x.k }).n} · ${R.uname(x.by)}</div></div><span class="tiny mut">${N.ago(x.at)}</span></div>` : ''; })}</div></div>`,
     };
     const draw = () => N.set(tc, T[tab]());

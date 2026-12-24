@@ -218,33 +218,43 @@ N.verifyPin = async (u, pin, ctx) => {
   return { err: 'PIN غلط. فاضل ' + (rules.pinTries - f.n) + ' محاولات' };
 };
 
-/* ---------- manager approval ---------- */
-N.approve = (perm, what, opt = {}) => new Promise(res => {
-  if (R.can(perm) && !opt.force) return res({ by: N.me.id, ok: null, self: true });
-  const pl = R.PERMS.find(p => p[0] === perm) || [perm, perm, perm];
-  /* the owner is the last word: asked to confirm, they confirm with their own PIN. Everyone else needs a second person. */
-  const own = N.me.role === 'owner' && (!opt.filter || opt.filter(N.me));
-  const who = own ? [N.me] : ST.S.users.filter(u => u.on && u.id !== N.me.id && R.can(perm, u) && (!u.b || u.b === N.branchId) && (!opt.filter || opt.filter(u))).sort((a, b) => (a.role === 'owner') - (b.role === 'owner'));
-  if (!who.length) { N.toast('مفيش حد عنده صلاحية الموافقة دي في الفرع', 'bad'); return res(null); }
-  let sel = who[0];
+/* ---------- confirm with a PIN: one person, or a choice of a few. Resolves to who it was, or null ---------- */
+N.askPin = o => new Promise(res => {
+  const who = o.who; let sel = who[0];
   const m = N.modal({
-    body: h`<div class="col" style="gap:14px"><div class="row"><span class="av m" style="background:var(--ink)">${ic('shield')}</span><div><h3>${own ? 'Confirm it\'s you' : 'Manager approval'}</h3><div class="mut small">${own ? 'أكّد بالـ PIN بتاعك' : 'محتاج موافقة'}: ${pl[2]}</div></div></div>
-    <div class="banner ac" style="margin:0">${ic('info')}<span>${what}</span></div>
+    body: h`<div class="col" style="gap:14px"><div class="row"><span class="av m" style="background:var(--ink)">${ic(o.icon || 'lock')}</span><div><h3>${o.title}</h3><div class="mut small">${o.sub || ''}</div></div></div>
+    ${o.body || ''}
     <div class="chips" data-who>${who.map((u, i) => h`<button class="chip ${i === 0 ? 'on' : ''}" data-u="${u.id}">${N.av(u, 's')}${u.name}</button>`)}</div>
-    <div class="mut small" style="text-align:center" data-msg>PIN ${sel ? sel.name : ''}</div><div data-pad></div>
+    <div class="mut small" style="text-align:center" data-msg>PIN ${sel.name}</div><div data-pad></div>
     <button class="btn ghost block" data-n>إلغاء</button></div>`, onClose: v => { pad && pad.off(); res(v || null); },
   });
   const msg = m.body.querySelector('[data-msg]');
-  m.body.querySelector('[data-who]').onclick = e => { const b = e.target.closest('[data-u]'); if (!b) return; sel = R.user(b.dataset.u); N.$$('[data-u]', m.body).forEach(x => x.classList.toggle('on', x === b)); msg.textContent = 'PIN ' + sel.name; pad.reset(); };
+  m.body.querySelector('[data-who]').onclick = e => { const b = e.target.closest('[data-u]'); if (!b) return; sel = R.user(b.dataset.u); N.$$('[data-u]', m.body).forEach(x => x.classList.toggle('on', x === b)); msg.textContent = 'PIN ' + sel.name; msg.style.color = ''; pad.reset(); };
   m.body.querySelector('[data-n]').onclick = () => m.close(null);
   const pad = N.pinPad(m.body.querySelector('[data-pad]'), {
     done: async pin => {
-      const r = await N.verifyPin(sel, pin, 'موافقة: ' + pl[2]);
-      if (r.ok) { pad.ok(); N.tx(s => N.audit.add(s, 'approval', 'user', sel.id, sel.name + ' وافق: ' + what, { perm }, sel.id)); setTimeout(() => m.close({ by: N.me.id, ok: sel.id }), 260); }
+      const u = sel, r = await N.verifyPin(u, pin, o.ctx);
+      if (r.ok) { pad.ok(); if (o.onOk) o.onOk(u); setTimeout(() => m.close(u), 260); }
       else { msg.textContent = r.err; msg.style.color = 'var(--bad)'; pad.fail(); }
     }
   });
 });
+
+/* ---------- manager approval ---------- */
+N.approve = async (perm, what, opt = {}) => {
+  if (R.can(perm) && !opt.force) return { by: N.me.id, ok: null, self: true };
+  const pl = R.PERMS.find(p => p[0] === perm) || [perm, perm, perm];
+  /* the owner is the last word: asked to confirm, they confirm with their own PIN. Everyone else needs a second person. */
+  const own = N.me.role === 'owner' && (!opt.filter || opt.filter(N.me));
+  const who = own ? [N.me] : ST.S.users.filter(u => u.on && u.id !== N.me.id && R.can(perm, u) && (!u.b || u.b === N.branchId) && (!opt.filter || opt.filter(u))).sort((a, b) => (a.role === 'owner') - (b.role === 'owner'));
+  if (!who.length) { N.toast('مفيش حد عنده صلاحية الموافقة دي في الفرع', 'bad'); return null; }
+  const u = await N.askPin({
+    icon: 'shield', title: own ? 'Confirm it\'s you' : 'Manager approval', sub: (own ? 'أكّد بالـ PIN بتاعك' : 'محتاج موافقة') + ': ' + pl[2], who, ctx: 'موافقة: ' + pl[2],
+    body: h`<div class="banner ac" style="margin:0">${ic('info')}<span>${what}</span></div>`,
+    onOk: x => N.tx(s => N.audit.add(s, 'approval', 'user', x.id, x.name + ' وافق: ' + what, { perm }, x.id)),
+  });
+  return u && { by: N.me.id, ok: u.id };
+};
 
 /* ---------- QR ---------- */
 N.qrSvg = (text, ecl = 'M') => {

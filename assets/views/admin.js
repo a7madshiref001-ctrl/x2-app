@@ -7,7 +7,7 @@ const S = () => ST.S;
 
 /* revenue helpers */
 const revBetween = (a, b, br) => N.sum(S().pays.filter(p => p.at >= a && p.at < b && (!br || p.b === br)), p => p.a);
-const dayRev = (dk, br) => { const st = N.parse(dk) + N.dayStart * N.HOUR; return revBetween(st, st + N.DAY, br); };
+const dayRev = (dk, br) => revBetween(N.parse(dk), N.parse(N.addD(dk, 1)), br);   // money days run midnight to midnight, like the drawer
 
 /* ---------- overview ---------- */
 N.views.home = {
@@ -17,7 +17,7 @@ N.views.home = {
     const hr = new Date().getHours();
     const hi = hr < 12 && hr >= 5 ? 'Good morning' : hr < 17 && hr >= 12 ? 'Good afternoon' : 'Good evening';
     const fin = R.can('finance'), b = N.me.role === 'owner' ? null : N.branchId;
-    const days = [...Array(30).keys()].map(i => N.addD(N.today(), i - 29));
+    const days = [...Array(30).keys()].map(i => N.addD(R.moneyDay(), i - 29));
     const al = R.alerts();
     const dk = N.today();
     const mem = S().members.filter(m => !m.arch && (!b || m.b === b));
@@ -50,7 +50,7 @@ N.views.home = {
 };
 const kpis = () => {
   const b = N.me.role === 'owner' ? null : N.branchId, fin = R.can('finance'), dk = N.today();
-  const today = dayRev(dk, b); const avg = N.sum([...Array(14).keys()].map(i => dayRev(N.addD(dk, -i - 1), b))) / 14;
+  const md = R.moneyDay(), today = dayRev(md, b); const avg = N.sum([...Array(14).keys()].map(i => dayRev(N.addD(md, -i - 1), b))) / 14;
   const ins = S().branches.filter(x => !b || x.id === b).reduce((s, br) => s + R.todayIns(br.id).length, 0);
   const inside = S().branches.filter(x => !b || x.id === b).reduce((s, br) => s + R.inside(br.id).length, 0);
   const newM = S().members.filter(m => (!b || m.b === b) && N.today(m.joined) === dk && !(m.tags || []).includes('day')).length;
@@ -74,7 +74,7 @@ N.views.reports = {
   render(el, a) {
     let tab = a[0] || 'finance', range = 30;
     const fin = R.can('finance');
-    const tabs = [...(fin ? [['finance', 'Finance', 'الفلوس']] : []), ['members', 'Members', 'الأعضاء'], ['attendance', 'Attendance', 'الحضور'], ['classes', 'Classes', 'الكلاسات'], ['staff', 'Staff', 'الفريق']];
+    const tabs = [...(fin ? [['finance', 'Finance', 'الفلوس']] : []), ['members', 'Members', 'الأعضاء'], ['attendance', 'Attendance', 'الحضور'], ['staff', 'Staff', 'الفريق']];
     if (!fin && tab === 'finance') tab = 'members';
     N.set(el, h`${N.ph('Reports', 'التقارير · ' + (N.me.role === 'owner' ? 'الفرعين' : 'فرع ' + R.branch(N.branchId).name), h`<div class="seg" id="rg"><span class="pill"></span>${[[7, '7 أيام'], [30, '30 يوم'], [90, '3 شهور'], [365, 'سنة']].map(x => h`<button data-v="${x[0]}" class="${x[0] === range ? 'on' : ''}">${x[1]}</button>`)}</div><button class="btn" data-print>${ic('print', 's')}</button><button class="btn" data-csv>${ic('download', 's')} CSV</button>`)}
       <div class="tabs" id="tabs">${tabs.map(t => h`<button data-v="${t[0]}" class="${tab === t[0] ? 'on' : ''}">${t[1]} <span class="mut" style="font-weight:500">${t[2]}</span></button>`)}</div><div id="tc" style="margin-top:16px"></div>`);
@@ -129,14 +129,6 @@ N.views.reports = {
           <div class="card pad" style="margin-top:14px"><div class="lbl" style="margin-bottom:12px">Busy hours <small>الزحمة حسب اليوم والساعة · الأغمق أزحم</small></div>${N.chart.heat(dayOrder.map(d => M[d]), { days: dayOrder.map(d => N.WD[d]) })}</div>
           <div class="grid g2" style="margin-top:14px"><div class="card"><div class="card-h"><h3>Most loyal <small>الأكتر حضوراً</small></h3></div>${top.map(([id, n], i) => { const m = R.mem(id); return h`<a class="li click" href="#/member/${id}"><span class="num b mut" style="width:20px">${i + 1}</span>${N.av(m, 's')}<div class="grow t1">${m.name}</div><b class="num">${n}</b></a>`; })}</div>
           <div class="card"><div class="card-h"><h3>At risk <small>محتاجين رسالة</small></h3></div><div class="list" style="max-height:440px;overflow:auto">${risk.slice(0, 25).map(m => { const li = R.lastIn(m); return h`<a class="li click" href="#/member/${m.id}">${N.av(m, 's')}<div class="grow"><div class="t1">${m.name}</div><div class="t2">${li ? 'آخر مرة ' + N.ago(li.t) : 'مجاش خالص'}</div></div>${N.stp(R.status(m))}</a>`; })}</div></div></div>`;
-      },
-      classes() {
-        const st = N.addD(N.today(), -range);
-        const by = {}; S().bks.filter(x => x.d >= st && x.d < N.today()).forEach(x => { const sl = R.slot(x.sl); if (!sl) return; const k = sl.c; by[k] = by[k] || { came: 0, no: 0, late: 0, n: 0, inst: new Set() }; by[k].inst.add(x.sl + x.d); if (x.st === 'came') by[k].came++; if (x.st === 'no') by[k].no++; if (x.st === 'late') by[k].late++; by[k].n++; });
-        const list = Object.entries(by).map(([c, v]) => { const cls = R.cls(c); const cap = N.sum([...v.inst].map(k => (R.slot(k.slice(0, k.length - 10)) || { cap: 0 }).cap)); return { cls, ...v, fill: cap ? Math.round(v.came / cap * 100) : 0, nsr: v.came + v.no ? Math.round(v.no / (v.came + v.no) * 100) : 0 }; }).sort((x, y) => y.fill - x.fill);
-        rows = [['Class', 'Attended', 'No-show %', 'Fill %'], ...list.map(x => [x.cls.ar, x.came, x.nsr, x.fill])];
-        return h`<div class="grid g2"><div class="card pad"><div class="lbl" style="margin-bottom:14px">Fill rate <small>نسبة امتلاء الكلاس</small></div>${N.chart.hbars(list.map(x => ({ l: x.cls.ar, v: x.fill, c: x.cls.color, s: '%' })))}</div><div class="card pad"><div class="lbl" style="margin-bottom:14px">No-shows <small>نسبة الغياب بعد الحجز</small></div>${N.chart.hbars(list.map(x => ({ l: x.cls.ar, v: x.nsr, tone: 'bad', s: '%' })))}</div></div>
-          <div class="card" style="margin-top:14px"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Class</th><th class="n">Sessions</th><th class="n">Attended</th><th class="n">No-show</th><th class="n">Late cancel</th></tr></thead><tbody>${list.map(x => h`<tr><td><span class="dot" style="background:${x.cls.color}"></span> <b>${x.cls.ar}</b></td><td class="n">${x.inst.size}</td><td class="n">${x.came}</td><td class="n">${x.no}</td><td class="n">${x.late}</td></tr>`)}</tbody></table></div></div>`;
       },
       staff() {
         const st = N.now() - range * N.DAY;
@@ -304,11 +296,11 @@ const RULES_UI = [
     ['autoScan', 'bool', 'لو الكود سليم سجّل الدخول لوحده'], ['clearAfter', 'num', 'الكارت يختفي بعد كام ثانية'], ['autoOut', 'num', 'يتحسب خرج بعد كام دقيقة'], ['expDays', 'num', 'قرّب يخلص لما يفضل كام يوم'],
   ]],
   ['Money', 'الفلوس', [
-    ['shiftNeeded', 'bool', 'لازم وردية مفتوحة عشان تستلم كاش'], ['blind', 'bool', 'تقفيل أعمى (الريسبشن مايشوفش المتوقع)'], ['varMax', 'num', 'أقصى فرق في الدرج من غير موافقة (ج.م)'], ['regFee', 'num', 'رسوم التسجيل'],
+    ['shiftNeeded', 'bool', 'لازم وردية مفتوحة عشان تستلم كاش'], ['varMax', 'num', 'نبّه المدير لو فرق الدرج أكبر من (ج.م)'], ['regFee', 'num', 'رسوم التسجيل'],
     ['transferFee', 'num', 'رسوم نقل الاشتراك'], ['cancelFeePct', 'num', 'رسوم الإلغاء %'], ['refundDays', 'num', 'الاسترجاع مسموح خلال كام يوم'],
   ]],
-  ['Classes & freeze', 'الكلاسات والتجميد', [
-    ['lateCancel', 'num', 'الإلغاء المتأخر قبل الكلاس بكام ساعة'], ['strikes', 'num', 'كام غياب يمنع الحجز'], ['strikeDays', 'num', 'المنع كام يوم'], ['freezeMin', 'num', 'أقل تجميد بالأيام'],
+  ['Training & freeze', 'البرايفت والتجميد', [
+    ['lateCancel', 'num', 'العضو يلغي حصة البرايفت قبلها بكام ساعة على الأقل'], ['freezeMin', 'num', 'أقل تجميد بالأيام'],
   ]],
   ['Privacy & security', 'الخصوصية والأمان', [
     ['ladiesPrivacy', 'bool', 'صور السيدات وملاحظاتهم الطبية للستات والمالك بس'], ['floorGate', 'mode', 'عضو دخل من مدخل الدور الغلط'],

@@ -568,7 +568,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:14px}
 .mp-top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;padding:12px 16px;background:rgba(244,241,234,.9);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
 .mp-top .mk{height:26px;width:auto;flex:none}
 .mp-top b{font:800 16px "CG"}
-#mpv{padding:6px 16px 20px}
+#mpv,#cv{padding:6px 16px 20px}
 .mp-hi{display:flex;align-items:flex-end;justify-content:space-between;margin:6px 0 14px;gap:10px}
 .mp-hi h1{margin:2px 0 0;font:800 30px/1.1 "ES","CG"}
 .mp-pass{background:var(--ink);color:#fff;border-radius:24px;padding:18px;position:relative;overflow:hidden;box-shadow:var(--sh3)}

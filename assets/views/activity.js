@@ -7,7 +7,7 @@ const S = () => ST.S;
 /* labels for every logged action. Sections that were removed keep theirs, so old lines stay readable. */
 N.AUDIT = {
   checkin: 'دخول عضو', 'checkin.override': 'دخول استثنائي', 'checkin.undo': 'إلغاء دخول', checkout: 'خروج عضو', guest: 'دخول ضيف', 'scan.reject': 'كود مرفوض', 'gate.deny': 'البوابة منعت دخول', 'gate.pair': 'تشغيل البوابة', 'gate.unpair': 'إيقاف البوابة',
-  sale: 'بيع', 'debt.collect': 'تحصيل متأخرات', refund: 'استرجاع فلوس', 'invoice.void': 'إلغاء فاتورة', 'discount.approved': 'خصم بموافقة', 'shift.open': 'فتح وردية', 'shift.close': 'قفل وردية', 'cash.in': 'إدخال للدرج', 'cash.out': 'صرف من الدرج', expense: 'مصروف', payroll: 'سلفة موظف',
+  sale: 'بيع', 'debt.collect': 'تحصيل متأخرات', refund: 'استرجاع فلوس', 'invoice.void': 'إلغاء فاتورة', 'discount.approved': 'خصم بموافقة', 'shift.open': 'فتح وردية', 'shift.close': 'قفل وردية', 'drawer.view': 'كشف الدرج', 'day.close': 'قفل اليوم', 'day.view': 'كشف إيراد يوم', 'cash.in': 'إدخال للدرج', 'cash.out': 'صرف من الدرج', expense: 'مصروف', payroll: 'سلفة موظف',
   'member.add': 'عضو جديد', 'member.edit': 'تعديل بيانات عضو', 'member.photo': 'صورة عضو', 'member.waiver': 'إقرار السلامة', 'member.ban': 'إيقاف عضو', 'member.unban': 'رفع إيقاف', 'member.note': 'ملاحظة على عضو', 'member.restore': 'رجوع عضو من الأرشيف', 'member.appcode': 'كود أبلكيشن لعضو', 'member.weight': 'وزن من الأبلكيشن', 'card.reissue': 'بدل فاقد كارت',
   freeze: 'تجميد', unfreeze: 'فك تجميد', extend: 'تمديد', 'sub.start': 'بدء اشتراك', upgrade: 'ترقية', transfer: 'نقل اشتراك', 'sub.cancel': 'إلغاء اشتراك',
   'class.book': 'حجز كلاس', 'class.wait': 'انتظار كلاس', 'class.cancel': 'إلغاء حجز', 'class.late': 'إلغاء حجز متأخر', 'class.came': 'حضور كلاس', 'class.noshow': 'غياب كلاس', 'class.cancelled': 'إلغاء كلاس يوم', 'class.add': 'كلاس جديد في الجدول', 'class.edit': 'تعديل كلاس', 'class.del': 'شيل كلاس من الجدول', 'classtype.add': 'نوع كلاس جديد', 'classtype.edit': 'تعديل نوع كلاس', 'classtype.del': 'شيل نوع كلاس',
@@ -19,10 +19,10 @@ N.AUDIT = {
   'stock.adjust': 'جرد', 'stock.in': 'وارد', 'price.change': 'سعر منتج', 'lead.add': 'عميل محتمل', 'lead.stage': 'مرحلة عميل', 'lead.won': 'عميل اشترك', 'lead.trial': 'يوم تجربة', 'locker.free': 'تفضية لوكر', 'locker.broken': 'لوكر عطلان', 'locker.fixed': 'لوكر اتصلح',
 };
 N.auditLabel = a => N.AUDIT[a] || (a.startsWith('equipment') ? 'صيانة' : a);
-N.auditSens = e => !!e.ok || /override|void|refund|cancelled|sub\.cancel|ban|export|perm|restore|backup|login\.(fail|locked)|lock\.all|settings|price|approval|discount|cash\.out|scan\.reject|staff|extend|transfer|payroll|mismatch|^plan\.|^promo\.|class\.(add|edit|del)|classtype|checkin\.undo|clock\.warn/.test(e.a);
+N.auditSens = e => !!e.ok || !!(e.a === 'shift.close' && e.x && e.x.var) || /override|void|refund|cancelled|sub\.cancel|ban|export|perm|restore|backup|login\.(fail|locked)|lock\.all|settings|price|approval|discount|cash\.out|scan\.reject|staff|extend|transfer|payroll|mismatch|^plan\.|^promo\.|class\.(add|edit|del)|classtype|checkin\.undo|clock\.warn/.test(e.a);
 
 const CATS = [
-  ['money', 'Money', 'الفلوس', /^(sale|debt|refund|invoice|discount|shift|cash|expense|payroll|stock|price)/],
+  ['money', 'Money', 'الفلوس', /^(sale|debt|refund|invoice|discount|shift|drawer|day|cash|expense|payroll|stock|price)/],
   ['members', 'Members', 'الأعضاء والاشتراكات', /^(member|card|freeze|unfreeze|extend|sub\.|upgrade|transfer|lead|locker)/],
   ['door', 'Entry', 'الدخول والخروج', /^(checkin|checkout|guest|scan|gate)/],
   ['classes', 'Classes & PT', 'الكلاسات والبرايفت', /^(class|pt\.|meas|program|workout)/],
@@ -42,13 +42,21 @@ const fromPhones = (from, to) => {
   const add = (at, u, a, id, d) => { if (at >= from && at <= to && coach(u) && !has(a, id, at)) out.push({ at, u, a, t: 'member', id, d, phone: true }); };
   const nm = id => (R.mem(id) || {}).name || '';
   s.pt.forEach(x => { if (x.done && (x.st === 'done' || x.st === 'no')) add(x.done, x.by, x.st === 'done' ? 'pt.done' : 'pt.noshow', x.m, nm(x.m)); });
-  s.bks.forEach(x => { if (x.mk && (x.st === 'came' || x.st === 'no')) { const sl = R.slot(x.sl); if (sl) add(x.mk, sl.coach, x.st === 'came' ? 'class.came' : 'class.noshow', x.m, nm(x.m) + ' · ' + (R.cls(sl.c) || {}).ar); } });
   s.meas.forEach(x => add(x.at, x.by, 'meas.add', x.m, nm(x.m) + ' · ' + x.w + ' كجم'));
   s.progs.forEach(x => add(x.at, x.coach, 'program.assign', x.m, nm(x.m) + ' · ' + x.name));
   s.members.forEach(m => (m.notes || []).forEach(n => add(n.at, n.u, 'member.note', m.id, m.name)));
   return out;
 };
-N.trail = (from, to) => S().audit.filter(e => e.at >= from && e.at <= to).concat(fromPhones(from, to)).sort(N.by('at', -1));
+/* the drawer empties itself at midnight, so that line is worked out too (two months back at most) */
+const midnights = (from, to) => {
+  const out = [], pays = S().pays, first = pays.reduce((m, p) => Math.min(m, p.at), Infinity);
+  for (let dk = N.dk(Math.min(to, N.now())), i = 0; i < 60; i++, dk = N.addD(dk, -1)) {
+    const at = N.parse(dk); if (at < from || at <= first) break; if (at > to) continue;
+    S().branches.forEach(b => { const x = R.dayClose(b.id, N.addD(dk, -1)); if (x.n || x.drawer) out.push({ at, u: 'sys', a: 'day.close', t: 'day', id: null, d: N.fd(x.dk) + ' · إيراد ' + N.mt(x.total) + ' · اتسحب من الدرج ' + N.mt(x.drawer) }); });
+  }
+  return out;
+};
+N.trail = (from, to) => S().audit.filter(e => e.at >= from && e.at <= to).concat(fromPhones(from, to), midnights(from, to)).sort(N.by('at', -1));
 
 /* devices: every sign-in line says which device it was, so the lines written on it can be named */
 const devices = () => { const m = new Map(); S().audit.forEach(e => { if (e.dv && (e.a === 'login' || e.a === 'unlock')) { const t = String(e.d).split(' · '); if (t.length > 1) m.set(e.dv, t[t.length - 1]); } }); return m; };

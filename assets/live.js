@@ -21,13 +21,6 @@ const ev = {
     return { quiet: true };
   },
   out() { const x = pick(S().ins.filter(i => !i.o && !i.v && i.t < N.now() - 55 * N.MIN && i.t >= N.bdStart())); if (x) as({ id: 'gate' }, () => R.checkout(x.id)); return { quiet: true }; },
-  book() {
-    const dk = Math.random() < .6 ? N.today() : N.addD(N.today(), 1);
-    const inst = pick(R.slotsOn(dk, 'b1').filter(x => x.start > N.now() + 30 * N.MIN && !x.cx)); if (!inst) return;
-    const m = pick(S().members.filter(x => x.b === 'b1' && !R.canBook(x, inst))); if (!m) return;
-    const bk = as({ id: 'app' }, () => R.book(m, inst, 'app'));
-    return { t: m.name.split(' ')[0] + (bk.st === 'wait' ? ' دخل الانتظار في ' : ' حجز ') + inst.cls.ar + ' ' + N.fmin(inst.sl.tm) + ' من الأبلكيشن', tone: 'info' };
-  },
   reject() {
     const m = pick(S().members.filter(x => x.b === 'b1' && x.photo)); if (!m) return;
     as({ id: 'gate' }, () => N.tx(s => N.audit.add(s, 'scan.reject', 'member', m.id, 'الكود قديم (سكرين شوت) · ' + m.name, { code: 'HD1.P.' + m.no + '…' })));
@@ -40,7 +33,7 @@ const ev = {
     return { t: m.name.split(' ')[0] + ' بعت طلب ' + R.REQ[k] + ' من الأبلكيشن', tone: 'info' };
   },
 };
-const W = [['gate', 60], ['out', 18], ['book', 8], ['reject', 2], ['req', 2]];
+const W = [['gate', 60], ['out', 18], ['reject', 2], ['req', 2]];
 const tick = () => {
   const hw = HW[new Date().getHours()];
   const delay = (14000 + Math.random() * 20000) / Math.max(.25, hw);

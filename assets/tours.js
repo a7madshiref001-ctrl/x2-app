@@ -17,17 +17,16 @@ N.TOURS.push(
     { before: () => { const m = anyActive(); if (m) N.freezeFlow(m); }, sel: '.sheet .grid.g3', t: 'المسموح في الباقة', d: 'السيستم بيحسب الأيام والمرات اللي فاضلة. لو طلبت أكتر بيطلب موافقة مدير.' },
     { sel: '.sheet .tl', t: 'التواريخ بتتحسب لوحدها', d: 'بيوريك الاشتراك هيرجع إمتى وهيخلص إمتى بعد التجميد، قبل ما تأكد.' },
   ] },
-  { en: 'Book a class', ar: 'حجز كلاس', icon: 'zap', perm: 'bookings', steps: [
-    { before: closeAll, go: '#/classes', sel: '#wk', t: 'جدول الأسبوع', d: 'كل كلاس بلونه، وعليه الحاجزين من السعة، والانتظار لو كامل.' },
-    { before: () => { const b = N.$('#wk .slot:not(.past):not(.cancel)'); if (b) b.click(); }, sel: '.sheet [data-pick]', t: 'احجز لعضو', d: 'دوّر بالاسم. لو الكلاس كامل بيدخل الانتظار، ولما حد يلغي أول واحد بيطلع لوحده.' },
+  { en: 'Find a member', ar: 'دوّر على مشترك', icon: 'users', perm: null, steps: [
+    { before: closeAll, go: '#/members?find=1', sel: '#mq', t: 'كل المشتركين', d: 'اكتب الاسم أو الكود أو رقم التليفون. من لوحة الاستقبال زرار «المشتركين» بيجيبك هنا.' },
   ] },
   { en: 'Edit the schedule', ar: 'تعديل الكلاسات', icon: 'edit', perm: 'classes', steps: [
     { before: closeAll, go: '#/classes', sel: '[data-newslot]', t: 'كلاس جديد', d: 'اختار الكلاس والأيام والساعة والكابتن، وبينزل في الجدول وفي أبلكيشن الأعضاء.' },
-    { before: () => { const b = N.$('#wk .slot:not(.past):not(.cancel)'); if (b) b.click(); }, sel: '.sheet [data-edit]', t: 'عدّل كلاس موجود', d: 'اليوم والساعة والكابتن والعدد. لو فيه حاجزين هيقولك قبل ما تحفظ، وبيجهّز رسالة لكل واحد.' },
+    { before: () => { const b = N.$('#wk .slot:not(.past):not(.cancel)'); if (b) b.click(); }, sel: '.sheet [data-edit]', t: 'عدّل كلاس موجود', d: 'اليوم والساعة والكابتن والعدد. التعديل بيظهر في أبلكيشن الأعضاء على طول.' },
   ] },
   { en: 'Close your shift', ar: 'تقفيل الوردية', icon: 'cash', perm: 'sell', steps: [
-    { before: closeAll, go: '#/money/shift', sel: '[data-close], [data-open]', t: 'الوردية باسمك', d: 'كل فلوس بتدخل بتتسجل على ورديتك. في الآخر بتعد الدرج بالفئات.' },
-    { sel: '#view .sum, #view [data-open]', t: 'تقفيل أعمى', d: 'الاستقبال مش بيشوف المبلغ المتوقع. بيعد بس، والفرق بيظهر بعد التأكيد، ولو أكبر من الحد لازم موافقة مدير.' },
+    { before: closeAll, go: '#/money/shift', sel: '[data-close], [data-open]', t: 'الدرج باسمك', d: 'بتفتح الوردية بالـ PIN بتاعك وبيقولك في الدرج كام. وإنت ماشي اكتب المبلغ اللي سايبه، وبعده الـ PIN، وتتقفل.' },
+    { sel: '[data-see], [data-open]', t: 'كشف الدرج', d: 'المبلغ متخبي لحد ما تكتب الـ PIN بتاعك، وبيستخبى لوحده بعد دقيقة. الساعة 12 بالليل الدرج بيتصفّى واليوم بيتقفل لوحده.' },
   ] },
   { en: 'Who owes money', ar: 'المتأخرات', icon: 'wallet', perm: 'sell', steps: [
     { before: closeAll, go: '#/money/debts', sel: '#view .grid.g3', t: 'كل المتأخرات في مكان', d: 'إجمالي اللي على الأعضاء واللي فات ميعاده.' },

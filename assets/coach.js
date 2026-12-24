@@ -74,13 +74,12 @@ const today = v => {
   const hr = new Date().getHours();
   N.set(v, h`<div class="mp-hi"><div><div class="mut small">${hr < 12 ? 'صباح الخير' : 'مسا الخير'}</div><h1>${R.uname(N.me.id)}</h1></div>${N.flp(R.myFl(), true)}</div>
     <div class="grid g3" style="gap:8px">${[[pts.length, 'برايفت النهارده'], [cls.length, 'كلاسات'], [myClients().length, 'عميل']].map(x => h`<div class="card pad" style="text-align:center"><div class="num xb" style="font-size:26px" data-count="${x[0]}">${x[0]}</div><div class="tiny mut">${x[1]}</div></div>`)}</div>
-    ${next ? h`<section class="mp-pass rise" style="margin-top:12px"><div class="tiny" style="opacity:.7;font-family:CG;font-weight:700">UP NEXT</div><div class="row" style="margin-top:6px"><div class="grow"><b style="font-size:22px">${next.k === 'pt' ? R.mem(next.x.m).name : next.x.cls.ar}</b><div class="small" style="opacity:.8">${N.ft(next.t)} · ${next.t > now ? 'بعد ' + N.mins(Math.round((next.t - now) / N.MIN)) : 'دلوقتي'}</div></div>${next.k === 'pt' ? N.av(R.mem(next.x.m), 'm') : h`<span class="num" style="font:800 26px CG">${next.x.in.length}/${next.x.sl.cap}</span>`}</div></section>` : ''}
+    ${next ? h`<section class="mp-pass rise" style="margin-top:12px"><div class="tiny" style="opacity:.7;font-family:CG;font-weight:700">UP NEXT</div><div class="row" style="margin-top:6px"><div class="grow"><b style="font-size:22px">${next.k === 'pt' ? R.mem(next.x.m).name : next.x.cls.ar}</b><div class="small" style="opacity:.8">${N.ft(next.t)} · ${next.t > now ? 'بعد ' + N.mins(Math.round((next.t - now) / N.MIN)) : 'دلوقتي'}</div></div>${next.k === 'pt' ? N.av(R.mem(next.x.m), 'm') : h`<span class="small" style="opacity:.8">${next.x.sl.room}</span>`}</div></section>` : ''}
     <div class="sec-t">TODAY · جدولك</div>
     <div class="card">${items.length ? items.map(i => i.k === 'pt' ? ptRow(i.x) : clsRow(i.x)) : N.empty('calendar', 'مفيش حاجة النهارده', 'استريح يا كابتن')}</div>`);
   v.onclick = async e => {
     const d = e.target.closest('[data-done]'); if (d) { const x = S().pt.find(y => y.id === d.dataset.done); R.ptDone(x, true); N.toast('الحصة اتسجلت لـ ' + R.mem(x.m).name.split(' ')[0], 'ok'); draw(); offerNext(x); return; }
     const n = e.target.closest('[data-nos]'); if (n) { R.ptDone({ id: n.dataset.nos }, false); N.toast('اتسجل غياب', 'warn'); draw(); return; }
-    const c = e.target.closest('[data-cls]'); if (c) { roster(R.slotsOn(N.today(), N.me.b).find(x => x.sl.id === c.dataset.cls)); return; }
     const o = e.target.closest('[data-client]'); if (o) clientSheet(R.mem(o.dataset.client));
   };
 };
@@ -89,7 +88,7 @@ const ptRow = x => {
   return h`<div class="li">${N.av(m, 's')}<div class="grow" style="min-width:0"><div class="t1 ell click" data-client="${m.id}">${m.name}</div><div class="t2">${N.ft(x.at)} · برايفت${pk ? ' · فاضل ' + (pk.n - pk.u) : ''}${m.med ? ' · ' + m.med : ''}</div></div>
     ${x.st === 'plan' ? (soon ? h`<button class="btn sm ok" data-done="${x.id}">اتعملت</button><button class="btn sm" data-nos="${x.id}">ماجاش</button>` : h`<span class="pill ac">${N.ft(x.at)}</span>`) : N.pill(x.st === 'done' ? 'ok' : 'bad', x.st === 'done' ? 'اتعملت' : 'ماجاش')}</div>`;
 };
-const clsRow = x => h`<button class="li click" style="width:100%;text-align:start" data-cls="${x.sl.id}"><span class="av s sq" style="background:${x.cls.color}">${ic('zap', 's')}</span><div class="grow"><div class="t1">${x.cls.ar} · ${N.fmin(x.sl.tm)}</div><div class="t2">${x.sl.room} · ${x.in.length}/${x.sl.cap}${x.wait.length ? ' · ' + x.wait.length + ' انتظار' : ''}</div></div>${ic('chev', 's')}</button>`;
+const clsRow = x => h`<div class="li"><span class="av s sq" style="background:${x.cls.color}">${ic('zap', 's')}</span><div class="grow"><div class="t1">${x.cls.ar} · ${N.fmin(x.sl.tm)}</div><div class="t2">${x.sl.room} · ${x.sl.dur} دقيقة</div></div></div>`;
 const offerNext = async x => {
   const pk = R.ix().sub.get(x.sub); if (!pk || pk.n - pk.u <= 0) return;
   const def = new Date(x.at + 2 * N.DAY); const v0 = N.dk(def.getTime()) + 'T' + N.p2(def.getHours()) + ':' + N.p2(def.getMinutes());
@@ -97,20 +96,6 @@ const offerNext = async x => {
   if (!v) return; const t = new Date(v).getTime();
   if (S().pt.some(y => y.coach === N.me.id && y.st === 'plan' && Math.abs(y.at - t) < 55 * N.MIN)) return N.toast('عندك حصة تانية في الوقت ده', 'bad');
   R.ptBook(pk, t); N.toast('اتحجزت ' + N.fdt(t), 'ok'); draw();
-};
-const roster = inst => {
-  if (!inst) return;
-  const sh = N.sheet({ title: inst.cls.en, ar: inst.cls.ar + ' · ' + N.fmin(inst.sl.tm) + ' · ' + inst.sl.room, icon: 'zap' });
-  const paint = () => {
-    inst = R.slotsOn(inst.d, N.me.b).find(x => x.sl.id === inst.sl.id);
-    const started = inst.start - 15 * N.MIN < N.now();
-    sh.set(h`<div class="row"><b class="grow">${inst.in.length} من ${inst.sl.cap}</b>${inst.wait.length ? N.pill('warn', inst.wait.length + ' انتظار') : ''}</div>
-      <div class="card" style="margin-top:12px">${inst.all.filter(b => b.st !== 'cxl').map(b => { const m = R.mem(b.m); return h`<div class="li">${N.av(m, 's')}<div class="grow t1">${m.name}</div>${b.st === 'in' && started ? h`<button class="btn sm ok" data-came="${b.id}">حضر</button><button class="btn sm" data-no="${b.id}">ماجاش</button>` : N.pill({ in: 'ac', wait: 'warn', came: 'ok', no: 'bad', late: 'bad' }[b.st], { in: 'محجوز', wait: 'انتظار', came: 'حضر', no: 'ماجاش', late: 'لغى متأخر' }[b.st])}</div>`; })}</div>
-      ${!started ? h`<div class="hint" style="margin-top:8px">التحضير بيتفتح قبل الكلاس بربع ساعة</div>` : ''}`, h`<span class="sp"></span><button class="btn" data-x2>تمام</button>`);
-    sh.foot.querySelector('[data-x2]').onclick = () => sh.close();
-  };
-  sh.body.onclick = e => { const c = e.target.closest('[data-came]'); if (c) { R.mark({ id: c.dataset.came }, true); paint(); } const n = e.target.closest('[data-no]'); if (n) { R.mark({ id: n.dataset.no }, false); paint(); } };
-  paint();
 };
 
 /* ---------- clients ---------- */
@@ -235,12 +220,10 @@ const me = v => {
   const done = S().pt.filter(x => x.coach === u.id && x.st === 'done' && x.at >= mo), nos = S().pt.filter(x => x.coach === u.id && x.st === 'no' && x.at >= mo);
   const earn = Math.round(N.sum(done, x => { const pk = R.ix().sub.get(x.sub); return pk ? pk.price / pk.n : 0; }) * u.ptPct / 100);
   const week = [...Array(7).keys()].map(i => N.addD(N.today(), i)).map(d => ({ d, cls: R.slotsOn(d, u.b).filter(x => x.sl.coach === u.id) }));
-  const clsMo = S().bks.filter(b => { const sl = R.slot(b.sl); return sl && sl.coach === u.id && b.d >= N.dk(mo) && b.d < N.today(); });
-  const rate = clsMo.length ? Math.round(clsMo.filter(b => b.st === 'came').length / clsMo.filter(b => ['came', 'no'].includes(b.st)).length * 100) : 0;
   const att = S().att.find(a => a.u === u.id && !a.o && N.today(a.i) === N.today());
   N.set(v, h`<h2 class="mp-h">Me <small>${N.MON[new Date().getMonth()]}</small></h2>
     <section class="mp-pass"><div class="tiny" style="opacity:.7;font-family:CG;font-weight:700">THIS MONTH</div><div class="row" style="margin-top:8px"><div class="grow"><div class="num" style="font:800 34px CG" data-count="${earn}">${N.fmt(earn)}</div><div class="small" style="opacity:.8">ج.م عمولة برايفت (${u.ptPct}%)</div></div><div style="text-align:center"><div class="num" style="font:800 26px CG">${done.length}</div><div class="tiny" style="opacity:.7">حصة</div></div></div></section>
-    <div class="grid g3" style="gap:8px;margin-top:12px">${[[nos.length, 'غياب برايفت'], [rate + '%', 'حضور الكلاسات'], [myClients().length, 'عميل']].map(x => h`<div class="card pad" style="text-align:center"><div class="num xb" style="font-size:22px">${x[0]}</div><div class="tiny mut">${x[1]}</div></div>`)}</div>
+    <div class="grid g3" style="gap:8px;margin-top:12px">${[[nos.length, 'غياب برايفت'], [N.sum(week, w => w.cls.length), 'كلاس في الأسبوع'], [myClients().length, 'عميل']].map(x => h`<div class="card pad" style="text-align:center"><div class="num xb" style="font-size:22px">${x[0]}</div><div class="tiny mut">${x[1]}</div></div>`)}</div>
     <div class="card pad" style="margin-top:12px"><div class="row"><div class="grow"><b>${att ? 'موجود من ' + N.ft(att.i) : 'مش مسجّل حضور'}</b><div class="tiny mut">حضور وانصراف الكباتن</div></div><button class="btn ${att ? '' : 'pri'}" data-clock>${att ? 'انصراف' : 'حضور'}</button></div></div>
     <div class="sec-t">THIS WEEK · كلاساتك</div><div class="card">${week.filter(w => w.cls.length).map(w => h`<div class="li"><b style="width:70px">${N.WD[N.wd(w.d)]}</b><div class="grow small">${w.cls.map(x => x.cls.ar + ' ' + N.fmin(x.sl.tm)).join(' · ')}</div></div>`)}${!week.some(w => w.cls.length) ? h`<div class="card-b mut small">مفيش كلاسات الأسبوع ده</div>` : ''}</div>
     <button class="btn ghost block" data-out style="margin:16px 0 30px">${ic('out', 's')} خروج</button>`);

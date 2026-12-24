@@ -5,13 +5,7 @@ const N = window.N, R = N.R, ST = N.store, h = N.h, ic = N.icon;
 const S = () => ST.S;
 
 /* ---------- shift guard ---------- */
-N.needShift = async () => {
-  if (!S().settings.rules.shiftNeeded || R.myShift()) return true;
-  const v = await N.ask({ title: 'Open your shift', text: 'عشان تستلم كاش لازم وردية مفتوحة باسمك. اكتب العهدة اللي في الدرج دلوقتي.', label: 'العهدة (ج.م)', type: 'number', value: N.branchId === 'b1' ? 500 : 300, ok: 'افتح الوردية' });
-  if (v == null) return false;
-  R.openShift(+v || 0); N.toast('الوردية اتفتحت بعهدة ' + N.mt(v), 'ok');
-  return true;
-};
+N.needShift = async () => !S().settings.rules.shiftNeeded || !!R.curShift() || N.openShift();
 
 /* ---------- payment panel: one method, or as many as it takes ---------- */
 N.payPanel = (host, total, opt = {}) => {
@@ -166,7 +160,7 @@ N.checkout = (o) => {
     if (o.beforeSell) { m = await o.beforeSell(m); if (!m && o.needMember) { btn.disabled = false; return; } }
     const lines = q.lines.map(l => Object.assign({}, l));
     if (o.decorate) o.decorate(lines);
-    const res = R.sell({ m, name: o.name ? o.name() : null, lines, disc: q.disc + (disc.st.waive ? 0 : 0), prAmt: q.prAmt, promo: q.promo && !q.promo.err ? q.promo.code : null, tot: q.tot, pays: p.pays, dd: p.due ? p.dd : null, ok, sh: (R.myShift() || {}).id });
+    const res = R.sell({ m, name: o.name ? o.name() : null, lines, disc: q.disc + (disc.st.waive ? 0 : 0), prAmt: q.prAmt, promo: q.promo && !q.promo.err ? q.promo.code : null, tot: q.tot, pays: p.pays, dd: p.due ? p.dd : null, ok, sh: (R.curShift() || {}).id });
     if (o.after) await o.after(res, sh);
     N.saleDone(sh, res, Object.assign({ m }, o.done || {}));
   };
@@ -358,7 +352,7 @@ N.payDebt = m => {
   sh.foot.querySelector('[data-go]').onclick = async () => {
     const p = pay.get(); if (!p.paid) return N.toast('اكتب المبلغ', 'bad');
     if (p.cash && !(await N.needShift())) return;
-    for (const x of p.pays) R.collect(m, x.a, x.mt, (R.myShift() || {}).id);
+    for (const x of p.pays) R.collect(m, x.a, x.mt, (R.curShift() || {}).id);
     sh.close(); N.toast('اتحصّل ' + N.mt(p.paid) + ' من ' + m.name, 'ok'); N.refresh(true);
   };
 };
@@ -474,7 +468,7 @@ N.cancelFlow = m => {
     if (a > paid) return N.toast('الاسترجاع أكبر من المدفوع', 'bad');
     const ap = await N.approve('refund', 'إلغاء ' + (R.plan(sub.p) || {}).ar + ' لـ ' + m.name + ' واسترجاع ' + N.mt(a), { force: true }); if (!ap) return;
     if (mt === 'cash' && a && !(await N.needShift())) return;
-    R.cancelSub(sub, a, mt, why, ap.ok || ap.by, (R.myShift() || {}).id); sh.close(); N.toast('الاشتراك اتلغى' + (a ? ' واترجع ' + N.mt(a) : ''), 'ok'); N.refresh(true);
+    R.cancelSub(sub, a, mt, why, ap.ok || ap.by, (R.curShift() || {}).id); sh.close(); N.toast('الاشتراك اتلغى' + (a ? ' واترجع ' + N.mt(a) : ''), 'ok'); N.refresh(true);
   };
 };
 N.extendFlow = async m => {

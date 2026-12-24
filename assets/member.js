@@ -204,24 +204,9 @@ const myReqs = () => S().reqs.filter(r => r.m === me.id);
 const pendingOrders = () => myReqs().filter(r => r.k === 'pay' && r.st === 'new');
 const orderTitle = o => o ? o.lines.map(lineN).join(' + ') : L('Order', 'طلب');
 const myProg = () => S().progs.filter(x => x.m === me.id).pop();
-const classPack = dk => R.subsOf(me).find(x => x.k === 'cls' && x.st === 'ok' && x.s <= dk && dk <= x.e && x.u < x.n);
 const req = (k, d, o) => {
   N.tx(s => { s.reqs.push(Object.assign({ id: N.uid('rq'), m: me.id, k, d, at: N.now(), st: 'new', src: 'app' }, o ? { o } : {})); N.audit.add(s, 'request.new', 'member', me.id, me.name + ' · ' + (R.REQ[k] || k) + ' · ' + d); });
 };
-const WHY = { cx: ['Cancelled', 'اتلغى'], done: ['Finished', 'خلص'], ladies: ['Ladies only', 'للسيدات بس'], men: ['Men only', 'للرجالة بس'], paused: ['Booking paused', 'الحجز موقوف'], plan: ['Needs a plan', 'محتاج اشتراك'], notin: ['Not in your plan', 'مش في باقتك'] };
-const whyT = k => L(...WHY[k]);
-const whyNot = inst => {
-  if (inst.cx) return 'cx';
-  if (inst.end < N.now()) return 'done';
-  if (inst.sl.g !== 'any' && inst.sl.g !== me.g) return inst.sl.g === 'f' ? 'ladies' : 'men';
-  if (me.strikes && me.strikes.until && me.strikes.until >= N.today()) return 'paused';
-  if (classPack(inst.d)) return null;
-  const st = R.status(me, inst.d);
-  if (!st.sub || !['active', 'expiring'].includes(st.k)) return 'plan';
-  if (!(R.plan(st.sub.p) || {}).cls) return 'notin';
-  return null;
-};
-
 /* ================= welcome, sign in, join ================= */
 const welcome = () => {
   clearInterval(qrT); stopRest();
@@ -377,12 +362,6 @@ const refresh = () => { if (!me) return; me = R.mem(me.id) || me; if (pages.leng
 const feed = () => {
   const out = [], st = R.status(me);
   myReqs().filter(r => r.st !== 'new' && r.at2 && !(r.k === 'pay' && r.st === 'done')).forEach(r => out.push({ t: r.at2, i: r.st === 'done' ? 'check' : 'x', ti: reqN(r.k) + (r.st === 'done' ? L(': done', ': اتنفذ') : L(': declined', ': اترفض')), s: r.k === 'pay' ? orderTitle(r.o) : (r.why || '') }));
-  (R.ix().bksM.get(me.id) || []).forEach(b => {
-    const sl = R.slot(b.sl); if (!sl || b.d < N.addD(N.today(), -7)) return; const c = R.cls(sl.c);
-    if (b.prom) out.push({ t: b.prom, i: 'zap', ti: L("You're in from the waitlist", 'دخلت الكلاس من قايمة الانتظار'), s: clsN(c) + comma() + rel(b.d) + ' ' + fMin(sl.tm) });
-    if (sl.chg && sl.chg.at > b.at && ['in', 'wait'].includes(b.st) && b.d >= N.today()) out.push({ t: sl.chg.at, i: 'clock', ti: L('Class time changed', 'ميعاد الكلاس اتغيّر'), s: clsN(c) + comma() + rel(b.d) + ' ' + fMin(sl.tm) });
-    if (b.byGym) { const x = S().cxl.find(q => q.sl === b.sl && q.d === b.d); out.push({ t: x ? x.at : b.cxAt || b.at, i: 'ban', ti: L('Class cancelled by the gym', 'الجيم لغى الكلاس'), s: clsN(c) + comma() + rel(b.d) + ' ' + fMin(sl.tm) }); }
-  });
   R.invsOf(me).filter(i => i.st !== 'void' && i.at > N.now() - 30 * N.DAY).forEach(i => out.push({ t: i.at, i: 'receipt', ti: L('Payment received', 'الدفع وصل'), s: egp(R.paid(i)) + ' · ' + i.lines.map(lineN).join(' + ') }));
   const pt = (R.ix().pt.get(me.id) || []).find(x => x.st === 'plan' && x.at > N.now() && x.at < N.now() + 26 * N.HOUR);
   if (pt) out.push({ t: pt.at - 24 * N.HOUR, i: 'award', ti: L('Personal training ' + relTs(pt.at).toLowerCase(), 'برايفت ' + relTs(pt.at)), s: fTs(pt.at) + L(' with ', ' مع ') + coachN(pt.coach) });
@@ -401,12 +380,10 @@ const alerts = () => {
   /* renewing lives on the entry card itself, so no renew alert here */
   if (nx) out.push({ i: 'calendar', tone: 'ok', t: L('Next plan starts ', 'اشتراكك الجاي بيبدأ ') + fDate(nx.s), s: planN(R.plan(nx.p)) });
   if (st.k === 'future') out.push({ i: 'calendar', tone: 'ok', t: L('Your plan starts ', 'اشتراكك بيبدأ ') + fDate(sub.s), s: planN(p) });
-  if (me.strikes && me.strikes.until && me.strikes.until >= N.today()) out.push({ i: 'ban', t: L('Class booking paused', 'حجز الكلاسات موقوف'), s: L('Until ' + fDate(me.strikes.until) + ' after missed classes', 'لحد ' + fDate(me.strikes.until) + ' بسبب كلاسات فاتتك') });
   return out;
 };
 const alertRow = a => h`<button class="alert ${a.tone || ''}" ${a.act ? raw('data-act="' + a.act + '"') : ''}>${ic(a.i)}<span class="grow"><b>${a.t}</b>${a.s ? h`<span>${a.s}</span>` : ''}</span>${a.a ? h`<span class="btn sm line" style="pointer-events:none">${a.a}</span>` : ''}</button>`;
 
-const nextBk = () => (R.ix().bksM.get(me.id) || []).filter(x => ['in', 'wait'].includes(x.st)).map(x => { const sl = R.slot(x.sl); return { x, sl, at: N.parse(x.d) + sl.tm * N.MIN }; }).filter(o => o.at + o.sl.dur * N.MIN > N.now()).sort(N.by('at'))[0];
 const nextPt = () => (R.ix().pt.get(me.id) || []).filter(x => x.st === 'plan' && x.at > N.now() - N.HOUR).sort(N.by('at'))[0];
 
 /* "How busy is it?" — now, and the usual crowd later today; both on the floor's capacity, so the colors agree */
@@ -492,7 +469,7 @@ const home = v => {
   const left = sub && st.left ? (sub.n != null ? Math.max(0, st.left.sess) : Math.max(0, st.left.days)) : 0;
   const unit = sub && sub.n != null ? L(left === 1 ? 'visit left' : 'visits left', left >= 3 && left <= 10 ? 'زيارات فاضلة' : 'زيارة فاضلة') : L(left === 1 ? 'day left' : 'days left', left >= 3 && left <= 10 ? 'أيام فاضلة' : 'يوم فاضل');
   const hr = new Date().getHours(), greet = hr >= 5 && hr < 12 ? L('Good morning', 'صباح الخير') : hr >= 12 && hr < 17 ? L('Good afternoon', 'نهارك سعيد') : L('Good evening', 'مساء الخير');
-  const nb = nextBk(), np = nextPt(), un = unread(), al = alerts(), va = visitsOf();
+  const np = nextPt(), un = unread(), al = alerts(), va = visitsOf();
   N.set(v, h`<div class="top"><div class="grow hello"><div class="eb">${greet}</div><h1 class="h1"><bdi>${first(me.name)}</bdi></h1></div>${langSw()}<button class="ib" data-act="notifs" aria-label="${L('Notifications', 'الإشعارات')}">${ic('bell')}${un ? h`<i class="dot"></i>` : ''}</button></div>
     <section class="pass"><div class="pass-top"><img src="${IMG}mark-160.webp" alt="X2">${stChip(st)}</div>
       <div class="pass-mid"><button class="qr" data-act="qr" aria-label="${L('Show my entry code', 'اعرض كود الدخول')}"><div id="qr"></div><div class="qr-bar"><i id="qrbar"></i></div></button>
@@ -500,7 +477,7 @@ const home = v => {
       ${planBar(st, homeAnim)}
       <div class="pass-foot"><span class="num">#${me.no}</span><span>${floorN(me)}</span><button class="pass-renew" data-act="renew"><span>${st.k === 'none' ? L('Get a plan', 'اختار باقة') : L('Renew', 'جدّد')}</span>${chev}</button></div></section>
     ${al.length ? h`<div class="stack" style="margin-top:12px">${al.map(alertRow)}</div>` : ''}
-    ${nb || np ? h`<div class="sec"><div class="sec-h"><span class="lbl">${L('Up next', 'الجاي')}</span></div><div class="list">${nb ? row({ i: 'calendar', t: clsN(R.cls(nb.sl.c)) + (nb.x.st === 'wait' ? L(' · waitlist', ' · انتظار') : ''), s: rel(nb.x.d) + comma() + fMin(nb.sl.tm) + ' · ' + L(nb.sl.dur + ' min', nb.sl.dur + ' دقيقة'), act: 'mybk' }) : ''}${np ? row({ i: 'award', t: L('Personal training', 'برايفت'), s: fWhen(np.at) + ' · ' + coachN(np.coach), act: 'coach' }) : ''}</div></div>` : ''}
+    ${np ? h`<div class="sec"><div class="sec-h"><span class="lbl">${L('Up next', 'الجاي')}</span></div><div class="list">${np ? row({ i: 'award', t: L('Personal training', 'برايفت'), s: fWhen(np.at) + ' · ' + coachN(np.coach), act: 'coach' }) : ''}</div></div>` : ''}
     <div class="sec">${liveCard()}</div>
     <div class="sec"><div class="sec-h"><span class="lbl">${L('My progress', 'تقدّمي')}</span><button class="more" data-act="progress">${L('See all', 'الكل')}${chev}</button></div>${visitStats(va)}${visitHeat(va)}</div>`);
   paintQr();
@@ -522,50 +499,24 @@ const qrSheet = () => {
 };
 
 /* ================= CLASSES ================= */
-const cancelRule = () => L('Cancel at least ' + pl(rules().lateCancel, 'hour') + ' before.', 'الغي قبل الكلاس بـ' + pl(rules().lateCancel, 'hour') + ' على الأقل.');
-const clsCard = (x, mine) => {
-  const b = mine.find(y => y.sl === x.sl.id && y.d === x.d && ['in', 'wait'].includes(y.st));
-  const why = b ? null : whyNot(x), left = x.sl.cap - x.in.length, t = fMin(x.sl.tm).split(' ');
-  const action = b ? h`<span class="tag ${b.st === 'wait' ? 'warn' : 'red'}">${b.st === 'wait' ? L('Waitlist', 'انتظار') : L('Booked', 'محجوز')}</span><button class="btn sm line" data-cx="${b.id}">${L('Cancel', 'إلغاء')}</button>`
-    : x.cx ? '' : why ? h`<span class="tag">${whyT(why)}</span>${why === 'notin' || why === 'plan' ? h`<button class="btn sm line" data-act="renew" data-arg="cls">${L('Get access', 'اشترك')}</button>` : ''}`
-      : h`<button class="btn sm red" data-bk="${x.sl.id}">${left > 0 ? L('Book', 'احجز') : L('Waitlist', 'انتظار')}</button>`;
-  return h`<article class="cls ${b ? 'mine' : ''} ${x.cx ? 'off' : ''}"><div class="cls-t"><b>${t[0]}</b><small>${t[1]}</small></div><div class="cls-m grow"><b>${clsN(x.cls)}</b><span>${L(x.sl.dur + ' min', x.sl.dur + ' دقيقة')} · <bdi>${coachN(x.sl.coach)}</bdi></span>${x.cx ? h`<span class="full">${L('Cancelled by the gym', 'الجيم لغاه')}</span>` : b ? '' : left > 0 ? h`<span class="left">${L(pl(left, 'spot') + ' left', 'فاضل ' + pl(left, 'spot'))}</span>` : h`<span class="full">${L('Full · ' + x.wait.length + ' waiting', 'كامل · ' + x.wait.length + ' مستنيين')}</span>`}</div><div class="cls-a">${action}</div></article>`;
-};
-const cancelBk = async id => {
-  const bk = S().bks.find(x => x.id === id); if (!bk) return; const sl = R.slot(bk.sl), r = rules();
-  const late = bk.st === 'in' && N.parse(bk.d) + sl.tm * N.MIN - N.now() < r.lateCancel * N.HOUR;
-  const text = late ? L('The class starts in less than ' + pl(r.lateCancel, 'hour') + '. Cancelling now counts as a no-show. ' + r.strikes + ' no-shows pause booking for ' + pl(r.strikeDays, 'day') + '.', 'الكلاس هيبدأ بعد أقل من ' + pl(r.lateCancel, 'hour') + '. لو لغيت دلوقتي هيتحسب غياب. ' + r.strikes + ' غيابات بيوقفوا الحجز ' + pl(r.strikeDays, 'day') + '.')
-    : clsN(R.cls(sl.c)) + comma() + rel(bk.d) + L(' at ', ' الساعة ') + fMin(sl.tm) + '.';
-  const ok = await ask(late ? L('Late cancel', 'إلغاء متأخر') : L('Cancel booking', 'إلغاء الحجز'), text, late ? L('Cancel anyway', 'ألغي برضه') : L('Cancel booking', 'إلغاء الحجز'), true);
-  if (!ok) return; R.cancelBooking(bk); toast(L('Booking cancelled', 'الحجز اتلغى')); refresh();
+const clsCard = x => {
+  const t = fMin(x.sl.tm).split(' ');
+  return h`<article class="cls ${x.cx ? 'off' : ''}"><div class="cls-t"><b>${t[0]}</b><small>${t[1]}</small></div><div class="cls-m grow"><b>${clsN(x.cls)}</b><span>${L(x.sl.dur + ' min', x.sl.dur + ' دقيقة')} · <bdi>${coachN(x.sl.coach)}</bdi></span>${x.cx ? h`<span class="full">${L('Cancelled by the gym', 'الجيم لغاه')}</span>` : ''}</div></article>`;
 };
 const dayChip = (d, i, on, attr) => h`<button class="chip ${on ? 'on' : ''}" ${raw(attr + '="' + i + '"')}>${i === 0 ? todayW() : wdN(dOf(d).getDay())}<small>${dOf(d).getDate()}</small></button>`;
 const classes = v => {
   const days = [...Array(7).keys()].map(i => N.addD(N.today(), i)), dk = days[cDay];
   const list = R.slotsOn(dk, me.b).filter(x => (x.sl.g === 'any' || x.sl.g === me.g) && x.end > N.now());
-  const mine = R.ix().bksM.get(me.id) || [];
-  const upc = mine.filter(x => ['in', 'wait'].includes(x.st) && x.d >= N.today()).length;
-  N.set(v, h`<div class="top"><div class="grow"><div class="eb">${floorN(me)}</div><h1 class="h1">${L('Classes', 'الكلاسات')}</h1></div>${upc ? h`<button class="btn sm line" data-act="mybk">${L('My bookings', 'حجوزاتي')} · ${upc}</button>` : ''}</div>
+  /* a timetable only: nothing is booked, you just come. The note says whether classes are in your plan */
+  const st = R.status(me, dk), inPlan = !!(st.sub && ['active', 'expiring'].includes(st.k) && (R.plan(st.sub.p) || {}).cls) || R.subsOf(me).some(x => x.k === 'cls' && x.st === 'ok' && x.s <= dk && dk <= x.e && x.u < x.n);
+  N.set(v, h`<div class="top"><div class="grow"><div class="eb">${floorN(me)}</div><h1 class="h1">${L('Classes', 'الكلاسات')}</h1></div></div>
     <div class="chips">${days.map((d, i) => dayChip(d, i, i === cDay, 'data-day'))}</div>
-    <div class="stack" style="margin-top:16px">${list.map(x => clsCard(x, mine))}${!list.length ? h`<div class="card">${empty('calendar', L('No more classes this day', 'مفيش كلاسات تانية اليوم ده'), L('Try another day.', 'جرّب يوم تاني.'))}</div>` : ''}</div>
-    <p class="tiny mute" style="margin-top:16px;text-align:center">${cancelRule()} ${L('Later counts as a no-show.', 'بعد كده بيتحسب غياب.')}</p>`);
+    <div class="stack" style="margin-top:16px">${list.map(clsCard)}${!list.length ? h`<div class="card">${empty('calendar', L('No more classes this day', 'مفيش كلاسات تانية اليوم ده'), L('Try another day.', 'جرّب يوم تاني.'))}</div>` : ''}</div>
+    ${list.length ? inPlan ? h`<p class="tiny mute" data-clsnote style="margin-top:16px;text-align:center">${L('Classes are in your plan. No booking, just come on time.', 'الكلاسات ضمن باقتك. من غير حجز، تعالى في الميعاد.')}</p>` : h`<div class="card" data-clsnote style="margin-top:16px;text-align:center"><div class="t1">${L('Classes are not in your plan', 'الكلاسات مش في باقتك')}</div><button class="btn sm red" style="margin-top:12px" data-act="renew" data-arg="cls">${L('Get access', 'اشترك')}</button></div>` : ''}`);
   v.onclick = e => {
     const d = e.target.closest('[data-day]'); if (d) { cDay = +d.dataset.day; draw(); return; }
-    const b = e.target.closest('[data-bk]');
-    if (b) { const inst = R.slotsOn(dk, me.b).find(x => x.sl.id === b.dataset.bk); const err = whyNot(inst); if (err) return toast(whyT(err), 'warn'); const bk = R.book(me, inst, 'app'); buzz(15); toast(bk.st === 'wait' ? L("You're on the waitlist. You'll move in if a spot opens.", 'إنت في قايمة الانتظار. هتدخل أول ما مكان يفضى.') : L('Booked: ', 'اتحجز: ') + clsN(inst.cls) + comma() + rel(inst.d) + ' ' + fMin(inst.sl.tm)); draw(); return; }
-    const c = e.target.closest('[data-cx]'); if (c) cancelBk(c.dataset.cx);
   };
 };
-const myBookings = () => {
-  const sh = sheet(L('My bookings', 'حجوزاتي'));
-  const paint = () => {
-    const list = (R.ix().bksM.get(me.id) || []).filter(x => ['in', 'wait'].includes(x.st)).map(x => ({ x, sl: R.slot(x.sl) })).filter(o => N.parse(o.x.d) + (o.sl.tm + o.sl.dur) * N.MIN > N.now()).sort((a, b) => (N.parse(a.x.d) + a.sl.tm * N.MIN) - (N.parse(b.x.d) + b.sl.tm * N.MIN));
-    sh.set(list.length ? h`<div class="list">${list.map(o => h`<div class="li"><span class="li-i">${ic('calendar', 's')}</span><div class="grow"><div class="t1">${clsN(R.cls(o.sl.c))}${o.x.st === 'wait' ? L(' · waitlist', ' · انتظار') : ''}</div><div class="t2">${rel(o.x.d)}${comma()}${fMin(o.sl.tm)} · <bdi>${coachN(o.sl.coach)}</bdi></div></div><button class="btn sm line" data-cx="${o.x.id}">${L('Cancel', 'إلغاء')}</button></div>`)}</div>` : empty('calendar', L('No bookings', 'مفيش حجوزات'), L('Book a class from the Classes tab.', 'احجز كلاس من تاب الكلاسات.')));
-  };
-  paint();
-  sh.b.onclick = e => { const c = e.target.closest('[data-cx]'); if (c) sh.close(() => cancelBk(c.dataset.cx)); };
-};
-
 /* ================= TRAIN ================= */
 let wDay = null; const draft = {};
 let restEnd = 0, restT = null;
@@ -907,7 +858,7 @@ const rulesPage = () => openPage(L('Gym rules', 'قوانين الجيم'), b =>
   const r = rules();
   const items = [
     ['qr', L('Your entry code', 'كود الدخول بتاعك'), L('It changes every ' + R.WIN + " seconds, so screenshots don't work. Your membership is for you only.", 'بيتغير كل ' + R.WIN + ' ثانية، فالسكرين شوت مش بتنفع. الاشتراك ليك إنت بس.')],
-    ['calendar', L('Classes', 'الكلاسات'), cancelRule() + ' ' + L(r.strikes + ' no-shows pause booking for ' + pl(r.strikeDays, 'day') + '.', r.strikes + ' غيابات بيوقفوا الحجز ' + pl(r.strikeDays, 'day') + '.')],
+    ['calendar', L('Classes', 'الكلاسات'), L('No booking. Check the timetable and come on time.', 'من غير حجز. شوف الجدول وتعالى في الميعاد.')],
     ['userplus', L('Guests', 'الضيوف'), L("Guests use your plan's guest passes and show an ID at reception.", 'الضيف بيدخل بدعوة من باقتك ولازم يوري بطاقته في الاستقبال.')],
     ['swap', L('Transfers', 'التحويل'), L('At reception, you can pass the rest of your plan to a friend for ' + egp(r.transferFee) + '.', 'من الاستقبال تقدر تحوّل باقي اشتراكك لصاحبك بـ' + egp(r.transferFee) + '.')],
     ['shield', L("Ladies' floor", 'دور السيدات'), L('A private floor, just for ladies.', 'دور خاص للسيدات بس.')]];
@@ -916,7 +867,7 @@ const rulesPage = () => openPage(L('Gym rules', 'قوانين الجيم'), b =>
 /* ================= global actions ================= */
 const ACT = {
   classes: () => goTab('classes'), workout: () => { trainSeg = 'workout'; goTab('train'); }, coach: () => { trainSeg = 'coach'; backAll(() => goTab('train')); },
-  renew: arg => plansPage(arg), progress: progressPage, issue: issueSheet, rules: rulesPage, qr: qrSheet, notifs: notifsPage, mybk: myBookings,
+  renew: arg => plansPage(arg), progress: progressPage, issue: issueSheet, rules: rulesPage, qr: qrSheet, notifs: notifsPage,
   paydue: payDue, payments: paymentsPage, membership: membershipPage, profile: profilePage,
   gym: gymPage, logw: logWeight, ptbook: ptBookSheet, ptbuy: arg => ptBuyPage(arg),
   askprog: () => { if (myReqs().some(r => r.k === 'program' && r.st === 'new')) return toast(L('You already asked. A coach will reach out.', 'إنت طلبت قبل كده. الكوتش هيكلمك.'), 'warn'); req('program', 'عايز برنامج تمرين' + (myProg() ? ' جديد' : '') + ' · هدفه: ' + (me.goal || '—')); toast(L('Sent. A coach will set up your program.', 'اتبعت. الكوتش هيجهز برنامجك.')); refresh(); },

@@ -97,15 +97,13 @@ const dfl = () => N.deskFl || R.myFl();
 const floorCard = (fl, i) => { const f = R.floor(fl), ins = R.inside(N.branchId, N.now(), fl).length, cap = f.cap, r = ins / cap; return h`<div class="card kpi rise floor-card ${fl}" style="--i:${i}"><div class="k-l">${N.flp(fl)} <span class="mut">${f.loc}</span></div><div class="row" style="align-items:baseline;gap:6px"><span class="big num" data-count="${ins}">${ins}</span><span class="mut small">جوّه من ${cap}</span></div><div class="bar ${r > .85 ? 'bad' : r > .6 ? 'warn' : 'ok'}" style="margin-top:8px"><i style="width:${Math.min(100, r * 100).toFixed(0)}%"></i></div><div class="k-s" style="margin-top:6px">${R.todayIns(N.branchId, fl).length} دخلوا النهارده</div></div>`; };
 const kpis = () => {
   const fl = dfl();
-  const b = N.branchId, ins = R.inside(b, N.now(), fl), today = R.todayIns(b, fl), sh = R.myShift();
+  const b = N.branchId, ins = R.inside(b, N.now(), fl), today = R.todayIns(b, fl), sh = R.curShift();
   const exp = S().members.filter(m => m.b === b && !m.arch && (fl === 'all' || R.floorOf(m) === fl)).filter(m => { const st = R.status(m); return st.k === 'expiring' && st.left.days <= 3; }).length;
-  const rules = S().settings.rules;
-  const showCash = sh && (!rules.blind || R.can('finance'));
   const dr = sh ? R.drawer(sh) : null;
   const cap = R.branch(b).cap;
   return h`<div class="grid g4">
     ${fl === 'all' ? h`${floorCard('m', 0)}${floorCard('f', 1)}` : h`${floorCard(fl, 0)}${N.kpi({ l: h`${ic('in', 's')} Check-ins · دخلوا النهارده`, v: today.length, s: N.pl(today.filter(x => x.by === 'gate').length, 'واحد من البوابة', 'اتنين من البوابة', 'من البوابة', 'من البوابة'), i: 1 })}`}
-    ${sh ? N.kpi({ l: h`${ic('cash', 's')} Shift · ورديتك`, v: showCash ? dr.cashSales - dr.refunds : dr.n, u: showCash ? 'ج.م كاش' : 'عملية', s: 'مفتوحة من ' + N.ft(sh.o), go: '#/money/shift', i: 2 }) : h`<button class="card kpi clickable rise" style="--i:2;text-align:start" data-openshift><div class="k-l">${ic('cash', 's')} Shift · الوردية</div><div class="k-v" style="font-size:20px">مقفولة</div><div class="k-s">اضغط تفتح ورديتك</div></button>`}
+    ${sh ? N.kpi({ l: h`${ic('cash', 's')} Shift · ${sh.u === N.me.id ? 'ورديتك' : 'الدرج مع ' + R.uname(sh.u)}`, v: dr.n, u: 'عملية', s: 'مفتوحة من ' + N.ft(sh.o), go: '#/money/shift', i: 2 }) : h`<button class="card kpi clickable rise" style="--i:2;text-align:start" data-openshift><div class="k-l">${ic('cash', 's')} Shift · الوردية</div><div class="k-v" style="font-size:20px">مقفولة</div><div class="k-s">اضغط تفتح ورديتك</div></button>`}
     ${N.kpi({ l: h`${ic('alert', 's')} Expiring · بيخلصوا خلال 3 أيام`, v: exp, go: '#/members?f=expiring', i: 3 })}
   </div>`;
 };
@@ -130,13 +128,13 @@ const side = () => {
   const pts = S().pt.filter(x => x.st === 'plan' && N.today(x.at) === N.today() && (fl === 'all' || R.floorOf(R.mem(x.m)) === fl)).sort(N.by('at'));
   const ins = R.inside(b, now, fl).sort(N.by('t', -1));
   const reqs = S().reqs.filter(r => r.st === 'new').length;
-  return h`<div class="col" style="gap:14px">
+  return h`<div class="col" style="gap:14px">${N.dayBox()}
     <div class="card pad"><div class="row"><span class="dot ${open ? 'ok' : 'bad'}"></span><b>${open ? 'الفرع فاتح' : 'الفرع مقفول'}</b><span class="mut small">${R.hoursText(b)}</span><span class="sp"></span>${fl === 'all' ? h`<span class="pill nodot">الدورين</span>` : N.flp(fl)}</div>
       <div class="occ" style="margin-top:14px" title="الدخول حسب الساعة">${order.map(hh => h`<i class="${hh === curH ? 'now' : ''}" style="height:${(hrs[hh] / mx * 100).toFixed(0)}%" title="${N.fmin(hh * 60)}: ${hrs[hh]}"></i>`)}</div>
       <div class="row tiny mut" style="justify-content:space-between;margin-top:4px;direction:ltr"><span>4am</span><span>noon</span><span>8pm</span><span>4am</span></div></div>
     ${reqs ? h`<a class="al ac" href="#/requests" style="width:100%"><span class="n">${reqs}</span><span>طلبات جاية من أبلكيشن الأعضاء</span></a>` : ''}
     <div class="card"><div class="card-h"><h3>Next classes <small>الكلاسات الجاية</small></h3><span class="sp"></span><a class="btn ghost sm" href="#/classes">الجدول</a></div>
-      ${slots.length ? slots.map(x => h`<a class="li click" href="#/classes?d=${x.d}&s=${x.sl.id}"><span class="av s sq" style="background:${x.cls.color}">${ic('zap', 's')}</span><div class="grow"><div class="t1">${x.cls.ar} <span class="mut num">${N.fmin(x.sl.tm)}</span></div><div class="bar ${x.in.length >= x.sl.cap ? 'bad' : 'ac'}" style="margin-top:6px;height:6px"><i style="width:${Math.min(100, x.in.length / x.sl.cap * 100)}%"></i></div></div><span class="small num b">${x.in.length}/${x.sl.cap}</span></a>`) : h`<div class="card-b mut small">مفيش كلاسات تاني النهارده</div>`}</div>
+      ${slots.length ? slots.map(x => h`<a class="li click" href="#/classes?d=${x.d}&s=${x.sl.id}"><span class="av s sq" style="background:${x.cls.color}">${ic('zap', 's')}</span><div class="grow"><div class="t1">${x.cls.ar} <span class="mut num">${N.fmin(x.sl.tm)}</span></div><div class="t2">${R.uname(x.sl.coach)}${fl === 'all' ? ' · ' + (x.sl.fl === 'f' ? 'سيدات' : 'رجالة') : ''}</div></div></a>`) : h`<div class="card-b mut small">مفيش كلاسات تاني النهارده</div>`}</div>
     ${pts.length ? h`<div class="card"><div class="card-h"><h3>Personal training <small>برايفت النهارده</small></h3></div>${pts.slice(0, 4).map(x => { const m = R.mem(x.m); return h`<div class="li click" data-open="${m.id}">${N.av(m, 's')}<div class="grow"><div class="t1">${m.name}</div><div class="t2">${R.uname(x.coach)}</div></div><span class="small num b">${N.ft(x.at)}</span></div>`; })}</div>` : ''}
     <div class="card"><div class="card-h"><h3>Inside <small>جوّه الجيم</small></h3><span class="sp"></span><span class="tag">${ins.length}</span></div><div class="list" style="max-height:340px;overflow:auto">${ins.slice(0, 30).map(x => { const m = x.m ? R.mem(x.m) : { name: x.gn }; return h`<div class="li">${N.av(m, 's')}<div class="grow"><div class="t1 ell">${m.name}</div><div class="t2">من ${N.ago(x.t).replace('من ', '')}</div></div>${fl === 'all' ? N.flp(R.recFl(x), true) : ''}<button class="btn ghost sm" data-out="${x.id}" title="سجّل خروج">${ic('out', 's')}</button></div>`; })}${!ins.length ? h`<div class="card-b mut small">مفيش حد جوّه</div>` : ''}</div></div>
   </div>`;
@@ -155,8 +153,8 @@ N.views.desk = {
   title: 'Front desk', perm: 'checkin',
   live,
   render(el) {
-    const sh = R.myShift(), br = R.branch(N.branchId);
-    N.set(el, h`${N.ph('Front desk', 'الاستقبال · الدور الأرضي للدورين' + (sh ? ' · ورديتك من ' + N.ft(sh.o) : ''), h`<div class="seg" id="dfl"><span class="pill"></span>${[['all', 'الدورين'], ['m', 'رجالة'], ['f', 'سيدات']].map(x => h`<button data-v="${x[0]}" class="${dfl() === x[0] ? 'on' : ''}">${x[1]}</button>`)}</div><button class="btn" data-guide>${ic('guide', 's')} الشرح</button>`)}
+    const sh = R.curShift(), br = R.branch(N.branchId);
+    N.set(el, h`${N.ph('Front desk', 'الاستقبال · الدور الأرضي للدورين' + (sh ? ' · الدرج مع ' + R.uname(sh.u) + ' من ' + N.ft(sh.o) : ''), h`<div class="seg" id="dfl"><span class="pill"></span>${[['all', 'الدورين'], ['m', 'رجالة'], ['f', 'سيدات']].map(x => h`<button data-v="${x[0]}" class="${dfl() === x[0] ? 'on' : ''}">${x[1]}</button>`)}</div><button class="btn" data-guide>${ic('guide', 's')} الشرح</button>`)}
     <div class="desk"><div class="col" style="gap:0;min-width:0">
       <div class="scanbox">${ic('scan')}<input id="scan" class="inp" placeholder="الاسم أو الموبايل أو رقم العضوية، أو امسح الكارت" autocomplete="off" spellcheck="false" data-live="1" aria-label="دوّر على عضو"><span class="beam"></span>
         <div class="scan-acts"><button class="btn icon" data-cam title="امسح بالكاميرا" aria-label="كاميرا">${ic('qr')}</button><button class="btn pri hide-s" data-join>${ic('userplus', 's')}<span class="hide-m">عضو جديد</span></button></div>
@@ -164,7 +162,7 @@ N.views.desk = {
       <div id="vbox"></div>
       <div id="today">
         <div class="quick" id="quick">
-          ${[['join', 'New member', 'عضو جديد', 'userplus', 'F2'], ['day', 'Day pass', 'تذكرة يوم', 'ticket', 'F3'], ['book', 'Book class', 'حجز كلاس', 'zap', '']].map(q => h`<button class="qa" data-q="${q[0]}"><span class="qi">${ic(q[3])}</span>${N.bi(q[1], q[2])}${q[4] ? h`<span class="kbd">${q[4]}</span>` : ''}</button>`)}
+          ${[['join', 'New member', 'عضو جديد', 'userplus', 'F2'], ['day', 'Day pass', 'تذكرة يوم', 'ticket', 'F3'], ['members', 'Members', 'المشتركين', 'users', '']].map(q => h`<button class="qa" data-q="${q[0]}"><span class="qi">${ic(q[3])}</span>${N.bi(q[1], q[2])}${q[4] ? h`<span class="kbd">${q[4]}</span>` : ''}</button>`)}
         </div>
         <div class="alerts" id="alerts" style="margin-top:14px"></div>
         <div id="kpis" style="margin-top:14px"></div>
@@ -204,9 +202,10 @@ N.views.desk = {
       if (t2.closest('[data-cam]')) return N.scanCam(handleCode);
       if (t2.closest('[data-join]')) return N.join();
       if (t2.closest('[data-guide]')) return N.guide();
-      if (t2.closest('[data-openshift]')) { if (await N.needShift()) live(); return; }
+      if (t2.closest('[data-openshift]')) { if (await N.openShift()) live(); return; }
+      if (t2.closest('[data-dayclose]')) return N.dayPeek();
       const q = t2.closest('[data-q]');
-      if (q) { const k = q.dataset.q; if (k === 'join') N.join(); if (k === 'day') N.dayPass(); if (k === 'book') N.go('#/classes'); return; }
+      if (q) { const k = q.dataset.q; if (k === 'join') N.join(); if (k === 'day') N.dayPass(); if (k === 'members') N.go('#/members?find=1'); return; }
       const op = t2.closest('[data-open]'); if (op) { N.deskOpen(R.mem(op.dataset.open)); scrollTo({ top: 0, behavior: 'smooth' }); return; }
       const ob = t2.closest('[data-out]'); if (ob) { R.checkout(ob.dataset.out); N.toast('اتسجّل خروجه', 'ok'); live(); return; }
       if (!cur) return;

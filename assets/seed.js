@@ -32,7 +32,7 @@ N.seed = async (onProg = () => { }) => {
     classes: [], sched: [], bks: [], cxl: [], pt: [], meas: [], progs: [], leads: [], prods: [], stock: [], lockers: [], eq: [], maint: [],
     tpls: [], sent: [], reqs: [], tasks: [], att: [], adv: [], audit: [], logins: [],
     settings: {
-      rules: { expDays: 5, lowSess: 2, grace: 0, passback: 120, passbackMode: 'warn', debtDays: 7, debtMode: 'warn', genderMode: 'warn', hoursMode: 'warn', waiver: true, autoOut: 180, lockMin: 5, pinTries: 5, pinLock: 60, discMax: { owner: 100, manager: 30, reception: 10, coach: 0 }, blind: true, varMax: 50, lateCancel: 2, strikes: 3, strikeDays: 7, freezeMin: 7, transferFee: 200, regFee: 200, cancelFeePct: 10, shiftNeeded: true, autoScan: true, maskPhones: true, clearAfter: 9, refundDays: 3, ladiesPrivacy: true, floorGate: 'deny' },
+      rules: { expDays: 5, lowSess: 2, grace: 0, passback: 120, passbackMode: 'warn', debtDays: 7, debtMode: 'warn', genderMode: 'warn', hoursMode: 'warn', waiver: true, autoOut: 180, lockMin: 5, pinTries: 5, pinLock: 60, discMax: { owner: 100, manager: 30, reception: 10, coach: 0 }, varMax: 50, lateCancel: 2, freezeMin: 7, transferFee: 200, regFee: 200, cancelFeePct: 10, shiftNeeded: true, autoScan: true, maskPhones: true, clearAfter: 9, refundDays: 3, ladiesPrivacy: true, floorGate: 'deny' },
       receipt: { footer: 'شكراً لزيارتك. الاشتراك شخصي.' },
       tax: { on: false, rate: 14 },
     },
@@ -124,20 +124,22 @@ N.seed = async (onProg = () => { }) => {
     { id: 't6', k: 'away', n: 'غايب', t: 'يا {name}، بقالنا {days} مش شايفينك. كله تمام؟ الجيم مستنيك.' },
     { id: 't7', k: 'freeze', n: 'التجميد بيخلص', t: 'يا {name}، التجميد بيخلص وهترجع تبدأ يوم {date}. مستنيينك.' },
     { id: 't8', k: 'receipt', n: 'إيصال', t: 'إيصال {gym} رقم {inv}: {total}. شكراً يا {name}.' },
-    { id: 't9', k: 'class', n: 'تأكيد حجز', t: 'يا {name}، حجزك في {class} يوم {date} الساعة {time} اتأكد.' },
-    { id: 't10', k: 'classcxl', n: 'كلاس اتلغى', t: 'يا {name}، كلاس {class} النهارده اتلغى. آسفين جداً، والحجز اترجع لك.' },
   ];
 
   /* ---- shifts (last 45 days) ---- */
   onProg(.35, 'بنبني الورديات');
   const SHIFT_DAYS = 45;
-  const shiftDefs = [['b1', 'u3', 420, 900], ['b1', 'u5', 900, 1500], ['b1', 'u4', 540, 1020], ['b1', 'u6', 1020, 1500]];
+  const shiftDefs = [['b1', 'u3', 420, 900], ['b1', 'u5', 900, 1500], ['b1', 'u4', 540, 1020], ['b1', 'u6', 1020, 1500]];   // who works when
+  const drawerDefs = [[['b1', 'u3', 420, 900], ['b1', 'u5', 900, 1500]], [['b1', 'u4', 420, 900], ['b1', 'u6', 900, 1500]]];   // one drawer, handed over once a day
   for (let d = SHIFT_DAYS; d >= 0; d--) {
     const dk = N.addD(TODAY, -d);
-    for (const [b, u, f, t] of shiftDefs) {
-      const o = at(dk, f + ri(-8, 6)), c = at(dk, t + ri(-5, 15));
+    let last = 0;
+    for (const [b, u, f, t] of drawerDefs[d % 2]) {
+      const o = Math.max(at(dk, f + ri(-8, 6)), last + 2 * MIN), c = at(dk, t + ri(-5, 15)); last = c;
       if (o > NOW) continue;
-      S.shifts.push({ id: 'h' + (S.shifts.length + 1), u, b, o, fl: 500, c: c < NOW ? c : null, _t: at(dk, t) });
+      const h = { id: 'h' + (S.shifts.length + 1), u, b, o, fl: 0, auto: 1, c: c < NOW ? c : null, _t: at(dk, t) };
+      S.shifts.push(h);
+      if (f === 420 && o + 5 * MIN < NOW) S.moves.push({ id: N.uid('c'), sh: h.id, k: 'in', a: 300, why: 'فكة أول اليوم', at: o + 5 * MIN, by: u, b });
     }
   }
   /* one desk: whoever is on shift serves men and ladies alike; a payment stays with the person who made the invoice */
@@ -339,28 +341,9 @@ N.seed = async (onProg = () => { }) => {
     ] });
   });
 
-  /* ---- class bookings (3 weeks back, 1 week ahead) ---- */
-  const eligible = S.members.filter(m => { const s = R0.main(m); if (!s) return false; const p = S.plans.find(x => x.id === s.p); return p.cls; });
-  for (let d = -21; d <= 6; d++) {
-    const dk = N.addD(TODAY, d), wd = N.wd(dk);
-    for (const sl of S.sched.filter(x => x.dw === wd)) {
-      const pool = eligible.filter(m => sl.g === 'any' || sl.g === m.g);
-      const start = at(dk, sl.tm);
-      const fill = sl.tm >= 1080 ? rf(.7, 1.25) : rf(.4, .9);
-      const n = Math.min(pool.length, Math.round(sl.cap * fill * (d > 0 ? Math.max(.35, 1 - d * .12) : 1)));
-      const chosen = new Set(); while (chosen.size < n && chosen.size < pool.length) chosen.add(pick(pool));
-      let k = 0;
-      for (const m of chosen) {
-        const bat = Math.min(start - ri(2, 70) * H, NOW - ri(1, 50) * MIN);
-        let st = k < sl.cap ? 'in' : 'wait';
-        if (start + sl.dur * MIN < NOW) st = st === 'wait' ? 'cxl' : (r() < .87 ? 'came' : r() < .6 ? 'no' : 'late');
-        S.bks.push({ id: 'b' + S.bks.length.toString(36), sl: sl.id, d: dk, m: m.id, at: bat, st, by: r() < .6 ? 'app' : recAt('b1', bat) });
-        k++;
-      }
-    }
-  }
+  /* ---- a class called off this week ---- */
   const cxDay = N.addD(TODAY, -4); const cxSl = S.sched.find(x => x.dw === N.wd(cxDay) && x.c === 'k8');
-  if (cxSl) { S.cxl.push({ id: 'x1', sl: cxSl.id, d: cxDay, why: 'الكابتن تعبان', by: 'u2', at: at(cxDay, 300) }); S.bks.filter(x => x.sl === cxSl.id && x.d === cxDay).forEach(x => { x.st = 'cxl'; x.byGym = 1; }); }
+  if (cxSl) { S.cxl.push({ id: 'x1', sl: cxSl.id, d: cxDay, why: 'الكابتن تعبان', by: 'u2', at: at(cxDay, 300) }); }
 
   /* ---- expenses (6 months) ---- */
   for (let mo = 5; mo >= 0; mo--) {
@@ -369,12 +352,12 @@ N.seed = async (onProg = () => { }) => {
     E(0, 'rent', 30000, 'b1', 'bank', 'إيجار الدورين');
     E(27, 'salary', 82000, 'b1', 'bank', 'مرتبات');
     E(9, 'power', ri(9000, 12500), 'b1', 'card', 'كهربا ومياه');
-    E(4, 'clean', ri(1800, 2600), 'b1', 'cash', 'منظفات ومناديل'); E(15, 'ads', 4500, 'b1', 'card', 'إعلانات إنستجرام');
-    E(18, 'supply', ri(900, 2400), 'b1', 'cash', 'ورق وأكواب ومستلزمات الاستقبال');
+    E(4, 'clean', ri(1800, 2600), 'b1', 'vf', 'منظفات ومناديل'); E(15, 'ads', 4500, 'b1', 'card', 'إعلانات إنستجرام');
+    E(18, 'supply', ri(900, 2400), 'b1', 'vf', 'ورق وأكواب ومستلزمات الاستقبال');
   }
   // drawer moves
   const openSh = S.shifts.filter(h => !h.c);
-  openSh.forEach(h => S.moves.push({ id: N.uid('c'), sh: h.id, k: 'out', a: 120, why: 'بنزين للمندوب', at: Math.max(h.o + 50 * MIN, NOW - 60 * MIN), by: h.u, b: h.b }));
+  openSh.forEach(h => S.moves.push({ id: N.uid('c'), sh: h.id, k: 'out', a: 120, why: 'بنزين للمندوب', at: Math.min(NOW - MIN, Math.max(h.o + 50 * MIN, NOW - 60 * MIN)), by: h.u, b: h.b }));
 
   /* ---- portal requests, tasks, advances, staff attendance ---- */
   const act = actives();
@@ -415,13 +398,16 @@ N.seed = async (onProg = () => { }) => {
   const vInv = invQ.filter(v => v.lines[0].k === 'day' && v.at > NOW - 5 * N.DAY)[0];
   if (vInv) { vInv.st = 'void'; S.subs.filter(x => x.inv === vInv.id).forEach(x => { x.st = 'cxl'; x.cx = { at: vInv.at + 3 * MIN, why: 'فاتورة ملغية' }; }); vInv.vd = { at: vInv.at + 3 * MIN, by: vInv.by, why: 'اتسجلت مرتين', ok: 'u2' }; const pp = S.pays.find(p => p.inv === vInv.id); if (pp) S.pays.push({ id: N.uid('p'), inv: vInv.id, at: vInv.at + 3 * MIN, a: -pp.a, mt: 'cash', by: vInv.by, sh: pp.sh, b: vInv.b, kind: 'refund', why: 'إلغاء فاتورة', ok: 'u2' }); }
   const cxSub = S.subs.find(x => x.k === 'time' && x.s > N.addD(TODAY, -20) && x.s < N.addD(TODAY, -10) && x.p === 'm1');
-  if (cxSub) { cxSub.st = 'cxl'; cxSub.cx = { at: N.parse(N.addD(cxSub.s, 2)) + 12 * H, why: 'اتنقل من المنطقة', by: 'u3', ok: 'u2' }; const ci = S.invs.find(v => v.id === cxSub.inv); S.pays.push({ id: N.uid('p'), inv: ci.id, at: cxSub.cx.at, a: -700, mt: 'cash', by: 'u3', sh: (shiftAt('b1', cxSub.cx.at) || {}).id || null, b: 'b1', kind: 'refund', why: 'اتنقل من المنطقة', ok: 'u2' }); }
+  if (cxSub) { cxSub.st = 'cxl'; cxSub.cx = { at: N.parse(N.addD(cxSub.s, 2)) + 12 * H, why: 'اتنقل من المنطقة', by: 'u3', ok: 'u2' }; const ci = S.invs.find(v => v.id === cxSub.inv); S.pays.push({ id: N.uid('p'), inv: ci.id, at: cxSub.cx.at, a: -700, mt: 'insta', by: 'u3', sh: (shiftAt('b1', cxSub.cx.at) || {}).id || null, b: 'b1', kind: 'refund', why: 'اتنقل من المنطقة', ok: 'u2' }); }
 
   /* ---- close past shifts with realistic variance ---- */
+  const closes = new Map(S.shifts.map(h => [h, h.c])); S.shifts.forEach(h => { h.c = null; });
   for (const h of S.shifts) {
-    const pays = S.pays.filter(p => p.sh === h.id && p.mt === 'cash');
-    const exp = h.fl + N.sum(pays, p => p.a) - N.sum(S.exps.filter(e => e.sh === h.id), e => e.a) - N.sum(S.moves.filter(x => x.sh === h.id && x.k === 'out'), x => x.a);
-    if (h.c) { h.exp = exp; const v = r() < .78 ? 0 : pick([-50, -20, -10, 10, 5, -100, 20]); h.cnt = exp + v; h.var = v; if (Math.abs(v) > 50) { h.ok = h.b === 'b1' ? 'u2' : 'u5'; h.cn = 'فكة ناقصة اتراجعت'; } }
+    h.fl = Math.max(0, N.R.inDrawer(h.b, h.o, S));
+    if (closes.get(h)) {
+      const end = closes.get(h), exp = N.R.inDrawer(h.b, end, S), v = r() < .78 ? 0 : pick([-50, -20, -10, 10, 5, -100, 20]);
+      h.exp = exp; h.cnt = Math.max(0, exp + v); h.var = h.cnt - exp; h.c = end; if (Math.abs(h.var) > 50) h.cn = 'فكة ناقصة اتراجعت';
+    }
     delete h._t;
   }
   S.members.forEach(m => { delete m._f; delete m._loyal; delete m._pref; });
@@ -442,7 +428,7 @@ N.seed = async (onProg = () => { }) => {
   S.logins.push({ at: NOW - 9 * H, u: 'u6', ok: false, dev: 'Reception', why: 'PIN غلط' });
   S.invs.filter(v => v.at > NOW - 2.5 * N.DAY).forEach(v => { const m = v.m && S.members.find(x => x.id === v.m); au(v.at, v.by, 'sale', 'invoice', v.id, '#' + v.no + ' · ' + (m ? m.name : 'عميل') + ' · ' + v.lines.map(l => l.d).join(' + ') + ' · ' + N.mt(v.tot), (v.disc || v.prAmt) ? { disc: v.disc, promo: v.promo } : null); });
   S.ins.filter(x => x.t > NOW - 1.2 * N.DAY).forEach(x => { const m = S.members.find(y => y.id === x.m); au(x.t, x.by, x.ov ? 'checkin.override' : 'checkin', 'member', x.m, m.name + (x.ov ? ' · ' + x.ov.why : ''), null, x.ov && x.ov.by); if (x.v) au(x.v.at, x.v.by, 'checkin.undo', 'member', x.m, m.name); });
-  S.shifts.filter(h => h.o > NOW - 2.5 * N.DAY).forEach(h => { au(h.o, h.u, 'shift.open', 'shift', h.id, 'عهدة ' + N.mt(h.fl)); if (h.c) au(h.c, h.u, 'shift.close', 'shift', h.id, 'المتوقع ' + N.mt(h.exp) + ' · المعدود ' + N.mt(h.cnt) + ' · الفرق ' + N.mt(h.var), null, h.ok); });
+  S.shifts.filter(h => h.o > NOW - 2.5 * N.DAY).forEach(h => { au(h.o, h.u, 'shift.open', 'shift', h.id, 'استلم الدرج وفيه ' + N.mt(h.fl)); if (h.c) au(h.c, h.u, 'shift.close', 'shift', h.id, R1(h.u) + ' · المفروض ' + N.mt(h.exp) + ' · في الدرج ' + N.mt(h.cnt) + (h.var ? ' · ' + N.R.varText(h.var) : ''), h.var ? { var: h.var } : null); });
   if (vInv) au(vInv.vd.at, vInv.by, 'invoice.void', 'invoice', vInv.id, '#' + vInv.no + ' · اتسجلت مرتين', null, 'u2');
   au(NOW - 40 * N.DAY, 'u1', 'plan.price', 'plan', 'm1', 'شهر مفتوح من 850 لـ 950');
   au(NOW - 6 * N.DAY, 'u1', 'promo.add', 'promo', 'pr3', 'NEWYEAR · 500 ج.م على السنة');
