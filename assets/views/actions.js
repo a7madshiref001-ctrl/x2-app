@@ -517,66 +517,18 @@ N.dayPass = () => {
   co.recalc();
 };
 
-/* ---------- sell products ---------- */
-N.sellSheet = (m0) => {
-  if (!R.can('sell')) return N.toast('مش ضمن صلاحياتك', 'warn');
-  const cart = new Map(); let m = m0 || null;
-  const sh = N.sheet({ title: 'Sell', ar: 'بيع منتجات', wide: true, icon: 'bag' });
-  const lines = () => [...cart.entries()].map(([id, q]) => { const p = R.prod(id); return { k: 'prod', ref: id, d: p.n, q, p: p.price, t: p.price * q }; });
-  const pick = () => {
-    const ps = S().prods.filter(p => p.on);
-    sh.set(h`<div class="row" style="margin-bottom:12px"><div class="inp-ic grow">${ic('user', 's')}<input class="inp" data-q placeholder="على عضو؟ (اختياري)" value="${m ? m.name : ''}" autocomplete="off"></div></div><div data-mres></div>
-      <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr))">${ps.map(p => h`<button class="tile" data-p="${p.id}" ${p.qty <= 0 ? N.raw('disabled style="opacity:.45"') : ''}><div class="im" style="aspect-ratio:1"><img src="assets/img/${p.img}" alt="" loading="lazy"></div><div class="tb"><b>${p.n}</b><div class="row small"><span class="num b">${N.fmt(p.price)}</span><span class="sp"></span><span class="${p.qty <= p.min ? 'pill warn nodot' : 'mut'}">${p.qty} في المخزن</span></div>${cart.get(p.id) ? h`<span class="pill ink nodot">في السلة ${cart.get(p.id)}</span>` : ''}</div></button>`)}</div>`,
-      h`<span class="mut small">${cart.size ? N.sum([...cart.values()]) + ' قطعة' : 'اضغط على المنتج'}</span><span class="sp"></span><button class="btn ghost" data-clr ${cart.size ? '' : N.raw('disabled')}>فضّي</button><button class="btn pri lg" data-next ${cart.size ? '' : N.raw('disabled')}>الدفع ${N.mt(N.sum(lines(), l => l.t))}</button>`);
-    const b = sh.body;
-    b.onclick = e => { const t = e.target.closest('[data-p]'); if (t) { const p = R.prod(t.dataset.p); const q = (cart.get(p.id) || 0) + 1; if (q > p.qty) return N.toast('المخزن فيه ' + p.qty + ' بس', 'warn'); cart.set(p.id, q); pick(); } const r = e.target.closest('[data-mid]'); if (r) { m = R.mem(r.dataset.mid); pick(); } };
-    const q = b.querySelector('[data-q]'), mres = b.querySelector('[data-mres]');
-    q.oninput = () => { const list = R.search(q.value, 4); N.set(mres, list.length ? h`<div class="card" style="margin-bottom:12px">${list.map(x => h`<div class="li click" data-mid="${x.id}">${N.av(x, 's')}<div class="grow t1">${x.name} <span class="mut">#${x.no}</span></div></div>`)}</div>` : ''); };
-    sh.foot.querySelector('[data-clr]').onclick = () => { cart.clear(); pick(); };
-    sh.foot.querySelector('[data-next]').onclick = () => { N.checkout({ sheet: sh, title: 'Sell', wide: true, m: () => m, name: () => m ? null : 'عميل', lines, top: () => h`<div class="row"><button class="btn ghost sm" data-bk>${ic('arrow', 's flip')} المنتجات</button><span class="sp"></span>${m ? h`${N.av(m, 's')}<b>${m.name}</b>` : h`<span class="mut">عميل بدون عضوية</span>`}</div>` }); sh.body.querySelector('[data-bk]').onclick = pick; };
-  };
-  pick();
-};
-
-/* ---------- lockers ---------- */
-N.lockerFlow = (m, lk0) => {
-  const cur = R.ix().lk.get(m.id);
-  const sh = N.sheet({ title: 'Locker', ar: 'لوكر · ' + m.name, icon: 'locker' });
-  const PER = [[30, 150, 'شهر'], [90, 400, '3 شهور'], [180, 750, '6 شهور']];
-  let sel = lk0 || cur || null, per = PER[0];
-  const draw = () => {
-    const free = S().lockers.filter(l => l.b === N.branchId && l.z === m.g && (l.st === 'free' || (cur && l.id === cur.id)));
-    sh.set(h`${cur ? h`<div class="banner ${cur.until < N.today() ? 'warn' : 'ac'}">${ic('locker')}<span>معاه لوكر ${cur.no} لحد ${N.fd(cur.until)}</span><button class="btn sm" data-rel>فضّيه</button></div>` : ''}
-      <div class="lbl" style="margin-bottom:8px">${m.g === 'f' ? 'لوكرات السيدات' : 'لوكرات الرجالة'} <small>${free.length} فاضي</small></div>
-      <div class="lockers">${free.map(l => h`<button class="lk ${sel && sel.id === l.id ? 'used' : ''}" data-l="${l.id}">${l.no}</button>`)}</div>
-      <div class="lbl" style="margin:16px 0 8px">Period <small>المدة</small></div><div class="chips">${PER.map((p, i) => h`<button class="chip ${per === p ? 'on' : ''}" data-per="${i}">${p[2]} · ${N.fmt(p[1])}</button>`)}</div>`,
-      h`<button class="btn ghost" data-x2>إلغاء</button><span class="sp"></span><button class="btn pri" data-go ${sel ? '' : N.raw('disabled')}>${cur && sel && sel.id === cur.id ? 'جدّد' : 'أجّر'} ${sel ? 'لوكر ' + sel.no : ''} · ${N.mt(per[1])}</button>`);
-    sh.body.onclick = e => { const l = e.target.closest('[data-l]'); if (l) { sel = S().lockers.find(x => x.id === l.dataset.l); draw(); } const p = e.target.closest('[data-per]'); if (p) { per = PER[+p.dataset.per]; draw(); } };
-    const rel = sh.body.querySelector('[data-rel]'); if (rel) rel.onclick = () => { N.tx(s => { const x = s.lockers.find(y => y.id === cur.id); x.st = 'free'; x.m = null; x.until = null; N.audit.add(s, 'locker.free', 'member', m.id, m.name + ' · لوكر ' + x.no); }); sh.close(); N.toast('اللوكر اتفضى', 'ok'); N.refresh(true); };
-    sh.foot.querySelector('[data-x2]').onclick = () => sh.close();
-    sh.foot.querySelector('[data-go]').onclick = () => {
-      const start = cur && sel.id === cur.id && cur.until >= N.today() ? N.addD(cur.until, 1) : N.today();
-      const until = N.addD(start, per[0] - 1);
-      if (cur && cur.id !== sel.id) N.tx(s => { const x = s.lockers.find(y => y.id === cur.id); x.st = 'free'; x.m = null; x.until = null; });
-      N.checkout({ sheet: sh, title: 'Locker', m: () => m, lines: () => [{ k: 'locker', ref: sel.id, d: 'لوكر ' + sel.no + ' · ' + per[2], q: 1, p: per[1], t: per[1], until }] });
-    };
-  };
-  draw();
-};
-
 /* ---------- guest visit ---------- */
 N.guestFlow = async m => {
   const sub = R.status(m).sub;
   if (!sub || !(sub.g > 0)) return N.toast('مفيش زيارات ضيوف في باقته. ممكن تبيع تذكرة يوم', 'warn', { l: 'تذكرة يوم', fn: () => N.dayPass() });
-  const name = await N.ask({ title: 'Guest visit', text: 'فاضل له ' + sub.g + ' زيارات ضيوف. الضيف بيتسجل كعميل محتمل كمان', label: 'اسم الضيف' }); if (!name) return;
+  const name = await N.ask({ title: 'Guest visit', text: 'فاضل له ' + sub.g + ' زيارات ضيوف', label: 'اسم الضيف' }); if (!name) return;
   const ph = await N.ask({ title: 'Guest mobile', label: 'موبايل الضيف', type: 'tel', ph: '01xxxxxxxxx' }); if (!ph || !N.okPhone(ph)) return N.toast('رقم مش مظبوط', 'bad');
   N.tx(s => {
     const x = s.subs.find(y => y.id === sub.id); x.g--;
     s.ins.push({ id: N.uid('i'), m: null, gn: name, gph: N.normPhone(ph), host: m.id, t: N.now(), b: N.branchId, by: N.me.id });
-    s.leads.push({ id: N.uid('ld'), n: name, ph: N.normPhone(ph), g: m.g, src: 'friend', int: 'm1', st: 'tried', at: N.now(), by: N.me.id, b: N.branchId, nx: N.addD(N.today(), 2), notes: [{ at: N.now(), u: N.me.id, t: 'ضيف ' + m.name + ' #' + m.no }] });
-    N.audit.add(s, 'guest', 'member', m.id, m.name + ' دخّل ضيف: ' + name);
+    N.audit.add(s, 'guest', 'member', m.id, m.name + ' دخّل ضيف: ' + name + ' · ' + N.normPhone(ph));
   });
-  N.toast(name + ' دخل ضيف على ' + m.name + '. اتضاف للعملاء المحتملين', 'ok'); N.refresh(true);
+  N.toast(name + ' دخل ضيف على ' + m.name + '', 'ok'); N.refresh(true);
 };
 
 /* ---------- whatsapp ---------- */
@@ -614,9 +566,7 @@ N.memberMenu = (anchor, m) => {
   N.menu(anchor, [
     { l: 'تجديد أو ترقية', icon: 'renew', fn: () => N.renew(m) },
     frozen ? { l: 'فك التجميد', icon: 'snow', fn: () => N.unfreezeFlow(m) } : { l: 'تجميد', icon: 'snow', fn: () => N.freezeFlow(m) },
-    { l: 'بيع منتج', icon: 'bag', fn: () => N.sellSheet(m) },
     { l: 'ضيف معاه', icon: 'userplus', fn: () => N.guestFlow(m) },
-    { l: 'لوكر', icon: 'locker', fn: () => N.lockerFlow(m) },
     '-',
     { l: 'تعديل البيانات', icon: 'edit', fn: () => N.editFlow(m) },
     { l: 'صورة جديدة', icon: 'camera', fn: () => N.photoFlow(m) },
@@ -637,7 +587,6 @@ N.fix = async (fx, m, ev) => {
   if (a === 'unfreeze') return N.unfreezeFlow(m);
   if (a === 'waiver') return N.waiverFlow(m);
   if (a === 'photo') return N.photoFlow(m);
-  if (a === 'locker') return N.lockerFlow(m);
   if (a === 'reqs') return N.go('#/requests');
   if (a === 'checkout') { R.checkout(fx.id); N.toast('اتسجّل خروجه', 'ok'); return N.deskOpen && N.deskOpen(R.mem(m.id)); }
   if (a === 'startnow') { const ap = await N.approve('extend', 'بدء اشتراك ' + m.name + ' النهارده'); if (!ap) return; R.startNow(ev.sub); return N.deskOpen && N.deskOpen(R.mem(m.id)); }

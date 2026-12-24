@@ -164,7 +164,7 @@ N.views.desk = {
       <div id="vbox"></div>
       <div id="today">
         <div class="quick" id="quick">
-          ${[['join', 'New member', 'عضو جديد', 'userplus', 'F2'], ['day', 'Day pass', 'تذكرة يوم', 'ticket', 'F3'], ['sell', 'Sell', 'بيع منتج', 'bag', 'F4'], ['book', 'Book class', 'حجز كلاس', 'zap', ''], ['lead', 'Inquiry', 'استفسار جديد', 'target', '']].map(q => h`<button class="qa" data-q="${q[0]}"><span class="qi">${ic(q[3])}</span>${N.bi(q[1], q[2])}${q[4] ? h`<span class="kbd">${q[4]}</span>` : ''}</button>`)}
+          ${[['join', 'New member', 'عضو جديد', 'userplus', 'F2'], ['day', 'Day pass', 'تذكرة يوم', 'ticket', 'F3'], ['book', 'Book class', 'حجز كلاس', 'zap', '']].map(q => h`<button class="qa" data-q="${q[0]}"><span class="qi">${ic(q[3])}</span>${N.bi(q[1], q[2])}${q[4] ? h`<span class="kbd">${q[4]}</span>` : ''}</button>`)}
         </div>
         <div class="alerts" id="alerts" style="margin-top:14px"></div>
         <div id="kpis" style="margin-top:14px"></div>
@@ -206,7 +206,7 @@ N.views.desk = {
       if (t2.closest('[data-guide]')) return N.guide();
       if (t2.closest('[data-openshift]')) { if (await N.needShift()) live(); return; }
       const q = t2.closest('[data-q]');
-      if (q) { const k = q.dataset.q; if (k === 'join') N.join(); if (k === 'day') N.dayPass(); if (k === 'sell') N.sellSheet(); if (k === 'book') N.go('#/classes'); if (k === 'lead') N.leadNew && N.leadNew(); return; }
+      if (q) { const k = q.dataset.q; if (k === 'join') N.join(); if (k === 'day') N.dayPass(); if (k === 'book') N.go('#/classes'); return; }
       const op = t2.closest('[data-open]'); if (op) { N.deskOpen(R.mem(op.dataset.open)); scrollTo({ top: 0, behavior: 'smooth' }); return; }
       const ob = t2.closest('[data-out]'); if (ob) { R.checkout(ob.dataset.out); N.toast('اتسجّل خروجه', 'ok'); live(); return; }
       if (!cur) return;

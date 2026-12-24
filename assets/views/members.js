@@ -87,7 +87,7 @@ N.refundFlow = async inv => {
   const a = await N.ask({ title: 'Refund', text: 'فاتورة #' + inv.no + ' · اتدفع ' + N.mt(net) + ' · الفلوس هتطلع كاش من الدرج', label: 'هيرجع كام', type: 'number', value: net }); if (!a) return;
   if (!(a > 0)) return;
   if (a > net) return N.toast('أكبر من المدفوع', 'bad');
-  const why = await N.ask({ title: 'Reason', label: 'السبب', options: ['المنتج فيه عيب', 'اتحاسب غلط', 'طلب العميل'] }); if (!why) return;
+  const why = await N.ask({ title: 'Reason', label: 'السبب', options: ['اتحاسب غلط', 'طلب العميل'] }); if (!why) return;
   const ap = await N.approve('refund', 'استرجاع ' + N.mt(a) + ' من فاتورة #' + inv.no, { force: true }); if (!ap) return;
   if (!(await N.needShift())) return;
   R.refund(inv, a, 'cash', why, ap.ok || ap.by, (R.myShift() || {}).id); N.toast('اترجع ' + N.mt(a), 'ok'); N.refresh(true);
@@ -129,7 +129,6 @@ N.views.member = {
       over: () => {
         const nxt = sub && R.nextSub(m, sub);
         const fi = sub ? R.freezeInfo(sub) : null;
-        const lk = R.ix().lk.get(m.id);
         const up = (R.ix().bksM.get(m.id) || []).filter(b => b.d >= N.today() && ['in', 'wait'].includes(b.st)).slice(0, 3);
         const packs = R.ptPacks(m).filter(x => x.e >= N.today());
         const total = sub ? (sub.n != null ? sub.n : N.diffD(sub.s, sub.e) + 1) : 1;
@@ -137,7 +136,7 @@ N.views.member = {
         return h`<div class="grid g2"><div class="card pad-l"><div class="row top" style="gap:20px">${sub ? N.ring(left / total, { size: 128, sw: 11, color: st.tone === 'ok' ? 'var(--ok)' : st.tone === 'warn' ? '#E19200' : st.tone === 'vio' ? 'var(--vio)' : 'var(--bad)', center: h`<div style="font:800 32px CG">${left}</div><div class="tiny mut">${sub.n != null ? 'حصة' : 'يوم'}</div>` }) : ''}
           <div class="grow col" style="gap:8px"><div class="lbl">Current plan <small>الاشتراك الحالي</small></div>${sub ? h`<b style="font-size:20px">${p.ar}</b><div class="small mut2">${N.fd(sub.s, true)} ← ${N.fd(sub.e, true)}</div><div class="small mut2">${R.branch(sub.b || m.b).name}${p.br === 'all' ? ' + كل الفروع' : ''}${p.cls ? ' · شامل الكلاسات' : ''}</div>${fi && fi.maxDays ? h`<div class="small mut2">تجميد: اتستخدم ${fi.used} من ${fi.maxDays} يوم</div>` : ''}${sub.g ? h`<div class="small mut2">زيارات ضيوف فاضلة: ${sub.g}</div>` : ''}${nxt ? h`<div class="pill ac">بعده: ${R.plan(nxt.p).ar} من ${N.fd(nxt.s)}</div>` : ''}` : h`<span class="mut">مفيش اشتراك</span>`}</div></div></div>
           <div class="col" style="gap:14px">
-            <div class="card"><div class="card-h"><h3>Coming up <small>الجاي</small></h3></div>${up.length || packs.length || lk ? h`${up.map(b => { const sl = R.slot(b.sl); return h`<div class="li"><span class="av s sq" style="background:${R.cls(sl.c).color}">${ic('zap', 's')}</span><div class="grow"><div class="t1">${R.cls(sl.c).ar}</div><div class="t2">${N.fd(b.d)} · ${N.fmin(sl.tm)}</div></div>${b.st === 'wait' ? N.pill('warn', 'انتظار') : N.pill('ok', 'محجوز')}</div>`; })}${packs.map(pk => h`<div class="li"><span class="av s sq" style="background:var(--ink)">${ic('award', 's')}</span><div class="grow"><div class="t1">${R.plan(pk.p).ar} · ${R.uname(pk.coach)}</div><div class="t2">فاضل ${pk.n - pk.u} من ${pk.n} لحد ${N.fd(pk.e)}</div></div></div>`)}${lk ? h`<div class="li"><span class="av s sq" style="background:var(--ink2)">${ic('locker', 's')}</span><div class="grow"><div class="t1">لوكر ${lk.no}</div><div class="t2">لحد ${N.fd(lk.until)}</div></div></div>` : ''}` : h`<div class="card-b mut small">مفيش حجوزات</div>`}</div>
+            <div class="card"><div class="card-h"><h3>Coming up <small>الجاي</small></h3></div>${up.length || packs.length ? h`${up.map(b => { const sl = R.slot(b.sl); return h`<div class="li"><span class="av s sq" style="background:${R.cls(sl.c).color}">${ic('zap', 's')}</span><div class="grow"><div class="t1">${R.cls(sl.c).ar}</div><div class="t2">${N.fd(b.d)} · ${N.fmin(sl.tm)}</div></div>${b.st === 'wait' ? N.pill('warn', 'انتظار') : N.pill('ok', 'محجوز')}</div>`; })}${packs.map(pk => h`<div class="li"><span class="av s sq" style="background:var(--ink)">${ic('award', 's')}</span><div class="grow"><div class="t1">${R.plan(pk.p).ar} · ${R.uname(pk.coach)}</div><div class="t2">فاضل ${pk.n - pk.u} من ${pk.n} لحد ${N.fd(pk.e)}</div></div></div>`)}` : h`<div class="card-b mut small">مفيش حجوزات</div>`}</div>
             <div class="card pad"><div class="lbl" style="margin-bottom:8px">Contact <small>الطوارئ والترشيح</small></div><div class="small col" style="gap:6px">${m.em && m.em.n ? h`<span>${ic('call', 's')} ${m.em.n} · <span class="num">${R.can('member_phone') ? N.fph(m.em.p) : N.mph(m.em.p)}</span></span>` : h`<span class="mut">مفيش رقم طوارئ (ضيفه من «تعديل البيانات»)</span>`}${m.ref ? h`<span>${ic('users', 's')} جه عن طريق <a href="#/member/${m.ref}" class="b">${(R.mem(m.ref) || {}).name}</a></span>` : ''}${S().members.filter(x => x.ref === m.id).length ? h`<span>${ic('star', 's')} رشّح ${N.ppl(S().members.filter(x => x.ref === m.id).length)}</span>` : ''}${m.goal ? h`<span>${ic('target', 's')} الهدف: ${m.goal}</span>` : ''}</div></div>
           </div></div>`;
       },

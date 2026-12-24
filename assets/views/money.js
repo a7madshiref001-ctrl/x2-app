@@ -1,4 +1,4 @@
-/* X2 money — payments, invoices, debts, expenses, shifts · shop inventory · plans */
+/* X2 money — payments, invoices, debts, expenses, shifts · plans */
 (() => {
 'use strict';
 const N = window.N, R = N.R, ST = N.store, h = N.h, ic = N.icon;
@@ -11,7 +11,7 @@ N.views.money = {
     let tab = a[0] || 'today';
     const fin = R.can('finance');
     const tabs = [['today', 'Today', 'النهارده'], ['shift', 'Shift', 'الوردية'], ['invoices', 'Invoices', 'الفواتير'], ['debts', 'Debts', 'المتأخرات'], ...(R.can('expense') ? [['expenses', 'Expenses', 'المصروفات']] : [])];
-    N.set(el, h`${N.ph('Payments', 'الفلوس والورديات · فرع ' + R.branch(N.branchId).name, h`<button class="btn" data-sell>${ic('bag', 's')} بيع</button><button class="btn pri" data-day>${ic('ticket', 's')} تذكرة يوم</button>`)}
+    N.set(el, h`${N.ph('Payments', 'الفلوس والورديات · فرع ' + R.branch(N.branchId).name, h`<button class="btn pri" data-day>${ic('ticket', 's')} تذكرة يوم</button>`)}
       <div class="tabs" id="tabs">${tabs.map(t => h`<button data-v="${t[0]}" class="${tab === t[0] ? 'on' : ''}">${t[1]} <span class="mut" style="font-weight:500">${t[2]}</span></button>`)}</div><div id="tc" style="margin-top:16px"></div>`);
     const tc = el.querySelector('#tc');
     const b = N.branchId, st = N.bdStart();
@@ -66,7 +66,6 @@ N.views.money = {
     N.tabs(el.querySelector('#tabs'), v => { tab = v; history.replaceState(null, '', '#/money/' + v); draw(); });
     el.onclick = async e => {
       const t = e.target;
-      if (t.closest('[data-sell]')) return N.sellSheet();
       if (t.closest('[data-day]')) return N.dayPass();
       if (t.closest('[data-open]')) { if (await N.needShift()) draw(); return; }
       const mv = t.closest('[data-mv]'); if (mv) return moveFlow(mv.dataset.mv, draw);
@@ -98,7 +97,7 @@ const moveFlow = async (k, done) => {
 };
 const expFlow = done => {
   const sh = N.sheet({ title: 'Expense', ar: 'مصروف جديد', icon: 'receipt' });
-  sh.set(h`<form class="fgrid"><div class="field"><label>Category <small>النوع</small></label><select class="inp" name="cat">${Object.entries(R.EXP).map(([k, v]) => h`<option value="${k}">${v}</option>`)}</select></div><div class="field"><label>Amount <small>المبلغ</small></label><input class="inp num" name="a" inputmode="numeric"></div><div class="field"><label>Paid by <small>اتدفع إزاي</small></label><select class="inp" name="mt">${Object.entries(R.METHODS).map(([k, v]) => h`<option value="${k}">${v[1]}</option>`)}</select></div><div class="field"><label>Note <small>تفاصيل</small></label><input class="inp" name="why"></div></form>`, h`<span class="sp"></span><button class="btn pri" data-go>${ic('check')} سجّل</button>`);
+  sh.set(h`<form class="fgrid"><div class="field"><label>Category <small>النوع</small></label><select class="inp" name="cat">${Object.entries(R.EXP).filter(([k]) => !R.EXP_OFF.includes(k)).map(([k, v]) => h`<option value="${k}">${v}</option>`)}</select></div><div class="field"><label>Amount <small>المبلغ</small></label><input class="inp num" name="a" inputmode="numeric"></div><div class="field"><label>Paid by <small>اتدفع إزاي</small></label><select class="inp" name="mt">${Object.entries(R.METHODS).map(([k, v]) => h`<option value="${k}">${v[1]}</option>`)}</select></div><div class="field"><label>Note <small>تفاصيل</small></label><input class="inp" name="why"></div></form>`, h`<span class="sp"></span><button class="btn pri" data-go>${ic('check')} سجّل</button>`);
   sh.foot.querySelector('[data-go]').onclick = async () => {
     const f = sh.body.querySelector('form'); const a = +f.a.value; if (!(a > 0)) return N.toast('اكتب المبلغ', 'bad'); if (!f.why.value.trim()) return N.toast('اكتب التفاصيل', 'bad');
     let ok = null; if (a > 2000) { const ap = await N.approve('finance', 'مصروف ' + N.mt(a) + ' · ' + R.EXP[f.cat.value], { force: !R.can('finance') }); if (!ap) return; ok = ap.ok; }
@@ -130,29 +129,6 @@ const closeFlow = done => {
     s.foot.querySelector('[data-pz]').onclick = () => { const d = R.drawer(x); N.print(h`<div class="rcpt"><h4>Z · ${S().gym.name}</h4><div class="c">${R.uname(x.u)} · ${R.branch(x.b).name}</div><hr><table><tr><td>فتح</td><td class="n">${N.fdt(x.o)}</td></tr><tr><td>قفل</td><td class="n">${N.fdt(x.c)}</td></tr><tr><td>العهدة</td><td class="n">${N.fmt(x.fl)}</td></tr>${Object.entries(d.by).map(([k, v]) => h`<tr><td>${mtName(k)}</td><td class="n">${N.fmt(v)}</td></tr>`)}<tr><td>مصروفات</td><td class="n">${N.fmt(d.exp)}</td></tr><tr class="tot"><td>المتوقع</td><td class="n">${N.fmt(x.exp)}</td></tr><tr><td>المعدود</td><td class="n">${N.fmt(x.cnt)}</td></tr><tr><td>الفرق</td><td class="n">${N.fmt(x.var)}</td></tr></table></div>`); };
   };
 };
-
-/* ---------- shop inventory ---------- */
-N.views.shop = {
-  title: 'Shop', perm: 'sell',
-  render(el) {
-    const ps = S().prods;
-    const since = N.now() - 30 * N.DAY;
-    const sold = {}; S().stock.filter(x => x.k === 'sale' && x.at >= since).forEach(x => sold[x.p] = (sold[x.p] || 0) - x.q);
-    const value = N.sum(ps, p => p.qty * p.cost);
-    N.set(el, h`${N.ph('Shop', 'المنتجات والمخزن', h`${R.can('stock') ? h`<button class="btn" data-buy>${ic('box', 's')} وصل بضاعة</button>` : ''}<button class="btn pri" data-sell>${ic('bag', 's')} بيع</button>`)}
-      <div class="grid g3">${N.kpi({ l: 'Sold · اتباع في 30 يوم', v: N.sum(Object.values(sold)), u: 'قطعة', i: 0 })}${R.can('finance') ? N.kpi({ l: 'Stock value · قيمة المخزن', v: value, u: 'ج.م', i: 1 }) : ''}${N.kpi({ l: 'Low stock · قرب يخلص', v: ps.filter(p => p.qty <= p.min).length, i: 2 })}</div>
-      <div class="tiles" style="margin-top:14px">${ps.map(p => h`<div class="tile" style="cursor:default"><div class="im"><img src="assets/img/${p.img}" alt="" loading="lazy"></div><div class="tb"><div class="row"><b class="grow">${p.n}</b><span class="num b">${N.fmt(p.price)}</span></div><div class="row small"><span class="${p.qty <= p.min ? 'pill bad nodot' : 'mut'}">${p.qty} في المخزن</span><span class="sp"></span><span class="mut">${sold[p.id] || 0} اتباع</span></div>${R.can('stock') ? h`<div class="row" style="gap:6px;margin-top:6px"><button class="btn sm" data-adj="${p.id}">جرد</button><button class="btn sm" data-price="${p.id}">السعر</button></div>` : ''}</div></div>`)}</div>
-      <div class="card" style="margin-top:14px"><div class="card-h"><h3>Stock moves <small>حركة المخزن</small></h3></div><div class="list" style="max-height:360px;overflow:auto">${S().stock.slice(-40).reverse().map(x => { const p = R.prod(x.p); return h`<div class="li"><div class="grow"><div class="t1">${p ? p.n : ''}</div><div class="t2">${{ sale: 'بيع', buy: 'وارد', adj: 'جرد', waste: 'هالك', void: 'مرتجع فاتورة' }[x.k]} · ${N.fdt(x.at)} · ${R.uname(x.by)}${x.why ? ' · ' + x.why : ''}</div></div><b class="num" style="color:${x.q < 0 ? 'var(--bad)' : 'var(--ok)'}">${x.q > 0 ? '+' : ''}${x.q}</b></div>`; })}</div></div>`);
-    N.count(el);
-    el.onclick = async e => {
-      if (e.target.closest('[data-sell]')) return N.sellSheet();
-      if (e.target.closest('[data-buy]')) { const id = await pickProd(); if (!id) return; const q = await N.ask({ title: 'Received', text: R.prod(id).n, label: 'الكمية', type: 'number' }); if (!q) return; N.tx(s => { const p = s.prods.find(x => x.id === id); p.qty += q; s.stock.push({ id: N.uid('k'), p: id, at: N.now(), q, k: 'buy', by: N.me.id, cost: p.cost }); N.audit.add(s, 'stock.in', 'product', id, p.n + ' +' + q); }); N.toast('اتضاف للمخزن', 'ok'); N.render(); }
-      const a = e.target.closest('[data-adj]'); if (a) { const p = R.prod(a.dataset.adj); const q = await N.ask({ title: 'Stock count', text: p.n + ' · السيستم بيقول ' + p.qty, label: 'العدد الفعلي على الرف', type: 'number', value: p.qty }); if (q == null) return; const diff = q - p.qty; if (!diff) return; const why = await N.ask({ title: 'Reason', label: 'سبب الفرق', options: ['هالك', 'غلطة في العد', 'ناقص'] }); if (!why) return; const ap = await N.approve('stock', 'تعديل مخزون ' + p.n + ' ' + (diff > 0 ? '+' : '') + diff); if (!ap) return; N.tx(s => { const x = s.prods.find(y => y.id === p.id); x.qty = q; s.stock.push({ id: N.uid('k'), p: p.id, at: N.now(), q: diff, k: why === 'هالك' ? 'waste' : 'adj', why, by: N.me.id, ok: ap.ok }); N.audit.add(s, 'stock.adjust', 'product', p.id, p.n + ' ' + diff + ' · ' + why, null, ap.ok); }); N.render(); }
-      const pr = e.target.closest('[data-price]'); if (pr) { const p = R.prod(pr.dataset.price); const v = await N.ask({ title: 'Price', text: p.n, label: 'السعر الجديد', type: 'number', value: p.price }); if (!v || v === p.price) return; const ap = await N.approve('plans', 'تغيير سعر ' + p.n + ' من ' + p.price + ' لـ ' + v); if (!ap) return; N.tx(s => { const x = s.prods.find(y => y.id === p.id); N.audit.add(s, 'price.change', 'product', p.id, p.n + ' من ' + x.price + ' لـ ' + v, null, ap.ok); x.price = v; }); N.render(); }
-    };
-  },
-};
-const pickProd = () => new Promise(res => { const m = N.modal({ body: h`<h3>Product</h3><div class="list" style="margin-top:10px">${S().prods.map(p => h`<div class="li click" data-p="${p.id}"><span class="av s sq"><img src="assets/img/${p.img}" alt=""></span><div class="grow t1">${p.n}</div><span class="mut">${p.qty}</span></div>`)}</div>`, onClose: v => res(v || null) }); m.body.onclick = e => { const r = e.target.closest('[data-p]'); if (r) m.close(r.dataset.p); }; });
 
 /* ---------- plans & promos ---------- */
 N.views.plans = {
@@ -193,7 +169,7 @@ const planEdit = p => {
     const d = { ar: f.ar.value.trim(), en: f.en.value.trim(), k: f.k.value, price: +f.price.value || 0, days: +f.days.value || 1, n: f.n.value ? +f.n.value : null, fz: +f.fz.value || 0, fzn: +f.fzn.value || 0, guests: +f.guests.value || 0, color: f.color.value, desc: f.desc.value.trim(), cls: f.cls.checked, br: f.all.checked ? 'all' : undefined, on: f.on.checked };
     if (!d.ar || !(d.price > 0) || !(d.days >= 1) || d.n < 0) return N.toast('الاسم والسعر والمدة لازم يكونوا مظبوطين', 'bad');
     const ap = await N.approve('plans', (n ? 'باقة جديدة: ' : 'تعديل ' + p.ar + ': ') + d.ar + ' · ' + N.mt(d.price)); if (!ap) return;
-    N.tx(s => { let x = s.plans.find(y => y.id === p.id); if (!x) { x = Object.assign({ id: p.id, hist: [] }, d); s.plans.push(x); } else { if (x.price !== d.price) x.hist.push({ at: N.now(), price: d.price, from: x.price, by: N.me.id }); Object.assign(x, d); } if (!x.hist.length) x.hist.push({ at: N.now(), price: d.price, by: N.me.id }); N.audit.add(s, n ? 'plan.add' : 'plan.edit', 'plan', x.id, x.ar + ' · ' + N.mt(x.price), null, ap.ok); });
+    N.tx(s => { let x = s.plans.find(y => y.id === p.id); const ks = x ? Object.keys(d).filter(k => (d[k] ?? null) !== (x[k] ?? null)) : [], pk = o => Object.fromEntries(ks.map(k => [k, o[k] ?? null])), was = x && pk(x); if (!x) { x = Object.assign({ id: p.id, hist: [] }, d); s.plans.push(x); } else { if (x.price !== d.price) x.hist.push({ at: N.now(), price: d.price, from: x.price, by: N.me.id }); Object.assign(x, d); } if (!x.hist.length) x.hist.push({ at: N.now(), price: d.price, by: N.me.id }); N.audit.add(s, n ? 'plan.add' : 'plan.edit', 'plan', x.id, x.ar + ' · ' + N.mt(x.price), ks.length ? { before: was, after: pk(x) } : null, ap.ok); });
     sh.close(); N.toast('اتحفظ', 'ok'); N.render();
   };
 };

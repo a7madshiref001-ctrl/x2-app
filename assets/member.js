@@ -89,7 +89,7 @@ const planN = p => p ? (AR() ? (p.ar || p.en) : (p.en || p.ar)) : L('No plan', '
 const clsN = c => c ? (AR() ? (c.ar || c.en) : (c.en || c.ar)) : '';
 const flN = F => AR() ? F.ar : F.en;
 const kg = () => L('kg', 'كيلو');
-const EXTRA = { vip: ['Locker and towel', 'لوكر وفوطة'] };
+const EXTRA = { vip: ['Towel', 'فوطة'] };
 const perks = p => {
   const a = [], inD = () => L(' in ', ' في ') + pl(p.days, 'day');
   if (p.k === 'sess') a.push(pl(p.n, 'visit') + inD());
@@ -112,7 +112,7 @@ const lineN = l => {
   if (['sub', 'day', 'pt', 'cls'].includes(l.k)) { const p = R.plan(l.ref); return planN(p) + (l.coach ? ' · ' + coachN(l.coach) : ''); }
   if (l.k === 'fee') return /تحويل/.test(l.d) ? L('Transfer fee', 'رسوم التحويل') : L('Registration fee', 'رسوم الاشتراك');
   if (l.k === 'credit') return L('Unused value of current plan', 'الباقي من اشتراكك الحالي');
-  if (l.k === 'prod') { const p = R.prod(l.ref); return p ? (AR() ? p.n : p.en) : l.d; }
+  if (l.k === 'prod') return l.d;
   if (l.k === 'locker') { const x = /(\d+)/.exec(l.d); return L('Locker', 'لوكر') + (x ? ' ' + x[1] : ''); }
   if (l.k === 'due') return L('Balance', 'متأخرات');
   return AR() ? l.d : (l.en || l.d);
@@ -380,7 +380,8 @@ const feed = () => {
   (R.ix().bksM.get(me.id) || []).forEach(b => {
     const sl = R.slot(b.sl); if (!sl || b.d < N.addD(N.today(), -7)) return; const c = R.cls(sl.c);
     if (b.prom) out.push({ t: b.prom, i: 'zap', ti: L("You're in from the waitlist", 'دخلت الكلاس من قايمة الانتظار'), s: clsN(c) + comma() + rel(b.d) + ' ' + fMin(sl.tm) });
-    if (b.byGym) { const x = S().cxl.find(q => q.sl === b.sl && q.d === b.d); out.push({ t: x ? x.at : b.at, i: 'ban', ti: L('Class cancelled by the gym', 'الجيم لغى الكلاس'), s: clsN(c) + comma() + rel(b.d) + ' ' + fMin(sl.tm) }); }
+    if (sl.chg && sl.chg.at > b.at && ['in', 'wait'].includes(b.st) && b.d >= N.today()) out.push({ t: sl.chg.at, i: 'clock', ti: L('Class time changed', 'ميعاد الكلاس اتغيّر'), s: clsN(c) + comma() + rel(b.d) + ' ' + fMin(sl.tm) });
+    if (b.byGym) { const x = S().cxl.find(q => q.sl === b.sl && q.d === b.d); out.push({ t: x ? x.at : b.cxAt || b.at, i: 'ban', ti: L('Class cancelled by the gym', 'الجيم لغى الكلاس'), s: clsN(c) + comma() + rel(b.d) + ' ' + fMin(sl.tm) }); }
   });
   R.invsOf(me).filter(i => i.st !== 'void' && i.at > N.now() - 30 * N.DAY).forEach(i => out.push({ t: i.at, i: 'receipt', ti: L('Payment received', 'الدفع وصل'), s: egp(R.paid(i)) + ' · ' + i.lines.map(lineN).join(' + ') }));
   const pt = (R.ix().pt.get(me.id) || []).find(x => x.st === 'plan' && x.at > N.now() && x.at < N.now() + 26 * N.HOUR);
@@ -885,26 +886,19 @@ const gymPage = () => openPage(L('Hours and location', 'المواعيد وال�
 });
 
 const issueSheet = () => {
-  const fl = R.floorOf(me);
-  const eqs = S().eq.filter(e => e.b === me.b && e.fl === fl);
-  const types = [['machine', 'Machine', 'جهاز'], ['clean', 'Cleanliness', 'نضافة'], ['staff', 'Staff', 'الموظفين'], ['other', 'Other', 'حاجة تانية']];
-  const eqN = e => { const n = (/(\d+)/.exec(e.n) || [])[1]; return AR() ? e.n : e.en + (n ? ' ' + n : ''); };
-  const d = { t: 'machine', eq: '' };
+  const types = [['clean', 'Cleanliness', 'نضافة'], ['staff', 'Staff', 'الموظفين'], ['other', 'Other', 'حاجة تانية']];
+  const d = { t: 'clean' };
   const sh = sheet(L('Report a problem', 'بلّغ عن مشكلة'));
   const paint = txt => {
     sh.set(h`<div class="pick">${types.map(x => h`<button type="button" class="${d.t === x[0] ? 'on' : ''}" data-t="${x[0]}">${L(x[1], x[2])}</button>`)}</div>
-      ${d.t === 'machine' ? h`<div class="field"><label for="i-eq">${L('Which one', 'أنهي جهاز')}</label><select class="inp" id="i-eq">${h`<option value="">${L('Pick a machine', 'اختار الجهاز')}</option>`}${eqs.map(e => h`<option value="${e.id}" ${d.eq === e.id ? raw('selected') : ''}>${eqN(e)}</option>`)}</select></div>` : ''}
       <div class="field"><label for="i-t">${L('What happened', 'إيه اللي حصل')}</label><textarea class="inp" id="i-t" placeholder="${L('A few words are enough', 'كلمتين كفاية')}" dir="auto">${txt || ''}</textarea></div><div class="err" data-err></div><button class="btn red block xl" data-go>${L('Send', 'ابعت')}</button>`);
   };
   paint();
-  sh.b.onchange = e => { if (e.target.id === 'i-eq') d.eq = e.target.value; };
   sh.b.onclick = e => {
     const t = e.target.closest('[data-t]'); if (t) { const txt = sh.b.querySelector('textarea').value; d.t = t.dataset.t; paint(txt); return; }
     if (e.target.closest('[data-go]')) {
-      const txt = sh.b.querySelector('textarea').value.trim(); if (txt.length < 3 && !(d.t === 'machine' && d.eq)) { sh.b.querySelector('[data-err]').textContent = L('Tell us a little about it.', 'قولنا تفاصيل بسيطة.'); return; }
-      const eq = d.eq && S().eq.find(x => x.id === d.eq);
-      req('issue', 'مشكلة · ' + ({ machine: 'جهاز', clean: 'نضافة', staff: 'موظفين', other: 'تانية' })[d.t] + (eq ? ' · ' + eq.n : '') + (txt ? ' · ' + txt : ''));
-      if (eq) N.tx(s => { s.maint.push({ id: N.uid('mt'), eq: eq.id, at: N.now(), k: 'issue', d: (txt || 'بلاغ من عضو') + ' · من الأبلكيشن', by: 'app', m: me.id }); });
+      const txt = sh.b.querySelector('textarea').value.trim(); if (txt.length < 3) { sh.b.querySelector('[data-err]').textContent = L('Tell us a little about it.', 'قولنا تفاصيل بسيطة.'); return; }
+      req('issue', 'مشكلة · ' + ({ clean: 'نضافة', staff: 'موظفين', other: 'تانية' })[d.t] + (txt ? ' · ' + txt : ''));
       sh.close(() => toast(L("Thanks. We're on it.", 'شكرًا. هنتابعها.')));
     }
   };

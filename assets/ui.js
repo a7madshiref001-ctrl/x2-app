@@ -439,17 +439,16 @@ N.home = (u = N.me) => u.role === 'reception' ? '#/desk' : u.role === 'coach' ? 
 /* ---------- nav + shell ---------- */
 N.NAV = [
   ['Today', [['home', 'Overview', 'نظرة عامة', 'home', 'reports'], ['desk', 'Front desk', 'الاستقبال', 'desk', 'checkin'], ['coach', 'My day', 'يومي', 'calendar', '@coach']]],
-  ['People', [['members', 'Members', 'الأعضاء', 'users', null], ['leads', 'Leads', 'عملاء محتملين', 'target', 'leads'], ['requests', 'App requests', 'طلبات الأبلكيشن', 'phone', 'checkin']]],
+  ['People', [['members', 'Members', 'الأعضاء', 'users', null], ['requests', 'App requests', 'طلبات الأبلكيشن', 'phone', 'checkin']]],
   ['Training', [['classes', 'Classes', 'الكلاسات', 'zap', null], ['pt', 'Personal training', 'البرايفت', 'award', null]]],
-  ['Money', [['money', 'Payments', 'الفلوس والورديات', 'wallet', 'sell'], ['shop', 'Shop', 'المنتجات', 'bag', 'sell'], ['plans', 'Plans', 'الباقات والعروض', 'tag', null]]],
-  ['Gym', [['messages', 'Messages', 'رسايل واتساب', 'wa', 'messages'], ['lockers', 'Lockers', 'اللوكرات', 'locker', 'lockers'], ['equipment', 'Equipment', 'الأجهزة والصيانة', 'wrench', 'equipment'], ['staff', 'Team', 'الفريق', 'idcard', null]]],
-  ['Control', [['reports', 'Reports', 'التقارير', 'bars', 'reports'], ['security', 'Security', 'الأمان والسجل', 'shield', 'security'], ['settings', 'Settings', 'الإعدادات', 'settings', 'settings']]],
+  ['Money', [['money', 'Payments', 'الفلوس والورديات', 'wallet', 'sell'], ['plans', 'Plans', 'الباقات والعروض', 'tag', null]]],
+  ['Gym', [['messages', 'Messages', 'رسايل واتساب', 'wa', 'messages'], ['staff', 'Team', 'الفريق', 'idcard', null]]],
+  ['Control', [['activity', 'Activity', 'سجل الحركة', 'history', 'security'], ['reports', 'Reports', 'التقارير', 'bars', 'reports'], ['security', 'Security', 'الأمان', 'shield', 'security'], ['settings', 'Settings', 'الإعدادات', 'settings', 'settings']]],
 ];
 N.navOk = perm => perm == null || (perm === '@coach' ? N.me.role === 'coach' : R.can(perm));
 N.navCount = k => {
   const s = ST.S;
   if (k === 'requests') return s.reqs.filter(r => r.st === 'new').length;
-  if (k === 'leads') return s.leads.filter(l => !['won', 'lost'].includes(l.st) && l.nx && l.nx <= N.today()).length;
   if (k === 'messages') return R.queue().length;
   return 0;
 };
@@ -552,7 +551,6 @@ N.cmdk = () => {
   const acts = [
     { t: 'عضو جديد', icon: 'userplus', k: 'F2', fn: () => N.join && N.join() },
     { t: 'تذكرة يوم واحد', icon: 'ticket', k: 'F3', fn: () => N.dayPass && N.dayPass() },
-    { t: 'بيع منتج أو خدمة', icon: 'bag', k: 'F4', fn: () => N.sellSheet && N.sellSheet() },
     { t: 'افتح / اقفل الوردية', icon: 'cash', fn: () => N.go('#/money/shift') },
     { t: 'اقفل الشاشة', icon: 'lock', k: 'Ctrl L', fn: () => N.lock('manual') },
     { t: 'الشرح والجولات', icon: 'guide', fn: () => N.guide() },
@@ -589,7 +587,6 @@ document.addEventListener('keydown', e => {
   else if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) && !N.overlayOpen()) { e.preventDefault(); N.cmdk(); }
   else if (e.key === 'F2' && !N.overlayOpen()) { e.preventDefault(); N.join && N.join(); }
   else if (e.key === 'F3' && !N.overlayOpen()) { e.preventDefault(); N.dayPass && N.dayPass(); }
-  else if (e.key === 'F4' && !N.overlayOpen()) { e.preventDefault(); N.sellSheet && N.sellSheet(); }
 });
 
 /* ---------- guided tours ---------- */

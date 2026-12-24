@@ -26,14 +26,10 @@ R.PERMS = [
   ['cash_move', 'Cash in / out', 'إدخال وصرف من الدرج'],
   ['expense', 'Record expenses', 'تسجيل مصروفات'],
   ['shift_all', 'Manage all shifts', 'كل الورديات'],
-  ['classes', 'Manage classes', 'إدارة الكلاسات'],
+  ['classes', 'Edit classes', 'تعديل الكلاسات'],
   ['bookings', 'Book classes', 'حجز كلاسات'],
   ['pt_manage', 'Manage PT', 'إدارة البرايفت'],
-  ['leads', 'Leads', 'العملاء المحتملين'],
   ['messages', 'WhatsApp messages', 'رسايل واتساب'],
-  ['stock', 'Manage stock', 'إدارة المخزون'],
-  ['lockers', 'Lockers', 'اللوكرات'],
-  ['equipment', 'Equipment', 'الأجهزة'],
   ['reports', 'Reports', 'التقارير'],
   ['finance', 'Finance numbers', 'أرقام الفلوس'],
   ['export', 'Export data', 'تصدير البيانات'],
@@ -47,15 +43,24 @@ R.PERMS = [
 R.ROLES = {
   owner: { en: 'Owner', ar: 'صاحب الجيم', perms: R.PERMS.map(p => p[0]) },
   manager: { en: 'Manager', ar: 'مدير فرع', perms: R.PERMS.map(p => p[0]).filter(p => !['roles', 'backup'].includes(p)) },
-  reception: { en: 'Reception', ar: 'استقبال', perms: ['checkin', 'member_create', 'member_edit', 'member_phone', 'sell', 'discount', 'freeze', 'bookings', 'leads', 'messages', 'lockers', 'equipment', 'cash_move'] },
+  reception: { en: 'Reception', ar: 'استقبال', perms: ['checkin', 'member_create', 'member_edit', 'member_phone', 'sell', 'discount', 'freeze', 'bookings', 'messages', 'cash_move'] },
   coach: { en: 'Coach', ar: 'كابتن', perms: ['bookings', 'member_medical'] },
 };
 R.can = (perm, u = N.me) => {
   if (!u) return false;
+  /* a permission given to (or taken from) one person comes before their role's. The owner always has everything. */
+  const px = u.id && u.role !== 'owner' && (R.user(u.id) || u).px;
+  if (px && perm in px) return !!px[perm];
   const ov = (S().perms || {})[u.role];
   if (ov && perm in ov) return !!ov[perm];
   return (R.ROLES[u.role] || { perms: [] }).perms.includes(perm);
 };
+/* one permission for one person: on = true or false, null = back to what their role says */
+R.grant = (u, perm, on, ok) => N.tx(s => {
+  const x = s.users.find(y => y.id === u.id); if (!x || x.role === 'owner') return;
+  x.px = x.px || {}; if (on == null) delete x.px[perm]; else x.px[perm] = !!on;
+  A(s, 'perm.change', 'user', x.id, R.uname(x.id) + ' · «' + R.PERMS.find(p => p[0] === perm)[2] + '» ' + (R.can(perm, x) ? 'اتفتحت' : 'اتقفلت'), null, ok);
+});
 R.discMax = (u = N.me) => (S().settings.rules.discMax || {})[u && u.role] ?? 0;
 
 /* ---------- indexes (rebuilt when data changes) ---------- */
@@ -63,7 +68,7 @@ let IX = null, IXv = -1;
 R.ix = () => {
   if (IX && IXv === ST.ver) return IX;
   const s = S();
-  const m = new Map(), no = new Map(), subs = new Map(), ins = new Map(), invs = new Map(), pays = new Map(), bks = new Map(), bksM = new Map(), pt = new Map(), lk = new Map(), plan = new Map(), user = new Map(), inv = new Map(), sub = new Map(), cls = new Map(), slot = new Map(), prod = new Map();
+  const m = new Map(), no = new Map(), subs = new Map(), ins = new Map(), invs = new Map(), pays = new Map(), bks = new Map(), bksM = new Map(), pt = new Map(), plan = new Map(), user = new Map(), inv = new Map(), sub = new Map(), cls = new Map(), slot = new Map();
   const push = (map, k, v) => { let a = map.get(k); if (!a) map.set(k, a = []); a.push(v); };
   s.members.forEach(x => { m.set(x.id, x); no.set(String(x.no), x); });
   s.subs.forEach(x => { push(subs, x.m, x); sub.set(x.id, x); });
@@ -72,13 +77,11 @@ R.ix = () => {
   s.pays.forEach(x => push(pays, x.inv, x));
   s.bks.forEach(x => { push(bks, x.sl + '|' + x.d, x); push(bksM, x.m, x); });
   s.pt.forEach(x => push(pt, x.m, x));
-  s.lockers.forEach(x => { if (x.m) lk.set(x.m, x); });
   s.plans.forEach(x => plan.set(x.id, x));
   s.users.forEach(x => user.set(x.id, x));
   s.classes.forEach(x => cls.set(x.id, x));
   s.sched.forEach(x => slot.set(x.id, x));
-  s.prods.forEach(x => prod.set(x.id, x));
-  IX = { m, no, subs, ins, invs, pays, bks, bksM, pt, lk, plan, user, inv, sub, cls, slot, prod, st: new Map() };
+  IX = { m, no, subs, ins, invs, pays, bks, bksM, pt, plan, user, inv, sub, cls, slot, st: new Map() };
   IXv = ST.ver;
   return IX;
 };
@@ -88,7 +91,6 @@ R.plan = id => R.ix().plan.get(id);
 R.user = id => R.ix().user.get(id);
 R.cls = id => R.ix().cls.get(id);
 R.slot = id => R.ix().slot.get(id);
-R.prod = id => R.ix().prod.get(id);
 R.subsOf = m => (R.ix().subs.get(m.id || m) || []).slice().sort(N.by('s'));
 R.insOf = m => R.ix().ins.get(m.id || m) || [];
 R.invsOf = m => (R.ix().invs.get(m.id || m) || []).slice().sort(N.by('at', -1));
@@ -245,8 +247,6 @@ R.evaluate = (m, opt = {}) => {
   if (ptToday) add('info', 'pt', 'عنده برايفت مع ' + R.uname(ptToday.coach) + ' الساعة ' + N.ft(ptToday.at), null);
   const bk = (R.ix().bksM.get(m.id) || []).find(x => x.d === dk && x.st === 'in');
   if (bk) { const sl = R.slot(bk.sl); if (sl) add('info', 'class', 'حاجز ' + R.cls(sl.c).ar + ' الساعة ' + N.fmin(sl.tm), null); }
-  const lock = R.ix().lk.get(m.id);
-  if (lock) add(lock.until && lock.until < dk ? 'warn' : 'info', 'locker', 'لوكر ' + lock.no + (lock.until && lock.until < dk ? ' (الإيجار خلص ' + N.fd(lock.until) + ')' : ''), lock.until && lock.until < dk ? { a: 'locker', l: 'جدّد اللوكر' } : null);
   const rq = S().reqs.filter(r => r.m === m.id && r.st === 'new');
   if (rq.length) add('info', 'req', 'عنده طلب من الأبلكيشن: ' + R.REQ[rq[0].k], { a: 'reqs', l: 'شوف الطلب' });
   const v = out.some(x => x.lv === 'deny') ? 'deny' : out.some(x => x.lv === 'warn') ? 'warn' : 'ok';
@@ -364,14 +364,6 @@ R.sell = o => N.tx(s => {
       if (l.credit) sub.credit = l.credit;
       s.subs.push(sub); created.push(sub); l.sub = sub.id;
     }
-    if (l.k === 'prod') {
-      const pr = s.prods.find(x => x.id === l.ref);
-      if (pr) { pr.qty -= l.q; s.stock.push({ id: N.uid('k'), p: pr.id, at: inv.at, q: -l.q, k: 'sale', ref: inv.id, by: inv.by }); }
-    }
-    if (l.k === 'locker' && o.m) {
-      const lk = s.lockers.find(x => x.id === l.ref);
-      if (lk) { lk.st = 'used'; lk.m = o.m.id; lk.until = l.until; lk.at = N.now(); }
-    }
   });
   const what = inv.lines.map(l => l.d).join(' + ');
   A(s, 'sale', 'invoice', inv.id, '#' + inv.no + ' · ' + (o.m ? o.m.name : (o.name || 'عميل')) + ' · ' + what + ' · ' + N.mt(inv.tot), (inv.disc || inv.prAmt) ? { disc: inv.disc, promo: inv.promo } : null, o.ok);
@@ -406,8 +398,6 @@ R.voidInv = (inv, why, ok) => N.tx(s => {
         (sub.up || []).forEach(o => { const old = s.subs.find(x => x.id === o.id); if (old && old.st === 'up') { old.st = 'ok'; old.e = o.e; old.cx = null; } });
       }
     }
-    if (l.k === 'prod') { const pr = s.prods.find(x => x.id === l.ref); if (pr) { pr.qty += l.q; s.stock.push({ id: N.uid('k'), p: pr.id, at: N.now(), q: l.q, k: 'void', ref: inv.id, by: N.me && N.me.id }); } }
-    if (l.k === 'locker') { const lk = s.lockers.find(x => x.id === l.ref); if (lk && lk.m === v.m) { lk.st = 'free'; lk.m = null; lk.until = null; } }
   });
   if (v.promo) { const pr = s.promos.find(x => x.code === v.promo); if (pr && pr.used > 0) pr.used--; }
   const net = {}; s.pays.filter(p => p.inv === v.id).forEach(p => { net[p.mt] = (net[p.mt] || 0) + p.a; });
@@ -442,7 +432,7 @@ R.unfreeze = sub => N.tx(s => {
   A(s, 'unfreeze', 'member', x.m, (R.mem(x.m) || {}).name + ' · رجعله ' + N.days(unused));
   return unused;
 });
-R.extend = (sub, days, why, ok) => N.tx(s => { const x = s.subs.find(y => y.id === sub.id); shiftQueued(s, x, days); x.e = N.addD(x.e, days); x.ext = (x.ext || 0) + days; A(s, 'extend', 'member', x.m, (R.mem(x.m) || {}).name + ' · ' + N.days(days) + ' · ' + why, null, ok); });
+R.extend = (sub, days, why, ok) => N.tx(s => { const x = s.subs.find(y => y.id === sub.id); shiftQueued(s, x, days); x.e = N.addD(x.e, days); x.ext = (x.ext || 0) + days; A(s, 'extend', 'member', x.m, (R.mem(x.m) || {}).name + ' · ' + N.days(days) + ' · بقى بيخلص ' + N.fd(x.e) + ' · ' + why, null, ok); });
 R.startNow = sub => N.tx(s => { const x = s.subs.find(y => y.id === sub.id); const len = N.diffD(x.s, x.e); x.s = N.today(); x.e = N.addD(x.s, len); A(s, 'sub.start', 'member', x.m, 'بدأ ' + (R.plan(x.p) || {}).ar + ' النهارده'); });
 R.upgradeCredit = (sub, dk = N.today()) => {
   if (!sub || sub.e < dk || sub.st !== 'ok') return 0;
@@ -499,12 +489,16 @@ R.closeShift = (sh, counted, note, ok) => N.tx(s => {
 });
 R.cashMove = (k, a, why, ok) => N.tx(s => { const sh = R.myShift(); const mv = { id: N.uid('c'), sh: sh && sh.id, k, a: Math.round(a), why, at: N.now(), by: N.me.id, b: N.branchId, ok }; s.moves.push(mv); A(s, 'cash.' + k, 'shift', sh && sh.id, N.mt(a) + ' · ' + why, null, ok); });
 R.expense = (cat, a, mt, why, ok) => N.tx(s => { const sh = R.myShift(); const e = { id: N.uid('e'), at: N.now(), cat, a: Math.round(a), mt, why, by: N.me.id, sh: mt === 'cash' && sh ? sh.id : null, b: N.branchId, ok }; s.exps.push(e); A(s, 'expense', 'expense', e.id, R.EXP[cat] + ' · ' + N.mt(a) + ' · ' + why, null, ok); });
+/* repairs and goods stay readable on old expenses, but are no longer offered */
+R.EXP_OFF = ['maint', 'stock'];
 R.EXP = { rent: 'إيجار', salary: 'مرتبات', power: 'كهربا ومياه', maint: 'صيانة', clean: 'نظافة', supply: 'مستلزمات', ads: 'إعلانات', stock: 'بضاعة', other: 'أخرى' };
 
-/* classes */
+/* classes. A weekly slot may start on a date (f) and end on one (t, with off): that way an edit never rewrites the classes already held */
+R.slotLive = (x, dk) => (!x.f || dk >= x.f) && (!x.off || (!!x.t && dk <= x.t));
+R.slotsNow = () => S().sched.filter(x => !x.off);
 R.slotsOn = (dk, b = N.branchId) => {
   const wd = N.wd(dk); const ix = R.ix();
-  return S().sched.filter(x => x.dw === wd && (!b || x.b === b) && !x.off).map(sl => {
+  return S().sched.filter(x => x.dw === wd && (!b || x.b === b) && R.slotLive(x, dk)).map(sl => {
     const bk = (ix.bks.get(sl.id + '|' + dk) || []);
     const cx = S().cxl.find(c => c.sl === sl.id && c.d === dk);
     const start = N.parse(dk) + sl.tm * N.MIN;
@@ -564,9 +558,73 @@ R.mark = (bk, came) => N.tx(s => {
 });
 R.cancelClass = (inst, why) => N.tx(s => {
   s.cxl.push({ id: N.uid('x'), sl: inst.sl.id, d: inst.d, why, by: N.me.id, at: N.now() });
-  s.bks.filter(y => y.sl === inst.sl.id && y.d === inst.d && ['in', 'wait'].includes(y.st)).forEach(y => { y.st = 'cxl'; y.byGym = 1; if (y.pk) { const p = s.subs.find(q => q.id === y.pk); if (p && p.u > 0) p.u--; } });
+  s.bks.filter(y => y.sl === inst.sl.id && y.d === inst.d && ['in', 'wait'].includes(y.st)).forEach(y => { y.st = 'cxl'; y.byGym = 1; y.cxAt = N.now(); if (y.pk) { const p = s.subs.find(q => q.id === y.pk); if (p && p.u > 0) p.u--; } });
   A(s, 'class.cancelled', 'class', inst.sl.id, R.cls(inst.sl.c).ar + ' ' + N.fd(inst.d) + ' · ' + why);
 });
+
+/* the weekly schedule: owner, manager, and anyone given 'classes'. New kinds of class are for the owner and manager */
+R.canTypes = (u = N.me) => R.can('classes', u) && !!u && ['owner', 'manager'].includes(u.role);
+R.classTypes = () => S().classes.filter(c => !c.off);
+/* an edit counts from today, or from tomorrow when today's class (old time or new) has already started */
+R.slotFrom = (...sl) => { const dk = N.today(), wd = N.wd(dk); return sl.some(x => x && x.dw === wd && N.parse(dk) + x.tm * N.MIN <= N.now()) ? N.addD(dk, 1) : dk; };
+R.slotAhead = (id, from = N.today()) => S().bks.filter(y => y.sl === id && y.d >= from && ['in', 'wait'].includes(y.st));
+const clash = (a, b) => a.dw === b.dw && a.tm < b.tm + b.dur && b.tm < a.tm + a.dur;
+R.slotWarn = (d, exceptId) => {
+  const out = [], h = (R.branch(d.b) || { hours: [] }).hours[d.dw], t = x => R.cls(x.c).ar + ' ' + N.WD[x.dw] + ' ' + N.fmin(x.tm);
+  R.slotsNow().filter(x => x.id !== exceptId && x.b === d.b && clash(x, d)).forEach(x => {
+    if (x.coach === d.coach) out.push(R.uname(d.coach) + ' عنده ' + t(x) + ' في نفس الوقت');
+    else if (x.room === d.room && String(d.room).includes(' · ')) out.push('المكان ده فيه ' + t(x) + ' في نفس الوقت');
+  });
+  if (!h) out.push('الجيم مقفول يوم ' + N.WD[d.dw]); else if (d.tm < h[0] || d.tm + d.dur > h[1]) out.push('برّه مواعيد الجيم يوم ' + N.WD[d.dw] + ' (' + R.hoursText(d.b, d.dw) + ')');
+  return out;
+};
+/* bookings that can no longer happen: cancelled by the gym, with the session put back on the class pack */
+const dropBks = (s, list) => list.forEach(y => { y.st = 'cxl'; y.byGym = 1; y.cxAt = N.now(); if (y.pk) { const p = s.subs.find(q => q.id === y.pk); if (p && p.u > 0) p.u--; } });
+const slotName = x => (R.cls(x.c) || {}).ar + ' ' + N.WD[x.dw] + ' ' + N.fmin(x.tm);
+R.addSlots = (d, dws) => R.can('classes') ? N.tx(s => dws.map(dw => {
+  const x = Object.assign({ id: N.uid('sl') }, d, { dw, g: d.fl }); x.f = R.slotFrom(x);
+  s.sched.push(x); A(s, 'class.add', 'class', x.id, slotName(x) + ' · ' + R.uname(x.coach) + ' · ' + x.cap + ' مكان · من ' + N.fd(x.f), { after: d }); return x;
+})) : null;
+const SLK = ['c', 'dw', 'tm', 'dur', 'coach', 'cap', 'fl', 'room'];
+/* returns the bookings that were cancelled (other day, class or floor) and the ones whose time moved */
+R.editSlot = (id, d) => R.can('classes') ? N.tx(s => {
+  const x = s.sched.find(y => y.id === id); if (!x || x.off) return null;
+  const was = Object.assign({}, x), ks = SLK.filter(k => d[k] !== x[k]); if (!ks.length) return { from: null, gone: [], moved: [] };
+  const from = R.slotFrom(was, Object.assign({}, x, d)), hard = ks.some(k => !['cap', 'room'].includes(k));
+  if (hard && !(x.f && x.f >= from)) {   // the classes held so far keep their own copy, exactly as they were
+    const old = Object.assign({}, was, { id: N.uid('sl'), off: true, t: N.addD(from, -1) });
+    s.sched.push(old);
+    s.bks.forEach(y => { if (y.sl === id && y.d < from) y.sl = old.id; });
+    s.cxl.forEach(y => { if (y.sl === id && y.d < from) y.sl = old.id; });
+    x.f = from;
+  }
+  const ahead = s.bks.filter(y => y.sl === id && y.d >= from && ['in', 'wait'].includes(y.st)), gone = ks.some(k => ['c', 'dw', 'fl'].includes(k)) ? ahead : [];
+  dropBks(s, gone);
+  ks.forEach(k => { x[k] = d[k]; }); x.g = x.fl;
+  if (ks.includes('tm')) x.chg = { at: N.now(), tm: was.tm };
+  if (x.cap > was.cap && !gone.length) for (const dk of new Set(ahead.map(y => y.d))) {   // more places: the waiting list moves up
+    let n = s.bks.filter(y => y.sl === id && y.d === dk && ['in', 'came'].includes(y.st)).length;
+    ahead.filter(y => y.d === dk && y.st === 'wait').sort(N.by('at')).forEach(y => { if (n < x.cap) { y.st = 'in'; y.prom = N.now(); n++; } });
+  }
+  const pick = o => Object.fromEntries(ks.map(k => [k, o[k]]));
+  A(s, 'class.edit', 'class', id, slotName(was) + (ks.some(k => ['c', 'dw', 'tm'].includes(k)) ? ' بقى ' + slotName(x) : '') + ' · من ' + N.fd(from) + (gone.length ? ' · اتلغى ' + gone.length + ' حجز' : ''), { before: pick(was), after: pick(x) });
+  return { from, gone, moved: ks.includes('tm') && !gone.length ? ahead : [], was };
+}) : null;
+R.delSlot = id => R.can('classes') ? N.tx(s => {
+  const x = s.sched.find(y => y.id === id); if (!x || x.off) return null;
+  const from = R.slotFrom(x), gone = s.bks.filter(y => y.sl === id && y.d >= from && ['in', 'wait'].includes(y.st));
+  dropBks(s, gone); x.off = true; x.t = N.addD(from, -1);
+  A(s, 'class.del', 'class', id, slotName(x) + ' · ' + R.uname(x.coach) + ' · من ' + N.fd(from) + (gone.length ? ' · اتلغى ' + gone.length + ' حجز' : ''));
+  return { from, gone, moved: [], was: Object.assign({}, x) };
+}) : null;
+R.saveType = (id, d) => R.canTypes() ? N.tx(s => {
+  let x = id && s.classes.find(y => y.id === id);
+  if (!x) { x = Object.assign({ id: N.uid('k') }, d); s.classes.push(x); A(s, 'classtype.add', 'classtype', x.id, x.ar); return x; }
+  const ks = Object.keys(d).filter(k => d[k] !== x[k]); if (!ks.length) return x;
+  const pick = o => Object.fromEntries(ks.map(k => [k, o[k]])), was = pick(x);
+  Object.assign(x, d); A(s, 'classtype.edit', 'classtype', x.id, x.ar, { before: was, after: pick(x) }); return x;
+}) : null;
+R.delType = id => R.canTypes() && !R.slotsNow().some(y => y.c === id) ? N.tx(s => { const x = s.classes.find(y => y.id === id); x.off = true; A(s, 'classtype.del', 'classtype', id, x.ar); return x; }) : null;
 
 /* PT */
 R.ptPacks = m => R.subsOf(m).filter(x => x.k === 'pt' && x.st === 'ok');
@@ -590,10 +648,11 @@ R.editMember = (m, patch, what) => N.tx(s => {
   const before = {}; Object.keys(patch).forEach(k => before[k] = x[k]);
   Object.assign(x, patch);
   const keys = Object.keys(patch).filter(k => !['photo', 'waiver'].includes(k));
-  A(s, what || 'member.edit', 'member', x.id, x.name + (keys.length ? ' · ' + keys.join(', ') : ''), keys.length ? { before: Object.fromEntries(keys.map(k => [k, before[k]])) } : null);
+  const cut = v => typeof v === 'string' ? v.slice(0, 200) : v === undefined ? null : v, pickOf = o => Object.fromEntries(keys.map(k => [k, cut(o[k])]));
+  A(s, what || 'member.edit', 'member', x.id, x.name, keys.length ? { before: pickOf(before), after: pickOf(x) } : null);
   return x;
 });
-R.note = (m, t) => N.tx(s => { const x = s.members.find(y => y.id === m.id); x.notes = x.notes || []; x.notes.push({ at: N.now(), u: N.me.id, t }); A(s, 'member.note', 'member', x.id, x.name); });
+R.note = (m, t) => N.tx(s => { const x = s.members.find(y => y.id === m.id); x.notes = x.notes || []; x.notes.push({ at: N.now(), u: N.me.id, t }); A(s, 'member.note', 'member', x.id, x.name + ' · ' + String(t).slice(0, 120)); });
 R.dupes = (phone, nid, exceptId) => {
   const ph = N.normPhone(phone);
   return S().members.filter(m => m.id !== exceptId && ((ph && ph.length >= 10 && (m.ph === ph || m.ph2 === ph)) || (nid && m.nid && m.nid === nid)));
@@ -663,21 +722,13 @@ R.alerts = (b = N.branchId) => {
     if (['active', 'expiring'].includes(st.k) && !m.waiver) noWaiver.push(m);
   }
   const reqs = s.reqs.filter(r => r.st === 'new');
-  const follow = s.leads.filter(l => !['won', 'lost'].includes(l.st) && l.nx && l.nx <= dk && (!b || l.b === b));
-  const low = s.prods.filter(p => p.on && p.qty <= p.min);
-  const down = s.eq.filter(e => e.st !== 'ok' && (!b || e.b === b));
-  const lockLate = s.lockers.filter(l => l.st === 'used' && l.until && l.until < dk && (!b || l.b === b));
   if (reqs.length) out.push({ k: 'reqs', tone: 'ac', n: reqs.length, t: 'طلبات من الأبلكيشن', go: '#/requests' });
   if (exp3.length) out.push({ k: 'exp', tone: 'warn', n: exp3.length, t: 'اشتراكات بتخلص خلال 3 أيام', go: '#/members?f=expiring', list: exp3 });
   if (debts.length) out.push({ k: 'debt', tone: 'bad', n: debts.length, t: 'فلوس متأخرة', go: '#/money/debts', list: debts });
   if (expired.length) out.push({ k: 'expired', tone: 'bad', n: expired.length, t: 'خلصوا الأسبوع ده ومجدّدوش', go: '#/members?f=expired', list: expired });
-  if (follow.length) out.push({ k: 'leads', tone: 'ac', n: follow.length, t: 'متابعات عملاء محتملين النهارده', go: '#/leads' });
   if (bday.length) out.push({ k: 'bday', tone: 'ok', n: bday.length, t: 'أعياد ميلاد النهارده', go: '#/messages', list: bday });
   if (frozenEnd.length) out.push({ k: 'frz', tone: 'vio', n: frozenEnd.length, t: 'تجميد بيخلص قريب', go: '#/members?f=frozen', list: frozenEnd });
   if (away.length) out.push({ k: 'away', tone: 'warn', n: away.length, t: 'بقالهم أسبوعين مجوش', go: '#/members?f=away', list: away });
-  if (lockLate.length) out.push({ k: 'lock', tone: 'warn', n: lockLate.length, t: 'لوكرات إيجارها خلص', go: '#/lockers' });
-  if (low.length) out.push({ k: 'stock', tone: 'warn', n: low.length, t: 'منتجات قربت تخلص', go: '#/shop' });
-  if (down.length) out.push({ k: 'eq', tone: 'bad', n: down.length, t: 'أجهزة عطلانة أو في الصيانة', go: '#/equipment' });
   if (noWaiver.length && rules.waiver) out.push({ k: 'waiver', tone: 'warn', n: noWaiver.length, t: 'مامضوش إقرار السلامة', go: '#/members?f=waiver', list: noWaiver });
   return out;
 };

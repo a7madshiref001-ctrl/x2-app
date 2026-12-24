@@ -73,7 +73,7 @@ N.seed = async (onProg = () => { }) => {
     { id: 'y1', ar: 'سنة', en: 'Annual', k: 'time', days: 365, price: 7800, fz: 60, fzn: 4, guests: 12, cls: true, color: '#141413', desc: 'تجميد 60 يوم + 12 ضيف' },
     { id: 'off', ar: 'صباحي', en: 'Morning', k: 'time', days: 30, price: 600, win: [420, 840], fz: 0, fzn: 0, cls: false, color: '#C08A00', desc: 'من 7 الصبح لـ 2 الضهر' },
     { id: 'stu', ar: 'طلبة', en: 'Student', k: 'time', days: 30, price: 650, fz: 7, fzn: 1, cls: true, tag: 'student', color: '#3F6E6E', desc: 'بالكارنيه' },
-    { id: 'vip', ar: 'VIP شهر', en: 'VIP', k: 'time', days: 30, price: 1500, fz: 7, fzn: 1, guests: 4, cls: true, color: '#8A6A3B', desc: 'لوكر + فوطة + الكلاسات' },
+    { id: 'vip', ar: 'VIP شهر', en: 'VIP', k: 'time', days: 30, price: 1500, fz: 7, fzn: 1, guests: 4, cls: true, color: '#8A6A3B', desc: 'فوطة + الكلاسات + 4 ضيوف' },
     { id: 'day', ar: 'يوم واحد', en: 'Day pass', k: 'pass', days: 1, n: 1, price: 100, cls: false, color: '#7E7A70', desc: 'دخلة واحدة' },
     { id: 'c10', ar: '10 كلاسات', en: 'Class pack', k: 'cls', days: 45, n: 10, price: 700, color: '#A3201B', desc: 'أي كلاس في دورك' },
     { id: 'pt8', ar: 'برايفت 8', en: 'PT × 8', k: 'pt', days: 45, n: 8, price: 1800, color: '#141413', desc: '8 حصص مع كابتن' },
@@ -113,28 +113,6 @@ N.seed = async (onProg = () => { }) => {
   slot('k6', [0, 4], 660, 'c6', 14, 'f', 'الاستوديو');
   slot('k5', [0, 2], 1170, 'c7', 14, 'f');
   slot('k9', [5], 900, 'c6', 14, 'f', 'الاستوديو');
-
-  /* ---- products ---- */
-  const PR = [['whey', 'واي بروتين', 'Whey protein', 'مكملات', 3600, 2900, 6, 3], ['crea', 'كرياتين', 'Creatine', 'مكملات', 1450, 1100, 4, 2], ['pre', 'بري وورك أوت', 'Pre-workout', 'مكملات', 1250, 950, 2, 3], ['water', 'مياه', 'Water', 'مشروبات', 15, 8, 46, 24], ['bar', 'بروتين بار', 'Protein bar', 'سناكس', 85, 55, 17, 12], ['shaker', 'شيكر', 'Shaker', 'إكسسوارات', 250, 120, 9, 4], ['towel', 'فوطة', 'Towel', 'إكسسوارات', 300, 160, 14, 5], ['gloves', 'جوانتي', 'Gloves', 'إكسسوارات', 450, 260, 5, 3], ['belt', 'حزام ظهر', 'Lifting belt', 'إكسسوارات', 900, 560, 1, 2]];
-  S.prods = PR.map(([id, n, en, cat, price, cost, qty, min], i) => ({ id, n, en, cat, price, cost, qty, min, img: 'shop/' + (i + 1) + '.webp', on: true }));
-
-  /* ---- equipment ---- */
-  const EQ = [['تريدميل', 'Treadmill', 'كارديو', 1, 8], ['ركّ سكوات', 'Squat rack', 'أوزان حرة', 2, 6], ['كابل كروس أوفر', 'Cable crossover', 'أجهزة', 3, 2], ['رف دمبلز', 'Dumbbell rack', 'أوزان حرة', 4, 3], ['بنش متغيّر', 'Adjustable bench', 'أوزان حرة', 5, 10], ['ليج برس', 'Leg press', 'أجهزة', 6, 2], ['روينج', 'Rower', 'كارديو', 7, 6], ['عجلة سبينينج', 'Spin bike', 'كارديو', 8, 20], ['سميث ماشين', 'Smith machine', 'أجهزة', 9, 2]];
-  EQ.forEach(([n, en, cat, img, cnt]) => ['m', 'f'].forEach(fl => {
-    const c = fl === 'm' ? cnt : Math.max(1, Math.round(cnt * (img === 8 ? .5 : img === 2 || img === 9 ? .34 : .6)));
-    for (let i = 1; i <= c; i++) S.eq.push({ id: 'e' + (S.eq.length + 1), n: n + ' ' + i + (fl === 'f' ? ' · سيدات' : ''), base: n, en, cat, img: 'eq/' + img + '.webp', st: 'ok', b: 'b1', fl, bought: N.addD(TODAY, -ri(200, 1100)), last: N.addD(TODAY, -ri(5, 80)), next: N.addD(TODAY, ri(-3, 70)) });
-  }));
-  const tm2 = S.eq.find(e => e.base === 'تريدميل' && e.fl === 'm' && e.n.endsWith(' 3'));
-  tm2.st = 'svc'; S.maint.push({ id: 'mt1', eq: tm2.id, at: NOW - 2 * N.DAY, k: 'issue', d: 'السير بيقف لوحده بعد 10 دقايق', by: 'u3' }, { id: 'mt2', eq: tm2.id, at: NOW - N.DAY, k: 'svc', d: 'الفني خده يغيّر الموتور، راجع خلال 3 أيام', by: 'u2', cost: 1800 });
-  const cab = S.eq.find(e => e.base === 'كابل كروس أوفر' && e.fl === 'f');
-  cab.st = 'down'; S.maint.push({ id: 'mt3', eq: cab.id, at: NOW - 5 * H, k: 'issue', d: 'السلك اليمين مقطوع، اتقفل لحد التغيير', by: 'u4' });
-  S.maint.push({ id: 'mt4', eq: S.eq[12].id, at: NOW - 12 * N.DAY, k: 'fix', d: 'تزييت وشد مسامير', by: 'u2', cost: 250 });
-
-  /* ---- lockers ---- */
-  for (let i = 1; i <= 60; i++) S.lockers.push({ id: 'lm' + i, no: i, z: 'm', b: 'b1', st: 'free' });
-  for (let i = 1; i <= 45; i++) S.lockers.push({ id: 'lf' + i, no: i, z: 'f', b: 'b1', st: 'free' });
-  S.lockers.find(l => l.id === 'lm17').st = 'broken';
-  S.lockers.find(l => l.id === 'lf8').st = 'broken';
 
   /* ---- message templates ---- */
   S.tpls = [
@@ -324,23 +302,6 @@ N.seed = async (onProg = () => { }) => {
     S.ins.push({ id: 'iw' + k, m: m.id, t: m.joined + 2 * MIN, b: 'b1', fl: m.g, by: inv.by, s: sub.id, o: m.joined + 90 * MIN < NOW ? m.joined + 90 * MIN : undefined });
   }
 
-  /* ---- shop sales ---- */
-  for (let d = 60; d >= 0; d--) {
-    const dk = N.addD(TODAY, -d);
-    const n = ri(4, 12);
-    for (let k = 0; k < n; k++) {
-      const ts = at(dk, ri(420, 1380)); if (ts > NOW) continue;
-      const pr = wpick([['water', 50], ['bar', 26], ['shaker', 3], ['towel', 4], ['whey', 2.4], ['crea', 2], ['pre', 1.6], ['gloves', 2], ['belt', .6]]);
-      const P = S.prods.find(x => x.id === pr); const q = pr === 'water' ? ri(1, 2) : 1;
-      const mem = r() < .55 ? pick(S.members.slice(0, 200)) : null;
-      const inv = mkInv(mem, dk, [{ k: 'prod', ref: P.id, d: P.n, q, p: P.price, t: P.price * q }], ts, { name: mem ? null : 'عميل' });
-      if (!mem) inv.b = 'b1';
-      payInv(inv, inv.tot, ts, r() < .8 ? 'cash' : 'insta');
-      S.stock.push({ id: N.uid('k'), p: P.id, at: ts, q: -q, k: 'sale', ref: inv.id, by: inv.by });
-    }
-  }
-  S.prods.forEach(P => S.stock.push({ id: N.uid('k'), p: P.id, at: NOW - 61 * N.DAY, q: P.qty + Math.abs(N.sum(S.stock.filter(x => x.p === P.id), x => x.q)), k: 'buy', by: 'u2', cost: P.cost }));
-
   /* ---- PT packages + sessions ---- */
   onProg(.8, 'بنجدول البرايفت والكلاسات');
   const ptCand = actives().slice(10, 90).filter(() => r() < .3).slice(0, 18);
@@ -401,14 +362,6 @@ N.seed = async (onProg = () => { }) => {
   const cxDay = N.addD(TODAY, -4); const cxSl = S.sched.find(x => x.dw === N.wd(cxDay) && x.c === 'k8');
   if (cxSl) { S.cxl.push({ id: 'x1', sl: cxSl.id, d: cxDay, why: 'الكابتن تعبان', by: 'u2', at: at(cxDay, 300) }); S.bks.filter(x => x.sl === cxSl.id && x.d === cxDay).forEach(x => { x.st = 'cxl'; x.byGym = 1; }); }
 
-  /* ---- lockers in use ---- */
-  const lockM = actives().filter(() => r() < .28);
-  for (const m of lockM) {
-    const lk = S.lockers.find(l => l.st === 'free' && l.z === m.g);
-    if (!lk) continue;
-    lk.st = 'used'; lk.m = m.id; lk.at = NOW - ri(3, 40) * N.DAY; lk.until = N.addD(TODAY, ri(-6, 28));
-  }
-
   /* ---- expenses (6 months) ---- */
   for (let mo = 5; mo >= 0; mo--) {
     const d0 = new Date(); d0.setDate(1); d0.setMonth(d0.getMonth() - mo); const first = N.dk(d0.getTime());
@@ -417,26 +370,11 @@ N.seed = async (onProg = () => { }) => {
     E(27, 'salary', 82000, 'b1', 'bank', 'مرتبات');
     E(9, 'power', ri(9000, 12500), 'b1', 'card', 'كهربا ومياه');
     E(4, 'clean', ri(1800, 2600), 'b1', 'cash', 'منظفات ومناديل'); E(15, 'ads', 4500, 'b1', 'card', 'إعلانات إنستجرام');
-    E(18, 'stock', ri(2400, 6000), 'b1', 'cash', 'مياه وبروتين بار');
-    if (mo % 2 === 0) E(21, 'maint', ri(900, 3200), 'b1', 'cash', 'صيانة أجهزة');
+    E(18, 'supply', ri(900, 2400), 'b1', 'cash', 'ورق وأكواب ومستلزمات الاستقبال');
   }
   // drawer moves
   const openSh = S.shifts.filter(h => !h.c);
   openSh.forEach(h => S.moves.push({ id: N.uid('c'), sh: h.id, k: 'out', a: 120, why: 'بنزين للمندوب', at: Math.max(h.o + 50 * MIN, NOW - 60 * MIN), by: h.u, b: h.b }));
-
-  /* ---- leads ---- */
-  const LST = [['new', 9], ['contact', 8], ['trial', 6], ['tried', 5], ['won', 4], ['lost', 3]];
-  for (let k = 0; k < 35; k++) {
-    const g = r() < .62 ? 'm' : 'f'; const ago = ri(0, 25);
-    const st = wpick(LST);
-    const L = { id: 'ld' + k, n: (g === 'm' ? pick(MALE) : pick(FEMALE)) + ' ' + pick(LAST), ph: '01' + pick(['0', '1', '2', '5']) + String(ri(10000000, 99999999)), g, src: wpick([['instagram', 40], ['facebook', 20], ['walkin', 15], ['friend', 15], ['tiktok', 10]]), int: pick(['m1', 'm3', 'pt8', 'm1', 's12', 'y1']), st, at: NOW - ago * N.DAY - ri(0, 600) * MIN, by: pick(['u3', 'u4']), b: 'b1', notes: [] };
-    if (!['won', 'lost'].includes(st)) L.nx = N.addD(TODAY, ri(-2, 4));
-    if (st === 'trial') L.trial = N.addD(TODAY, ri(0, 3));
-    if (st === 'lost') L.why = pick(['السعر عالي', 'بعيد عن البيت', 'اشترك في جيم تاني']);
-    if (ago < 2) L.notes.push({ at: L.at, u: L.by, t: pick(['سأل على السعر في الماسدج', 'عايز يجرب يوم الأول', 'سألت على دور السيدات']) });
-    S.leads.push(L);
-  }
-  S.leads.slice(0, 4).forEach(l => { l.nx = TODAY; if (l.st === 'won' || l.st === 'lost') l.st = 'contact'; });
 
   /* ---- portal requests, tasks, advances, staff attendance ---- */
   const act = actives();
@@ -474,8 +412,8 @@ N.seed = async (onProg = () => { }) => {
   S.invs = invQ;
   S.meta.seq.mem = 1000 + S.members.length;
   // a voided invoice + a refund for the trail
-  const vInv = invQ.filter(v => v.lines[0].k === 'prod' && v.at > NOW - 5 * N.DAY)[0];
-  if (vInv) { vInv.st = 'void'; vInv.vd = { at: vInv.at + 3 * MIN, by: vInv.by, why: 'اتسجلت مرتين', ok: 'u2' }; const pp = S.pays.find(p => p.inv === vInv.id); if (pp) S.pays.push({ id: N.uid('p'), inv: vInv.id, at: vInv.at + 3 * MIN, a: -pp.a, mt: 'cash', by: vInv.by, sh: pp.sh, b: vInv.b, kind: 'refund', why: 'إلغاء فاتورة', ok: 'u2' }); }
+  const vInv = invQ.filter(v => v.lines[0].k === 'day' && v.at > NOW - 5 * N.DAY)[0];
+  if (vInv) { vInv.st = 'void'; S.subs.filter(x => x.inv === vInv.id).forEach(x => { x.st = 'cxl'; x.cx = { at: vInv.at + 3 * MIN, why: 'فاتورة ملغية' }; }); vInv.vd = { at: vInv.at + 3 * MIN, by: vInv.by, why: 'اتسجلت مرتين', ok: 'u2' }; const pp = S.pays.find(p => p.inv === vInv.id); if (pp) S.pays.push({ id: N.uid('p'), inv: vInv.id, at: vInv.at + 3 * MIN, a: -pp.a, mt: 'cash', by: vInv.by, sh: pp.sh, b: vInv.b, kind: 'refund', why: 'إلغاء فاتورة', ok: 'u2' }); }
   const cxSub = S.subs.find(x => x.k === 'time' && x.s > N.addD(TODAY, -20) && x.s < N.addD(TODAY, -10) && x.p === 'm1');
   if (cxSub) { cxSub.st = 'cxl'; cxSub.cx = { at: N.parse(N.addD(cxSub.s, 2)) + 12 * H, why: 'اتنقل من المنطقة', by: 'u3', ok: 'u2' }; const ci = S.invs.find(v => v.id === cxSub.inv); S.pays.push({ id: N.uid('p'), inv: ci.id, at: cxSub.cx.at, a: -700, mt: 'cash', by: 'u3', sh: (shiftAt('b1', cxSub.cx.at) || {}).id || null, b: 'b1', kind: 'refund', why: 'اتنقل من المنطقة', ok: 'u2' }); }
 
@@ -523,13 +461,10 @@ N.seed = async (onProg = () => { }) => {
 
 /* Start clean: keep setup, drop every transaction */
 N.cleanState = (S0) => {
-  const keep = ['gym', 'branches', 'users', 'perms', 'plans', 'promos', 'classes', 'sched', 'prods', 'eq', 'tpls', 'settings', 'exlib', 'ptpl'];
+  const keep = ['gym', 'branches', 'users', 'perms', 'plans', 'promos', 'classes', 'sched', 'tpls', 'settings', 'exlib', 'ptpl'];
   const S = { v: 1, meta: { created: N.now(), seq: { mem: 1000, inv: 0 }, gk: S0.meta.gk, maxTs: N.now() } };
   keep.forEach(k => S[k] = JSON.parse(JSON.stringify(S0[k])));
-  ['members', 'subs', 'ins', 'invs', 'pays', 'exps', 'shifts', 'moves', 'bks', 'cxl', 'pt', 'meas', 'progs', 'leads', 'stock', 'maint', 'sent', 'reqs', 'tasks', 'att', 'adv', 'audit', 'logins', 'wlogs'].forEach(k => S[k] = []);
-  S.lockers = S0.lockers.map(l => ({ id: l.id, no: l.no, z: l.z, b: l.b, st: l.st === 'broken' ? 'broken' : 'free' }));
-  S.prods.forEach(p => { p.qty = 0; });
-  S.eq.forEach(e => { e.st = 'ok'; });
+  ['members', 'subs', 'ins', 'invs', 'pays', 'exps', 'shifts', 'moves', 'bks', 'cxl', 'pt', 'meas', 'progs', 'leads', 'prods', 'stock', 'lockers', 'eq', 'maint', 'sent', 'reqs', 'tasks', 'att', 'adv', 'audit', 'logins', 'wlogs'].forEach(k => S[k] = []);
   S.promos.forEach(p => p.used = 0);
   return S;
 };

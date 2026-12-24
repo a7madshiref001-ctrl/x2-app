@@ -1,4 +1,4 @@
-/* X2 ops — classes, PT, coach day, leads, app requests, messages, lockers, equipment */
+/* X2 ops — classes, PT, coach day, app requests, messages */
 (() => {
 'use strict';
 const N = window.N, R = N.R, ST = N.store, h = N.h, ic = N.icon;
@@ -8,6 +8,107 @@ const memberPicker = (host, onPick, filter = () => true) => {
   const i = host.querySelector('input'), r = host.querySelector('[data-r]');
   i.oninput = () => { const l = R.search(i.value, 6).filter(filter); r.hidden = !l.length; N.set(r, l.map(m => h`<div class="li click" data-id="${m.id}">${N.av(m, 's')}<div class="grow"><div class="t1">${m.name}</div><div class="t2">#${m.no} · ${R.status(m).ar}</div></div>${ic('plus', 's')}</div>`)); };
   r.onclick = e => { const x = e.target.closest('[data-id]'); if (x) { onPick(R.mem(x.dataset.id)); i.value = ''; r.hidden = true; } };
+};
+
+/* ---------- editing the weekly schedule ---------- */
+/* who has to be told after a change: one ready WhatsApp message each */
+const tellSheet = (r, cls) => {
+  const L = [...r.gone.map(y => ({ y, gone: true })), ...r.moved.map(y => ({ y }))]; if (!L.length) return;
+  const now = r.now, sh = N.sheet({ title: 'Tell members', ar: r.gone.length ? N.ppl(L.length) + ' حجزهم اتلغى ورجعلهم' : N.ppl(L.length) + ' حجزهم زي ما هو والساعة اتغيّرت', icon: 'wa' });
+  const text = o => { const m = R.mem(o.y.m), d = N.WD[N.wd(o.y.d)] + ' ' + N.fd(o.y.d); return 'أهلاً يا ' + m.name.split(' ')[0] + '، كلاس ' + cls.ar + ' يوم ' + d + (o.gone ? ' الساعة ' + N.fmin(r.was.tm) + ' اتلغى والحجز رجعلك. تقدر تحجز ميعاد تاني من الأبلكيشن أو الاستقبال.' : ' بقى الساعة ' + N.fmin(now.tm) + ' بدل ' + N.fmin(r.was.tm) + '. حجزك زي ما هو.'); };
+  sh.set(h`<div class="card"><div class="list">${L.map((o, i) => { const m = R.mem(o.y.m); return m ? h`<div class="li">${N.av(m, 's')}<div class="grow"><div class="t1">${m.name}</div><div class="t2">${N.WD[N.wd(o.y.d)]} ${N.fd(o.y.d)}${o.y.st === 'wait' ? ' · كان في الانتظار' : ''}</div></div><button class="btn sm pri" data-w="${i}">${ic('wa', 's')} ابعت</button></div>` : ''; })}</div></div>`, h`<span class="sp"></span><button class="btn" data-x2>تمام</button>`);
+  sh.foot.querySelector('[data-x2]').onclick = () => sh.close();
+  sh.body.onclick = e => { const b = e.target.closest('[data-w]'); if (!b) return; const o = L[+b.dataset.w]; N.sendWa(R.mem(o.y.m), text(o), 'class'); b.outerHTML = String(N.pill('ok', 'اتفتحت')); };
+};
+const hhmm = t => String(Math.floor(t / 60) % 24).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
+const WEEK = [6, 0, 1, 2, 3, 4, 5];
+const slotEdit = (sl, done) => {
+  if (!R.can('classes')) return N.toast('مش ضمن صلاحياتك', 'warn');
+  const types = R.classTypes(); if (!types.length) return N.toast('ضيف نوع كلاس الأول', 'warn');
+  const n = !sl, b = N.branchId || 'b1';
+  const d = sl ? { c: sl.c, dws: [sl.dw], tm: sl.tm, dur: sl.dur, coach: sl.coach, cap: sl.cap, fl: sl.fl || sl.g, spot: String(sl.room || '').split(' · ')[1] || '' } : { c: types[0].id, dws: [], tm: 1080, dur: types[0].dur, coach: '', cap: 15, fl: 'm', spot: '' };
+  if (sl && !types.some(c => c.id === sl.c)) types.unshift(R.cls(sl.c));
+  const sh = N.sheet({ title: n ? 'New class' : 'Edit class', ar: n ? 'كلاس جديد في الجدول' : R.cls(sl.c).ar + ' · ' + N.WD[sl.dw] + ' ' + N.fmin(sl.tm), icon: 'zap' });
+  const spots = () => [...new Set(R.slotsNow().filter(x => x.fl === d.fl).map(x => String(x.room || '').split(' · ')[1]).filter(Boolean))];
+  const read = () => { const f = sh.body.querySelector('form'); if (!f) return; const t = f.tm.value.split(':'); d.c = f.c.value; d.tm = t.length === 2 ? +t[0] * 60 + +t[1] : NaN; d.dur = Math.round(+N.latin(f.dur.value)); d.cap = Math.round(+N.latin(f.cap.value)); d.coach = f.coach.value; d.spot = f.spot.value.trim().slice(0, 40); };
+  const row = dw => ({ c: d.c, dw, tm: d.tm, dur: d.dur, coach: d.coach, cap: d.cap, fl: d.fl, room: R.floor(d.fl).ar + (d.spot ? ' · ' + d.spot : ''), b: sl ? sl.b : b });
+  const effect = () => {
+    if (n || !(d.tm >= 0)) return [];
+    const x = row(d.dws[0]), from = R.slotFrom(sl, x), L = R.slotAhead(sl.id, from), out = [];
+    if (L.length && (x.c !== sl.c || x.dw !== sl.dw || x.fl !== sl.fl)) out.push(N.ppl(L.length) + ' حاجزين جاي: حجزهم هيتلغى ويرجعلهم، وهتلاقي رسالة جاهزة لكل واحد');
+    else if (L.length && x.tm !== sl.tm) out.push(N.ppl(L.length) + ' حاجزين جاي: حجزهم هيفضل على الساعة الجديدة، وهتلاقي رسالة جاهزة لكل واحد');
+    if (x.cap < sl.cap && L.length) { const c = {}; L.filter(y => y.st === 'in').forEach(y => c[y.d] = (c[y.d] || 0) + 1); if (Object.values(c).some(v => v > x.cap)) out.push('فيه يوم حاجز فيه أكتر من ' + x.cap + '. الحاجزين هيفضلوا، ومحدش جديد هيحجز'); }
+    return out;
+  };
+  const notes = () => { read(); const w = d.tm >= 0 && d.dur > 0 && d.coach ? [...new Set(d.dws.flatMap(dw => R.slotWarn(row(dw), sl && sl.id)))] : [], ef = effect(); N.set(sh.body.querySelector('[data-notes]'), h`${w.map(x => h`<div class="banner warn">${ic('alert')}<span>${x}</span></div>`)}${ef.map(x => h`<div class="banner ac">${ic('info')}<span>${x}</span></div>`)}`); return w; };
+  const draw = () => {
+    const cs = S().users.filter(u => u.role === 'coach' && u.on && (!u.b || u.b === b) && (R.myFl(u) === d.fl || u.id === d.coach && sl && u.id === sl.coach && d.fl === sl.fl));
+    if (!cs.some(u => u.id === d.coach)) d.coach = '';
+    sh.set(h`<form class="fgrid"><div class="field full"><label>Class <small>الكلاس</small></label><select class="inp" name="c">${types.map(c => h`<option value="${c.id}" ${c.id === d.c ? N.raw('selected') : ''}>${c.ar} · ${c.en}</option>`)}</select></div>
+      <div class="field full"><label>Floor <small>الدور</small></label><div class="chips">${R.floors(b).map(x => h`<button type="button" class="chip ${x.id === d.fl ? 'on' : ''}" data-fl="${x.id}">${x.ar}</button>`)}</div></div>
+      <div class="field full"><label>${n ? 'Days' : 'Day'} <small>${n ? 'اختار يوم أو أكتر' : 'اليوم'}</small></label><div class="chips">${WEEK.map(w => h`<button type="button" class="chip ${d.dws.includes(w) ? 'on' : ''}" data-dw="${w}">${N.WD[w]}</button>`)}</div></div>
+      <div class="field"><label>Time <small>الساعة</small></label><input class="inp num" type="time" name="tm" value="${d.tm >= 0 ? hhmm(d.tm) : ''}"></div><div class="field"><label>Minutes <small>المدة بالدقايق</small></label><input class="inp num" name="dur" inputmode="numeric" value="${d.dur || ''}"></div>
+      <div class="field"><label>Coach <small>الكابتن</small></label><select class="inp" name="coach"><option value="">اختار</option>${cs.map(u => h`<option value="${u.id}" ${u.id === d.coach ? N.raw('selected') : ''}>${R.uname(u.id)}</option>`)}</select></div><div class="field"><label>Places <small>كام واحد يحجز</small></label><input class="inp num" name="cap" inputmode="numeric" value="${d.cap || ''}"></div>
+      <div class="field full"><label>Place <small>المكان جوه الدور (اختياري)</small></label><input class="inp" name="spot" list="spots" value="${d.spot}" autocomplete="off"><datalist id="spots">${spots().map(x => h`<option value="${x}"></option>`)}</datalist></div></form><div data-notes style="margin-top:14px"></div>
+      <p class="small mut" style="margin:12px 0 0">${n ? 'بينزل كل أسبوع في الجدول وفي أبلكيشن الأعضاء.' : 'التعديل بيمشي على كل الأسابيع الجاية. اللي فات بيفضل زي ما كان.'}</p>`,
+      h`${n ? '' : h`<button class="btn line-bad" data-del>${ic('trash', 's')} شيله من الجدول</button>`}<span class="sp"></span><button class="btn pri" data-go>${ic('check')} حفظ</button>`);
+    notes();
+    sh.foot.querySelector('[data-go]').onclick = save;
+    const del = sh.foot.querySelector('[data-del]'); if (del) del.onclick = remove;
+  };
+  sh.body.onclick = e => {
+    const f = e.target.closest('[data-fl]'); if (f) { read(); if (d.fl !== f.dataset.fl) { d.fl = f.dataset.fl; d.spot = ''; } draw(); return; }
+    const w = e.target.closest('[data-dw]'); if (w) { read(); const v = +w.dataset.dw; d.dws = n ? (d.dws.includes(v) ? d.dws.filter(x => x !== v) : [...d.dws, v]) : [v]; draw(); }
+  };
+  sh.body.onchange = e => { if (e.target.name === 'c') { const was = R.cls(d.c); read(); if (was && d.dur === was.dur) d.dur = R.cls(d.c).dur; draw(); } else notes(); };
+  sh.body.onsubmit = e => { e.preventDefault(); save(); };
+  let busy = false;
+  const save = async () => {
+    if (busy) return; const w = notes();
+    if (!d.dws.length) return N.toast('اختار اليوم', 'bad');
+    if (!(d.tm >= 0)) return N.toast('اكتب الساعة', 'bad');
+    if (!(d.dur >= 10 && d.dur <= 240)) return N.toast('المدة من 10 لـ 240 دقيقة', 'bad');
+    if (!d.coach) return N.toast('اختار الكابتن', 'bad');
+    if (!(d.cap >= 1 && d.cap <= 200)) return N.toast('اكتب كام واحد يحجز', 'bad');
+    const ef = effect();
+    busy = true; const go = !(w.length || ef.length) || await N.confirm({ title: 'Save class', icon: 'alert', text: [...w, ...ef].join('. ') + '. أحفظ؟', ok: 'احفظ', no: 'رجوع' }); busy = false; if (!go) return;
+    let r = null;
+    if (n) { const { dw, ...x } = row(0); R.addSlots(x, d.dws); N.toast(d.dws.length > 1 ? 'الكلاسات نزلت في الجدول' : 'الكلاس نزل في الجدول', 'ok'); }
+    else { const x = row(d.dws[0]); r = R.editSlot(sl.id, x); if (!r) return N.toast('الكلاس ده اتغيّر من جهاز تاني. افتحه من الجدول تاني', 'bad'); r.now = x; N.toast(r.from ? 'اتعدّل من ' + N.fd(r.from) : 'مفيش حاجة اتغيّرت', 'ok'); }
+    sh.close(); done && done(); N.render(); if (r) setTimeout(() => tellSheet(r, R.cls(r.was ? r.was.c : sl.c)), 450);
+  };
+  const remove = async () => {
+    const L = R.slotAhead(sl.id, R.slotFrom(sl));
+    if (!(await N.confirm({ title: 'Remove class', icon: 'trash', tone: 'bad', text: R.cls(sl.c).ar + ' ' + N.WD[sl.dw] + ' ' + N.fmin(sl.tm) + ' هيتشال من كل الأسابيع الجاية.' + (L.length ? ' ' + N.ppl(L.length) + ' حاجزين، حجزهم هيتلغى ويرجعلهم.' : '') + ' اللي فات بيفضل محفوظ.', ok: 'شيله' }))) return;
+    const r = R.delSlot(sl.id); if (!r) return N.toast('الكلاس ده اتغيّر من جهاز تاني. افتحه من الجدول تاني', 'bad');
+    sh.close(); done && done(); N.toast('اتشال من الجدول', 'ok'); N.render(); setTimeout(() => tellSheet(r, R.cls(r.was.c)), 450);
+  };
+  draw();
+};
+const IMGS = [1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap(i => ['cls/' + i + '.webp', 'cls/b' + i + '.webp']);
+const typeEdit = c => {
+  if (!R.canTypes()) return;
+  const d = Object.assign({ ar: '', en: '', color: '#E10606', dur: 60, img: IMGS[0] }, c || {});
+  const sh = N.sheet({ title: c ? 'Edit class type' : 'New class type', ar: c ? c.ar : 'نوع كلاس جديد', icon: 'zap' });
+  sh.set(h`<form class="fgrid"><div class="field"><label>Arabic name <small>الاسم</small></label><input class="inp" name="ar" value="${d.ar}" maxlength="40"></div><div class="field"><label>English name</label><input class="inp" name="en" value="${d.en}" maxlength="40" dir="ltr"></div>
+    <div class="field"><label>Minutes <small>المدة بالدقايق</small></label><input class="inp num" name="dur" inputmode="numeric" value="${d.dur}"></div><div class="field"><label>Color <small>اللون</small></label><input class="inp" type="color" name="color" value="${d.color}"></div>
+    <div class="field full"><label>Photo <small>الصورة</small></label><div class="imgs">${IMGS.map(i => h`<button type="button" class="${i === d.img ? 'on' : ''}" data-img="${i}"><img src="assets/img/${i}" alt="" loading="lazy"></button>`)}</div></div></form>
+    <p class="small mut" style="margin:12px 0 0">المدة هنا للكلاسات الجديدة بس. الكلاسات اللي في الجدول بتتعدّل من الجدول.</p>`,
+    h`${c ? h`<button class="btn line-bad" data-del>${ic('trash', 's')} شيل النوع</button>` : ''}<span class="sp"></span><button class="btn pri" data-go>${ic('check')} حفظ</button>`);
+  sh.body.onclick = e => { const i = e.target.closest('[data-img]'); if (i) { d.img = i.dataset.img; N.$$('[data-img]', sh.body).forEach(x => x.classList.toggle('on', x === i)); } };
+  sh.body.onsubmit = e => e.preventDefault();
+  sh.foot.querySelector('[data-go]').onclick = () => {
+    const f = sh.body.querySelector('form'), x = { ar: f.ar.value.trim(), en: f.en.value.trim(), color: f.color.value, dur: Math.round(+N.latin(f.dur.value)), img: d.img };
+    if (!x.ar) return N.toast('اكتب اسم الكلاس', 'bad'); if (!x.en) x.en = x.ar;
+    if (!(x.dur >= 10 && x.dur <= 240)) return N.toast('المدة من 10 لـ 240 دقيقة', 'bad');
+    if (R.classTypes().some(y => y.id !== d.id && y.ar === x.ar)) return N.toast('فيه كلاس بنفس الاسم', 'bad');
+    R.saveType(c && c.id, x); sh.close(); N.toast('اتحفظ', 'ok'); N.render();
+  };
+  const del = sh.foot.querySelector('[data-del]'); if (del) del.onclick = async () => {
+    const k = R.slotsNow().filter(x => x.c === c.id).length; if (k) return N.toast('الكلاس ده لسه في الجدول ' + k + ' مرة في الأسبوع. شيله من الجدول الأول', 'warn');
+    if (!(await N.confirm({ title: 'Remove type', icon: 'trash', tone: 'bad', text: c.ar + ' مش هيظهر في الاختيارات تاني. الكلاسات القديمة بتفضل محفوظة.', ok: 'شيله' }))) return;
+    R.delType(c.id); sh.close(); N.toast('اتشال', 'ok'); N.render();
+  };
 };
 
 /* ---------- classes ---------- */
@@ -25,13 +126,14 @@ const slotSheet = (inst) => {
         ${b.st === 'wait' ? N.pill('warn', 'انتظار ' + (inst.wait.indexOf(b) + 1)) : b.st === 'came' ? N.pill('ok', 'حضر') : b.st === 'no' ? N.pill('bad', 'ماجاش') : b.st === 'late' ? N.pill('bad', 'لغى متأخر') : ''}
         ${b.st === 'in' && started && !inst.cx ? h`<button class="btn sm ok" data-came="${b.id}">حضر</button><button class="btn sm" data-no="${b.id}">ماجاش</button>` : ''}
         ${['in', 'wait'].includes(b.st) && !past ? h`<button class="btn ghost sm icon" data-cx="${b.id}" title="الغِ الحجز">${ic('x', 's')}</button>` : ''}</div>`; })}${!list.length ? N.empty('users', 'محدش حاجز لسه') : ''}</div></div>`,
-      h`${R.can('classes') && !past && !inst.cx ? h`<button class="btn line-bad" data-cancel>${ic('ban', 's')} الغِ الكلاس</button>` : ''}<span class="sp"></span><button class="btn" data-close2>تمام</button>`);
+      h`${R.can('classes') && !inst.sl.off ? h`<button class="btn pri" data-edit>${ic('edit', 's')} عدّل الكلاس</button>` : ''}${R.can('classes') && !past && !inst.cx ? h`<button class="btn line-bad" data-cancel>${ic('ban', 's')} الغِ يوم ${N.fd(inst.d)} بس</button>` : ''}<span class="sp"></span><button class="btn" data-close2>تمام</button>`);
     const pk = sh.body.querySelector('[data-pick]');
     if (pk) memberPicker(pk, m => { const err = R.canBook(m, inst); if (err) return N.toast(err, 'warn'); const b = R.book(m, inst); N.toast(b.st === 'wait' ? m.name + ' في الانتظار' : m.name + ' اتحجز', b.st === 'wait' ? 'warn' : 'ok'); draw(); });
     sh.foot.querySelector('[data-close2]').onclick = () => sh.close();
+    const eb = sh.foot.querySelector('[data-edit]'); if (eb) eb.onclick = () => { sh.close(); slotEdit(R.slot(inst.sl.id)); };
     const cb = sh.foot.querySelector('[data-cancel]');
     if (cb) cb.onclick = async () => {
-      const why = await N.ask({ title: 'Cancel class', text: inst.in.length + ' حاجزين هيتلغى حجزهم وهيترجعلهم', label: 'السبب', options: ['الكابتن تعبان', 'صيانة في الاستوديو', 'عدد قليل'] }); if (!why) return;
+      const why = await N.ask({ title: 'Cancel class', text: inst.in.length + ' حاجزين هيتلغى حجزهم وهيترجعلهم', label: 'السبب', options: ['الكابتن تعبان', 'مشكلة في الاستوديو', 'عدد قليل'] }); if (!why) return;
       const ap = await N.approve('classes', 'إلغاء ' + inst.cls.ar + ' ' + N.fd(inst.d)); if (!ap) return;
       const who = inst.all.filter(b => ['in', 'wait'].includes(b.st)).map(b => R.mem(b.m));
       R.cancelClass(inst, why);
@@ -59,14 +161,18 @@ N.views.classes = {
         ${sl.map(x => h`<button class="slot ${x.end < now ? 'past' : ''} ${x.start <= now && now < x.end ? 'now' : ''} ${x.cx ? 'cancel' : ''}" style="--c:${x.cls.color}" data-d="${dk}" data-s="${x.sl.id}"><span class="tm">${N.fmin(x.sl.tm)}</span><b>${x.cls.ar}</b><span class="small mut ell">${R.uname(x.sl.coach)}</span><span class="cap">${ic('users', 's')}<span class="num">${x.in.length}/${x.sl.cap}</span>${x.wait.length ? h`<span class="tag warn">+${x.wait.length}</span>` : ''}${x.sl.g === 'f' ? h`<span class="tag vio">سيدات</span>` : ''}</span></button>`)}${!sl.length ? h`<div class="mut small" style="padding:10px;text-align:center">مفيش</div>` : ''}</div>`; }));
       el.querySelector('#wl').textContent = N.fd(days[0]) + ' ← ' + N.fd(days[6]);
     };
-    N.set(el, h`${N.ph('Classes', 'جدول الكلاسات · فرع ' + R.branch(N.branchId).name, h`<button class="btn icon" data-w="-1">${ic('chev', 's flip')}</button><button class="btn" data-w="0">الأسبوع ده</button><button class="btn icon" data-w="1">${ic('chev', 's')}</button>`)}
-      <div class="row w" style="margin-bottom:12px"><span class="b" id="wl"></span><span class="sp"></span><div class="chips scroll" id="cf"><button class="chip on" data-c="">الكل</button>${S().classes.map(c => h`<button class="chip" data-c="${c.id}"><span class="dot" style="background:${c.color}"></span>${c.ar}</button>`)}</div></div>
+    N.set(el, h`${N.ph('Classes', 'جدول الكلاسات · فرع ' + R.branch(N.branchId).name, h`${R.can('classes') ? h`<button class="btn pri" data-newslot>${ic('plus', 's')} كلاس جديد</button>` : ''}<span class="row" style="gap:8px;flex-wrap:nowrap"><button class="btn icon" data-w="-1">${ic('chev', 's flip')}</button><button class="btn" data-w="0">الأسبوع ده</button><button class="btn icon" data-w="1">${ic('chev', 's')}</button></span>`)}
+      <div class="row w" style="margin-bottom:12px"><span class="b" id="wl"></span><span class="sp"></span><div class="chips scroll" id="cf"><button class="chip on" data-c="">الكل</button>${R.classTypes().map(c => h`<button class="chip" data-c="${c.id}"><span class="dot" style="background:${c.color}"></span>${c.ar}</button>`)}</div></div>
       <div class="week" id="wk"></div>
-      <div class="sec-t">CLASS TYPES · أنواع الكلاسات</div><div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))">${S().classes.map(c => h`<div class="tile" style="cursor:default"><div class="im"><img src="assets/img/${c.img}" alt="" loading="lazy"></div><div class="tb"><div class="row"><span class="dot" style="background:${c.color}"></span><b>${c.ar}</b><span class="sp"></span><span class="tiny mut en">${c.en}</span></div><span class="small mut">${c.dur} دقيقة · ${S().sched.filter(x => x.c === c.id && x.b === N.branchId).length} مرة في الأسبوع</span></div></div>`)}</div>`);
+      ${R.can('classes') ? h`<p class="small mut" style="margin:10px 0 0">دوس على أي كلاس عشان تعدّله.</p>` : ''}
+      <div class="row"><div class="sec-t grow">CLASS TYPES · أنواع الكلاسات</div>${R.canTypes() ? h`<button class="btn sm" data-newtype>${ic('plus', 's')} نوع جديد</button>` : ''}</div><div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))">${R.classTypes().map(c => h`<div class="tile" ${R.canTypes() ? N.raw('data-type="' + N.esc(c.id) + '"') : N.raw('style="cursor:default"')}><div class="im"><img src="assets/img/${c.img}" alt="" loading="lazy"></div><div class="tb"><div class="row"><span class="dot" style="background:${c.color}"></span><b>${c.ar}</b><span class="sp"></span><span class="tiny mut en">${c.en}</span></div><span class="small mut">${c.dur} دقيقة · ${R.slotsNow().filter(x => x.c === c.id && x.b === N.branchId).length} مرة في الأسبوع</span></div></div>`)}</div>`);
     draw();
     el.onclick = e => {
       const w = e.target.closest('[data-w]'); if (w) { off = +w.dataset.w === 0 ? 0 : off + +w.dataset.w; draw(); return; }
       const c = e.target.closest('[data-c]'); if (c) { only = c.dataset.c; N.$$('[data-c]', el).forEach(x => x.classList.toggle('on', x === c)); draw(); return; }
+      if (e.target.closest('[data-newslot]')) return slotEdit(null);
+      if (e.target.closest('[data-newtype]')) return typeEdit(null);
+      const ty = e.target.closest('[data-type]'); if (ty) return typeEdit(R.cls(ty.dataset.type));
       const s = e.target.closest('[data-s]'); if (s) { const inst = R.slotsOn(s.dataset.d).find(x => x.sl.id === s.dataset.s); if (inst) slotSheet(inst); }
     };
     if (q.s && q.d) { const inst = R.slotsOn(q.d).find(x => x.sl.id === q.s); if (inst) setTimeout(() => slotSheet(inst), 200); }
@@ -133,62 +239,6 @@ N.views.coach = {
   },
 };
 
-/* ---------- leads ---------- */
-const LST = [['new', 'New', 'جديد'], ['contact', 'Contacted', 'اتكلمنا'], ['trial', 'Trial booked', 'حاجز تجربة'], ['tried', 'Tried', 'جرّب'], ['won', 'Joined', 'اشترك'], ['lost', 'Lost', 'مكملش']];
-N.leadNew = (pre = {}) => {
-  const sh = N.sheet({ title: 'New inquiry', ar: 'استفسار أو عميل محتمل', icon: 'target' });
-  sh.set(h`<form class="fgrid"><div class="field"><label>Name <small>الاسم</small></label><input class="inp" name="n" value="${pre.n || ''}"></div><div class="field"><label>Mobile <small>الموبايل</small></label><input class="inp num" name="ph" inputmode="tel" value="${pre.ph || ''}"></div>
-    <div class="field"><label>Source <small>منين</small></label><select class="inp" name="src">${Object.entries(N.SRC).map(([k, v]) => h`<option value="${k}">${v}</option>`)}</select></div><div class="field"><label>Interested in <small>مهتم بـ</small></label><select class="inp" name="int">${S().plans.filter(p => p.on).map(p => h`<option value="${p.id}">${p.ar}</option>`)}</select></div>
-    <div class="field"><label>Gender</label><select class="inp" name="g"><option value="m">راجل</option><option value="f">ست</option></select></div><div class="field"><label>Follow up <small>نكلمه إمتى</small></label><input class="inp" type="date" name="nx" value="${N.addD(N.today(), 1)}"></div>
-    <div class="field full"><label>Note <small>قال إيه</small></label><input class="inp" name="note" placeholder="مثلاً: سأل على مواعيد السيدات"></div></form>`, h`<span class="sp"></span><button class="btn pri" data-go>${ic('check')} حفظ</button>`);
-  sh.foot.querySelector('[data-go]').onclick = () => {
-    const f = sh.body.querySelector('form'); const ph = N.normPhone(f.ph.value);
-    if (!f.n.value.trim() || !N.okPhone(ph)) return N.toast('الاسم والموبايل مطلوبين', 'bad');
-    const ex = R.dupes(ph)[0]; if (ex) { sh.close(); return N.toast('ده عضو مسجّل: ' + ex.name, 'info', { l: 'افتحه', fn: () => N.go('#/member/' + ex.id) }); }
-    if (S().leads.some(l => l.ph === ph && !['won', 'lost'].includes(l.st))) return N.toast('الرقم ده موجود في العملاء المحتملين', 'warn');
-    N.tx(s => { const l = { id: N.uid('ld'), n: f.n.value.trim(), ph, g: f.g.value, src: f.src.value, int: f.int.value, st: 'new', at: N.now(), nx: f.nx.value, by: N.me.id, b: N.branchId, notes: f.note.value.trim() ? [{ at: N.now(), u: N.me.id, t: f.note.value.trim() }] : [] }; s.leads.push(l); N.audit.add(s, 'lead.add', 'lead', l.id, l.n); });
-    sh.close(); N.toast('اتسجل، وهيظهر في المتابعات يوم ' + N.fd(f.nx.value), 'ok'); N.refresh(true);
-  };
-};
-const leadSheet = l => {
-  const sh = N.sheet({ title: l.n, ar: 'عميل محتمل · ' + (N.SRC[l.src] || ''), icon: 'target' });
-  const draw = () => {
-    l = S().leads.find(x => x.id === l.id);
-    sh.set(h`<div class="row w"><span class="num b">${N.fph(l.ph)}</span><span class="sp"></span><a class="btn sm" href="tel:${l.ph}">${ic('call', 's')} اتصل</a><button class="btn sm" data-wa>${ic('wa', 's')} واتساب</button></div>
-      <div class="lbl" style="margin:16px 0 8px">Stage <small>المرحلة</small></div><div class="chips">${LST.map(s2 => h`<button class="chip ${l.st === s2[0] ? 'on' : ''}" data-st="${s2[0]}">${s2[2]}</button>`)}</div>
-      <div class="fgrid" style="margin-top:14px"><div class="field"><label>Follow up <small>المتابعة الجاية</small></label><input class="inp" type="date" data-nx value="${l.nx || ''}"></div><div class="field"><label>Interested in <small>مهتم بـ</small></label><input class="inp" readonly value="${(R.plan(l.int) || {}).ar || ''}"></div></div>
-      <div class="lbl" style="margin:16px 0 8px">Notes <small>الملاحظات</small></div><div class="tl">${(l.notes || []).slice().reverse().map(n => h`<div class="ti"><b>${n.t}</b><div class="small mut">${R.uname(n.u)} · ${N.fdt(n.at)}</div></div>`)}<div class="ti"><span class="small mut">اتسجل ${N.fdt(l.at)} · ${R.uname(l.by)}</span></div></div>
-      <div class="row" style="margin-top:8px"><input class="inp" data-note placeholder="ملاحظة جديدة"><button class="btn" data-addn>ضيف</button></div>`,
-      h`<button class="btn" data-trial>${ic('ticket', 's')} يوم تجربة</button><span class="sp"></span>${l.mem ? h`<a class="btn" href="#/member/${l.mem}">ملف العضو</a>` : h`<button class="btn pri" data-conv>${ic('userplus', 's')} حوّله لعضو</button>`}`);
-    sh.body.onclick = e => { const s2 = e.target.closest('[data-st]'); if (s2) { let why = null; const go = () => { N.tx(s => { const x = s.leads.find(y => y.id === l.id); x.st = s2.dataset.st; if (why) x.why = why; N.audit.add(s, 'lead.stage', 'lead', x.id, x.n + ' → ' + s2.dataset.st + (why ? ' · ' + why : '')); }); draw(); N.refresh(true); }; if (s2.dataset.st === 'lost') N.ask({ title: 'Why', label: 'ليه مكملش', options: ['السعر', 'المكان بعيد', 'المواعيد', 'راح جيم تاني'] }).then(v => { if (v) { why = v; go(); } }); else go(); } if (e.target.closest('[data-addn]')) { const t = sh.body.querySelector('[data-note]').value.trim(); if (!t) return; N.tx(s => { const x = s.leads.find(y => y.id === l.id); x.notes.push({ at: N.now(), u: N.me.id, t }); if (x.st === 'new') x.st = 'contact'; }); draw(); } if (e.target.closest('[data-wa]')) window.open(N.wa(l.ph, 'أهلاً يا ' + l.n.split(' ')[0] + '، معاك ' + N.me.name.split(' ')[0] + ' من ' + S().gym.ar + '. '), '_blank', 'noopener'); };
-    sh.body.querySelector('[data-nx]').onchange = e => { N.tx(s => { s.leads.find(y => y.id === l.id).nx = e.target.value; }); N.refresh(true); };
-    sh.foot.querySelector('[data-trial]').onclick = async () => { const d = await N.ask({ title: 'Trial day', text: 'يوم تجربة مجاني، بيظهر في الاستقبال', label: 'يوم', type: 'date', value: N.addD(N.today(), 1) }); if (!d) return; N.tx(s => { const x = s.leads.find(y => y.id === l.id); x.st = 'trial'; x.trial = d; x.nx = d; N.audit.add(s, 'lead.trial', 'lead', x.id, x.n + ' · ' + d); }); N.toast('يوم التجربة ' + N.fd(d), 'ok'); draw(); N.refresh(true); };
-    const cv = sh.foot.querySelector('[data-conv]'); if (cv) cv.onclick = () => { sh.close(); N.join({ name: l.n, ph: l.ph, g: l.g, src: l.src, plan: R.plan(l.int) && R.plan(l.int).k !== 'pass' ? l.int : 'm1', _lead: l.id }); N._pendingLead = l.id; };
-  };
-  draw();
-};
-N.store.on('change', () => { if (!N._pendingLead) return; const l = S().leads.find(x => x.id === N._pendingLead); if (!l) return; const m = S().members.find(x => x.ph === l.ph); if (m) { const id = N._pendingLead; N._pendingLead = null; N.tx(s => { const x = s.leads.find(y => y.id === id); x.st = 'won'; x.mem = m.id; N.audit.add(s, 'lead.won', 'lead', id, x.n + ' اشترك #' + m.no); }); } });
-N.views.leads = {
-  title: 'Leads', perm: 'leads',
-  render(el) {
-    const b = N.branchId; const L = S().leads.filter(l => l.b === b);
-    const since = N.now() - 30 * N.DAY; const L30 = L.filter(l => l.at >= since); const won = L30.filter(l => l.st === 'won').length;
-    const src = {}; L30.forEach(l => src[l.src] = (src[l.src] || 0) + 1);
-    N.set(el, h`${N.ph('Leads', 'العملاء المحتملين · اسحب الكارت بين الأعمدة', h`<button class="btn pri" data-new>${ic('plus', 's')} استفسار جديد</button>`)}
-      <div class="grid g4">${N.kpi({ l: 'Leads · آخر 30 يوم', v: L30.length, i: 0 })}${N.kpi({ l: 'Joined · اشتركوا', v: won, i: 1 })}${N.kpi({ l: 'Conversion · نسبة التحويل', v: L30.length ? Math.round(won / L30.length * 100) : 0, u: '%', i: 2 })}${N.kpi({ l: 'Follow up today · متابعات النهارده', v: L.filter(l => !['won', 'lost'].includes(l.st) && l.nx && l.nx <= N.today()).length, i: 3 })}</div>
-      <div class="kan" style="margin-top:14px">${LST.filter(s2 => s2[0] !== 'lost').map(s2 => { const col = L.filter(l => l.st === s2[0]).sort(N.by('at', -1)); return h`<div class="kcol" data-col="${s2[0]}"><div class="kh"><span class="grow">${s2[1]} <span class="mut" style="font-weight:600">${s2[2]}</span></span><span class="tag">${col.length}</span></div>${col.slice(0, 30).map(l => h`<div class="kcard" draggable="true" data-l="${l.id}"><b>${l.n}</b><span class="small mut">${N.SRC[l.src] || ''} · ${(R.plan(l.int) || {}).ar || ''}</span><div class="row small">${l.nx && !['won'].includes(l.st) ? (l.nx <= N.today() ? N.pill('bad', 'كلّمه النهارده') : N.pill('', N.fd(l.nx))) : ''}${l.trial ? N.pill('ac', 'تجربة ' + N.fd(l.trial)) : ''}<span class="sp"></span><span class="tiny mut">${N.ago(l.at)}</span></div></div>`)}</div>`; })}</div>
-      <div class="grid g2" style="margin-top:14px"><div class="card pad"><div class="lbl" style="margin-bottom:12px">Sources <small>جايين منين (30 يوم)</small></div>${N.chart.hbars(Object.entries(src).sort((x, y) => y[1] - x[1]).map(([k, v]) => ({ l: N.SRC[k] || k, v, tone: 'ac' })))}</div>
-        <div class="card"><div class="card-h"><h3>Lost <small>مكملوش</small></h3></div>${L.filter(l => l.st === 'lost').slice(0, 8).map(l => h`<div class="li click" data-l="${l.id}"><div class="grow"><div class="t1">${l.n}</div><div class="t2">${l.why || ''}</div></div><span class="tiny mut">${N.ago(l.at)}</span></div>`)}</div></div>`);
-    N.count(el);
-    el.onclick = e => { if (e.target.closest('[data-new]')) return N.leadNew(); const c = e.target.closest('[data-l]'); if (c) leadSheet(S().leads.find(l => l.id === c.dataset.l)); };
-    let drag = null;
-    el.ondragstart = e => { const c = e.target.closest('[data-l]'); if (c) { drag = c.dataset.l; c.classList.add('drag'); } };
-    el.ondragend = e => { N.$$('.drag,.over', el).forEach(x => x.classList.remove('drag', 'over')); };
-    el.ondragover = e => { const col = e.target.closest('[data-col]'); if (col) { e.preventDefault(); N.$$('.over', el).forEach(x => x !== col && x.classList.remove('over')); col.classList.add('over'); } };
-    el.ondrop = e => { const col = e.target.closest('[data-col]'); if (!col || !drag) return; e.preventDefault(); const st = col.dataset.col; N.tx(s => { const x = s.leads.find(y => y.id === drag); if (x.st !== st) { x.st = st; N.audit.add(s, 'lead.stage', 'lead', x.id, x.n + ' → ' + st); } }); drag = null; N.render(); };
-  },
-};
-
 /* ---------- requests from the member app ---------- */
 N.views.requests = {
   title: 'App requests', perm: 'checkin',
@@ -219,7 +269,6 @@ N.views.requests = {
           const lines = o.lines.map(l => Object.assign({}, l));
           lines.forEach(l => {
             if (l.start && l.start < N.today()) l.start = N.today();
-            if (l.k === 'locker') { const lk = S().lockers.find(x => x.id === l.ref); if (!lk || (lk.st !== 'free' && lk.m !== m.id)) { const alt = S().lockers.find(x => x.b === (lk || {}).b && x.z === m.g && x.st === 'free'); if (alt) { l.ref = alt.id; l.d = l.d.replace(/^لوكر \d+/, 'لوكر ' + alt.no); } } }
           });
           R.sell({ m, lines, prAmt: o.prAmt || 0, promo: o.promo || null, tot: o.tot, pays: [{ a: o.tot, mt }], sh: shId, note: 'طلب من الأبلكيشن' });
         }
@@ -256,70 +305,7 @@ N.views.messages = {
       const k = e.target.closest('[data-skip]'); if (k) { const [mid, kk] = k.dataset.skip.split('|'); R.markSent(R.mem(mid), kk); k.closest('.li').remove(); return; }
       const c = e.target.closest('[data-copy]'); if (c) { const nums = R.queue().filter(x => x.k === c.dataset.copy).map(x => x.m.ph).join('\n'); navigator.clipboard && navigator.clipboard.writeText(nums).then(() => N.toast('اتنسخ ' + nums.split('\n').length + ' رقم', 'ok')); }
     };
-    el.onchange = e => { const t = e.target.closest('[data-tpl]'); if (!t) return; N.tx(s => { const x = s.tpls.find(y => y.id === t.dataset.tpl); x.t = t.value; N.audit.add(s, 'template.edit', 'template', x.id, x.n); }); N.toast('القالب اتحفظ', 'ok'); };
+    el.onchange = e => { const t = e.target.closest('[data-tpl]'); if (!t) return; N.tx(s => { const x = s.tpls.find(y => y.id === t.dataset.tpl); const was = x.t; x.t = t.value; N.audit.add(s, 'template.edit', 'template', x.id, x.n, { before: { t: was }, after: { t: x.t } }); }); N.toast('القالب اتحفظ', 'ok'); };
   },
-};
-
-/* ---------- lockers ---------- */
-N.views.lockers = {
-  title: 'Lockers', perm: 'lockers',
-  render(el) {
-    const b = N.branchId, dk = N.today(); const L = S().lockers.filter(l => l.b === b);
-    const used = L.filter(l => l.st === 'used'), late = used.filter(l => l.until && l.until < dk);
-    const zone = z => h`<div class="card pad"><div class="row" style="margin-bottom:12px"><b class="grow">${z === 'm' ? "Men's floor · دور الرجالة" : "Ladies' floor · دور السيدات"}</b><span class="small mut">${L.filter(l => l.z === z && l.st === 'free').length} فاضي</span></div><div class="lockers">${L.filter(l => l.z === z).map(l => { const m = l.m && R.mem(l.m); const isLate = l.st === 'used' && l.until < dk; return h`<button class="lk ${l.st === 'broken' ? 'broken' : isLate ? 'late' : l.st === 'used' ? 'used' : ''}" data-lk="${l.id}" title="${m ? m.name + ' · لحد ' + N.fd(l.until) : l.st === 'broken' ? 'عطلان' : 'فاضي'}">${l.no}<small>${m ? m.name.split(' ')[0] : l.st === 'broken' ? 'عطلان' : ''}</small></button>`; })}</div></div>`;
-    N.set(el, h`${N.ph('Lockers', 'اللوكرات · فرع ' + R.branch(b).name)}
-      <div class="grid g4">${N.kpi({ l: 'In use · مؤجرة', v: used.length, i: 0 })}${N.kpi({ l: 'Free · فاضية', v: L.filter(l => l.st === 'free').length, i: 1 })}${N.kpi({ l: 'Overdue · إيجارها خلص', v: late.length, i: 2 })}${N.kpi({ l: 'Broken · عطلانة', v: L.filter(l => l.st === 'broken').length, i: 3 })}</div>
-      <div class="row small mut2" style="gap:14px;margin:14px 0"><span class="row" style="gap:6px"><i class="lk" style="width:16px;height:20px;display:inline-block"></i>فاضي</span><span class="row" style="gap:6px"><i class="lk used" style="width:16px;height:20px;display:inline-block"></i>مؤجر</span><span class="row" style="gap:6px"><i class="lk late" style="width:16px;height:20px;display:inline-block"></i>متأخر</span><span class="row" style="gap:6px"><i class="lk broken" style="width:16px;height:20px;display:inline-block"></i>عطلان</span></div>
-      <div class="grid g2">${zone('m')}${zone('f')}</div>`);
-    N.count(el);
-    el.onclick = async e => {
-      const x = e.target.closest('[data-lk]'); if (!x) return; const l = S().lockers.find(y => y.id === x.dataset.lk);
-      if (l.st === 'broken') { if (await N.confirm({ title: 'Locker ' + l.no, text: 'اتصلح ورجع يشتغل؟', ok: 'اتصلح' })) { N.tx(s => { s.lockers.find(y => y.id === l.id).st = 'free'; N.audit.add(s, 'locker.fixed', 'locker', l.id, 'لوكر ' + l.no); }); N.render(); } return; }
-      if (l.st === 'used') { const m = R.mem(l.m); N.menu(x, [{ l: m.name + ' · لحد ' + N.fd(l.until), icon: 'user', fn: () => N.go('#/member/' + m.id) }, { l: 'جدّد الإيجار', icon: 'renew', fn: () => N.lockerFlow(m, l) }, { l: 'فضّيه', icon: 'out', fn: () => { N.tx(s => { const y = s.lockers.find(z => z.id === l.id); y.st = 'free'; y.m = null; y.until = null; N.audit.add(s, 'locker.free', 'member', m.id, m.name + ' · لوكر ' + l.no); }); N.render(); } }, { l: 'ابعت تذكير', icon: 'wa', fn: () => N.sendWa(m, 'يا ' + m.name.split(' ')[0] + '، إيجار لوكر ' + l.no + ' خلص ' + N.fd(l.until) + '. تحب نجدده؟', 'locker') }]); return; }
-      N.menu(x, [{ l: 'أجّر لعضو', icon: 'userplus', fn: async () => { const v = await N.ask({ title: 'Locker ' + l.no, label: 'اسم العضو أو رقمه' }); const m = v && R.search(v, 1)[0]; if (!m) return v && N.toast('مش لاقيه', 'bad'); if (m.g !== l.z) return N.toast('اللوكر ده في ' + (l.z === 'm' ? 'الرجالة' : 'السيدات'), 'warn'); N.lockerFlow(m, l); } }, { l: 'علّمه عطلان', icon: 'wrench', fn: () => { N.tx(s => { s.lockers.find(y => y.id === l.id).st = 'broken'; N.audit.add(s, 'locker.broken', 'locker', l.id, 'لوكر ' + l.no); }); N.render(); } }]);
-    };
-  },
-};
-
-/* ---------- equipment ---------- */
-N.views.equipment = {
-  title: 'Equipment', perm: 'equipment',
-  render(el) {
-    const b = N.branchId, dk = N.today(); let f = 'all';
-    let efl = R.myFl();
-    const E = () => S().eq.filter(e => e.b === b && (efl === 'all' || e.fl === efl));
-    const draw = () => {
-      const list = E().filter(e => f === 'all' || (f === 'due' ? e.next <= N.addD(dk, 7) : e.st === f));
-      N.set(el.querySelector('#eq'), list.map(e => h`<button class="tile" data-e="${e.id}"><div class="im" style="aspect-ratio:1.2;position:relative"><img src="assets/img/${e.img}" alt="" loading="lazy">${e.st !== 'ok' ? h`<span class="pill ${e.st === 'down' ? 'bad' : 'warn'}" style="position:absolute;top:10px;inset-inline-start:10px">${e.st === 'down' ? 'عطلان' : 'في الصيانة'}</span>` : ''}</div><div class="tb"><b>${e.n}</b><span class="small mut">${e.cat} · صيانة جاية ${N.inDays(N.diffD(dk, e.next))}</span></div></button>`));
-    };
-    const all = E();
-    N.set(el, h`${N.ph('Equipment', 'الأجهزة والصيانة', h`<button class="btn pri" data-rep>${ic('alert', 's')} بلّغ عن عطل</button>`)}
-      <div class="grid g4">${N.kpi({ l: 'Machines · الأجهزة', v: all.length, i: 0 })}${N.kpi({ l: 'Working · شغالة', v: all.filter(e => e.st === 'ok').length, i: 1 })}${N.kpi({ l: 'Down · عطلانة/صيانة', v: all.filter(e => e.st !== 'ok').length, i: 2 })}${N.kpi({ l: 'Service this week · صيانة الأسبوع ده', v: all.filter(e => e.next <= N.addD(dk, 7)).length, i: 3 })}</div>
-      <div class="row w" style="margin:14px 0 0"><div class="seg" id="efl"><span class="pill"></span>${[['all', 'الدورين'], ['m', 'دور الرجالة'], ['f', 'دور السيدات']].map(x => h`<button data-v="${x[0]}" class="${efl === x[0] ? 'on' : ''}">${x[1]}</button>`)}</div></div>
-      <div class="chips" style="margin:14px 0" id="ef">${[['all', 'الكل'], ['down', 'عطلان'], ['svc', 'في الصيانة'], ['due', 'صيانة قريبة']].map(x => h`<button class="chip ${x[0] === f ? 'on' : ''}" data-f="${x[0]}">${x[1]}</button>`)}</div>
-      <div class="tiles" id="eq"></div>
-      <div class="card" style="margin-top:14px"><div class="card-h"><h3>Maintenance log <small>سجل الصيانة</small></h3></div><div class="list">${S().maint.filter(x => (S().eq.find(e => e.id === x.eq) || {}).b === b).slice(-12).reverse().map(x => { const e = S().eq.find(y => y.id === x.eq); return h`<div class="li"><span class="av s sq" style="background:${x.k === 'issue' ? 'var(--bad)' : x.k === 'fix' ? 'var(--ok)' : 'var(--warn)'}">${ic(x.k === 'issue' ? 'alert' : 'wrench', 's')}</span><div class="grow"><div class="t1">${e.n} · ${x.d}</div><div class="t2">${R.uname(x.by)} · ${N.fdt(x.at)}${x.cost ? ' · ' + N.mt(x.cost) : ''}</div></div></div>`; })}</div></div>`);
-    draw(); N.count(el);
-    N.seg(el.querySelector('#efl'), v => { efl = v; draw(); });
-    el.onclick = async e => {
-      const c = e.target.closest('[data-f]'); if (c) { f = c.dataset.f; N.$$('#ef .chip', el).forEach(x => x.classList.toggle('on', x === c)); draw(); return; }
-      if (e.target.closest('[data-rep]')) { const pick = await N.ask({ title: 'Report issue', label: 'اسم الجهاز', options: [...new Set(E().map(x => x.base))].slice(0, 6) }); if (!pick) return; const eq = E().find(x => x.n === pick || x.base === pick); if (!eq) return N.toast('مش لاقي الجهاز', 'bad'); return eqSheet(eq, true); }
-      const t = e.target.closest('[data-e]'); if (t) eqSheet(S().eq.find(x => x.id === t.dataset.e));
-    };
-  },
-};
-const eqSheet = (e, report) => {
-  const sh = N.sheet({ title: e.en, ar: e.n, icon: 'wrench' });
-  const log = S().maint.filter(x => x.eq === e.id).slice().reverse();
-  sh.set(h`<div class="row top" style="gap:14px"><img src="assets/img/${e.img}" alt="" style="width:120px;height:120px;object-fit:cover;border-radius:16px"><div class="col" style="gap:6px">${N.pill(e.st === 'ok' ? 'ok' : e.st === 'down' ? 'bad' : 'warn', e.st === 'ok' ? 'شغال' : e.st === 'down' ? 'عطلان' : 'في الصيانة')}<span class="small mut">اتشترى ${N.fd(e.bought, true)}</span><span class="small mut">آخر صيانة ${N.fd(e.last)} · الجاية ${N.fd(e.next)}</span></div></div>
-    <div class="field" style="margin-top:16px"><label>${report ? 'What happened · إيه اللي حصل' : 'Add note · ملاحظة'}</label><input class="inp" data-d placeholder="مثلاً: السير بيقف لوحده"></div>
-    <div class="tl" style="margin-top:16px">${log.map(x => h`<div class="ti ${x.k === 'issue' ? 'bad' : x.k === 'fix' ? 'ok' : 'warn'}"><b>${x.d}</b><div class="small mut">${R.uname(x.by)} · ${N.fdt(x.at)}${x.cost ? ' · ' + N.mt(x.cost) : ''}</div></div>`)}</div>`,
-    h`<button class="btn line-bad" data-k="issue">${ic('alert', 's')} عطلان</button><button class="btn" data-k="svc">${ic('wrench', 's')} صيانة</button><span class="sp"></span><button class="btn ok" data-k="fix">${ic('check', 's')} اتصلح</button>`);
-  sh.foot.onclick = async ev => {
-    const b = ev.target.closest('[data-k]'); if (!b) return; const k = b.dataset.k; const d = sh.body.querySelector('[data-d]').value.trim() || { issue: 'بلاغ عطل', svc: 'صيانة دورية', fix: 'اتصلح' }[k];
-    let cost = null; if (k !== 'issue') { const c = await N.ask({ title: 'Cost', label: 'التكلفة (لو فيه)', type: 'number', value: 0, required: false }); cost = +c || null; }
-    N.tx(s => { const x = s.eq.find(y => y.id === e.id); x.st = k === 'issue' ? 'down' : k === 'svc' ? 'svc' : 'ok'; if (k !== 'issue') { x.last = N.today(); x.next = N.addD(N.today(), 60); } s.maint.push({ id: N.uid('mt'), eq: e.id, at: N.now(), k, d, by: N.me.id, cost }); N.audit.add(s, 'equipment.' + k, 'equipment', e.id, e.n + ' · ' + d); });
-    sh.close(); N.toast('اتسجل', 'ok'); N.render();
-  };
 };
 })();

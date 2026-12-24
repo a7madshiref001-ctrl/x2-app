@@ -388,12 +388,14 @@ const AU = N.audit = {};
 /* each device keeps its own chain (dv), so devices sharing one gym through the cloud never fork each other's log.
    lines written before devices were tagged form the '-' chain. */
 AU.ser = e => JSON.stringify(e.dv ? [e.i, e.at, e.u, e.a, e.t, e.id, e.d, e.x || null, e.ok || null, e.dv] : [e.i, e.at, e.u, e.a, e.t, e.id, e.d, e.x || null, e.ok || null]);
+/* details are stored in the order the server keeps them (shorter names first), so a line's fingerprint is the same on every device */
+AU.tidy = v => Array.isArray(v) ? v.map(AU.tidy) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort((a, b) => a.length - b.length || (a < b ? -1 : 1)).map(k => [k, AU.tidy(v[k])])) : v;
 AU.dv = () => (N.device && N.device.id) || '-';
 AU.add = (S, a, t, id, d, x, ok) => {
   const L = S.audit, dv = AU.dv();
   let j = L.length - 1; while (j >= 0 && L[j].dv !== dv) j--;
   const e = { i: j >= 0 ? L[j].i + 1 : 1, dv, at: N.now(), u: (N.me && N.me.id) || 'sys', a, t, id: id || null, d: d || '' };
-  if (x) e.x = x; if (ok) e.ok = ok;
+  if (x) e.x = AU.tidy(JSON.parse(JSON.stringify(x))); if (ok) e.ok = ok;
   L.push(e);
   if (e.at > (S.meta.maxTs || 0)) S.meta.maxTs = e.at;
   return e;

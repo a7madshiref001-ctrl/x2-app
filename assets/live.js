@@ -28,19 +28,6 @@ const ev = {
     const bk = as({ id: 'app' }, () => R.book(m, inst, 'app'));
     return { t: m.name.split(' ')[0] + (bk.st === 'wait' ? ' دخل الانتظار في ' : ' حجز ') + inst.cls.ar + ' ' + N.fmin(inst.sl.tm) + ' من الأبلكيشن', tone: 'info' };
   },
-  lead() {
-    const names = ['عمر سامي', 'يوسف طارق', 'مريم حسن', 'كريم وليد', 'نور أشرف', 'زياد محمود', 'سلمى عادل', 'آدم شريف'];
-    const n = pick(names), src = pick(['instagram', 'instagram', 'facebook', 'tiktok']);
-    N.tx(s => { const l = { id: N.uid('ld'), n, ph: '01' + pick(['0', '1', '2']) + String(10000000 + Math.floor(Math.random() * 89999999)), g: /مريم|نور|سلمى/.test(n) ? 'f' : 'm', src, int: pick(['m1', 'm3', 'pt8']), st: 'new', at: N.now(), nx: N.today(), by: 'app', b: 'b1', notes: [{ at: N.now(), u: 'app', t: pick(['سأل على السعر في الماسدج', 'عايز يعرف مواعيد السيدات', 'سأل على البرايفت']) }] }; s.leads.push(l); const p = N.me; N.me = { id: 'app' }; N.audit.add(s, 'lead.add', 'lead', l.id, l.n + ' · ' + N.SRC[src]); N.me = p; });
-    return { t: 'استفسار جديد من ' + N.SRC[src] + ': ' + n, tone: 'info' };
-  },
-  sale() {
-    const sh = pick(R.openShifts('b1')); if (!sh) return;
-    const p = R.prod(pick(['water', 'water', 'bar', 'bar', 'towel'])); if (!p || p.qty < 1) return;
-    const u = R.user(sh.u);
-    as(u, () => { const prev = N.branchId; N.branchId = 'b1'; R.sell({ m: null, name: 'عميل', lines: [{ k: 'prod', ref: p.id, d: p.n, q: 1, p: p.price, t: p.price }], tot: p.price, pays: [{ mt: 'cash', a: p.price }], sh: sh.id }); N.branchId = prev; });
-    return { quiet: true };
-  },
   reject() {
     const m = pick(S().members.filter(x => x.b === 'b1' && x.photo)); if (!m) return;
     as({ id: 'gate' }, () => N.tx(s => N.audit.add(s, 'scan.reject', 'member', m.id, 'الكود قديم (سكرين شوت) · ' + m.name, { code: 'HD1.P.' + m.no + '…' })));
@@ -53,7 +40,7 @@ const ev = {
     return { t: m.name.split(' ')[0] + ' بعت طلب ' + R.REQ[k] + ' من الأبلكيشن', tone: 'info' };
   },
 };
-const W = [['gate', 60], ['out', 18], ['book', 8], ['sale', 7], ['lead', 3], ['reject', 2], ['req', 2]];
+const W = [['gate', 60], ['out', 18], ['book', 8], ['reject', 2], ['req', 2]];
 const tick = () => {
   const hw = HW[new Date().getHours()];
   const delay = (14000 + Math.random() * 20000) / Math.max(.25, hw);
