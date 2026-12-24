@@ -49,7 +49,7 @@ const login = pre => {
 
 /* ---------- shell ---------- */
 const app = () => {
-  N.set(root, h`<div class="mp"><header class="mp-top"><img class="mk" src="assets/img/x2-logo.webp" alt="X2 GYM"><div class="grow"><b>${R.uname(N.me.id)}</b><div class="tiny mut">${N.me.sp} · ${R.floor(N.me.fl).ar}</div></div>${APP ? '' : h`<button class="btn ghost icon" data-lock aria-label="اقفل">${ic('lock')}</button>`}${N.av(N.me, 's')}</header><main id="cv"></main>
+  N.set(root, h`<div class="mp"><header class="mp-top"><img class="mk" src="assets/img/x2-logo.webp" alt="X2 GYM"><div class="grow"><b>${R.uname(N.me.id)}</b><div class="tiny mut">${N.me.sp} · ${R.floor(R.myFl()).ar}</div></div>${APP ? '' : h`<button class="btn ghost icon" data-lock aria-label="اقفل">${ic('lock')}</button>`}${N.av(N.me, 's')}</header><main id="cv"></main>
     <nav class="mp-tabs">${[['today', 'calendar', 'النهارده'], ['clients', 'users', 'عملائي'], ['programs', 'list', 'البرامج'], ['me', 'user', 'أنا']].map(t => h`<button data-t="${t[0]}" class="${tab === t[0] ? 'on' : ''}">${ic(t[1])}<span>${t[2]}</span></button>`)}</nav></div>`);
   root.onclick = e => {
     const b = e.target.closest('[data-t]'); if (b) { tab = b.dataset.t; N.$$('.mp-tabs button').forEach(x => x.classList.toggle('on', x === b)); draw(); scrollTo({ top: 0 }); return; }
@@ -72,7 +72,7 @@ const today = v => {
   const items = [...pts.map(x => ({ t: x.at, k: 'pt', x })), ...cls.map(x => ({ t: x.start, k: 'cls', x }))].sort(N.by('t'));
   const next = items.find(i => (i.k === 'pt' ? i.x.st === 'plan' : true) && i.t + 50 * N.MIN > now);
   const hr = new Date().getHours();
-  N.set(v, h`<div class="mp-hi"><div><div class="mut small">${hr < 12 ? 'صباح الخير' : 'مسا الخير'}</div><h1>${R.uname(N.me.id)}</h1></div>${N.flp(N.me.fl, true)}</div>
+  N.set(v, h`<div class="mp-hi"><div><div class="mut small">${hr < 12 ? 'صباح الخير' : 'مسا الخير'}</div><h1>${R.uname(N.me.id)}</h1></div>${N.flp(R.myFl(), true)}</div>
     <div class="grid g3" style="gap:8px">${[[pts.length, 'برايفت النهارده'], [cls.length, 'كلاسات'], [myClients().length, 'عميل']].map(x => h`<div class="card pad" style="text-align:center"><div class="num xb" style="font-size:26px" data-count="${x[0]}">${x[0]}</div><div class="tiny mut">${x[1]}</div></div>`)}</div>
     ${next ? h`<section class="mp-pass rise" style="margin-top:12px"><div class="tiny" style="opacity:.7;font-family:CG;font-weight:700">UP NEXT</div><div class="row" style="margin-top:6px"><div class="grow"><b style="font-size:22px">${next.k === 'pt' ? R.mem(next.x.m).name : next.x.cls.ar}</b><div class="small" style="opacity:.8">${N.ft(next.t)} · ${next.t > now ? 'بعد ' + N.mins(Math.round((next.t - now) / N.MIN)) : 'دلوقتي'}</div></div>${next.k === 'pt' ? N.av(R.mem(next.x.m), 'm') : h`<span class="num" style="font:800 26px CG">${next.x.in.length}/${next.x.sl.cap}</span>`}</div></section>` : ''}
     <div class="sec-t">TODAY · جدولك</div>

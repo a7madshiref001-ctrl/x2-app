@@ -153,17 +153,18 @@ N.seed = async (onProg = () => { }) => {
   /* ---- shifts (last 45 days) ---- */
   onProg(.35, 'بنبني الورديات');
   const SHIFT_DAYS = 45;
-  const shiftDefs = [['b1', 'u3', 420, 900, 'm'], ['b1', 'u5', 900, 1500, 'm'], ['b1', 'u4', 540, 1020, 'f'], ['b1', 'u6', 1020, 1500, 'f']];
+  const shiftDefs = [['b1', 'u3', 420, 900], ['b1', 'u5', 900, 1500], ['b1', 'u4', 540, 1020], ['b1', 'u6', 1020, 1500]];
   for (let d = SHIFT_DAYS; d >= 0; d--) {
     const dk = N.addD(TODAY, -d);
-    for (const [b, u, f, t, flr] of shiftDefs) {
+    for (const [b, u, f, t] of shiftDefs) {
       const o = at(dk, f + ri(-8, 6)), c = at(dk, t + ri(-5, 15));
       if (o > NOW) continue;
-      S.shifts.push({ id: 'h' + (S.shifts.length + 1), u, b, flr, o, fl: 500, c: c < NOW ? c : null, _t: at(dk, t) });
+      S.shifts.push({ id: 'h' + (S.shifts.length + 1), u, b, o, fl: 500, c: c < NOW ? c : null, _t: at(dk, t) });
     }
   }
-  const shiftAt = (b, ts, flr) => { for (let i = S.shifts.length - 1; i >= 0; i--) { const h = S.shifts[i]; if (h.b === b && (!flr || h.flr === flr) && h.o <= ts && ts < (h.c || h._t)) return h; } if (flr) return shiftAt(b, ts); return null; };
-  const recAt = (b, ts, flr) => { const h = shiftAt(b, ts, flr); return h ? h.u : 'u2'; };
+  /* one desk: whoever is on shift serves men and ladies alike; a payment stays with the person who made the invoice */
+  const shiftAt = (b, ts, u) => { const on = S.shifts.filter(h => h.b === b && h.o <= ts && ts < (h.c || h._t)); return on.find(h => h.u === u) || on[Math.floor(ts / MIN) % on.length] || null; };
+  const recAt = (b, ts) => { const h = shiftAt(b, ts); return h ? h.u : 'u2'; };
 
   /* ---- members, subscriptions, invoices, payments ---- */
   onProg(.45, 'بنسجّل الأعضاء والاشتراكات');
@@ -174,12 +175,12 @@ N.seed = async (onProg = () => { }) => {
   const invQ = [];
   const mkInv = (m, dk, lines, ts, opt = {}) => {
     const tot = N.sum(lines, l => l.t) - (opt.disc || 0) - (opt.prAmt || 0);
-    const inv = { id: 'v' + (invQ.length + 1) + N.uid(), at: ts, m: m ? m.id : null, name: opt.name || null, lines, sub: N.sum(lines, l => l.t), disc: opt.disc || 0, prAmt: opt.prAmt || 0, promo: opt.promo || null, tot: Math.max(0, tot), dd: null, st: 'ok', by: recAt('b1', ts, m ? m.g : 'm'), b: 'b1', note: '' };
+    const inv = { id: 'v' + (invQ.length + 1) + N.uid(), at: ts, m: m ? m.id : null, name: opt.name || null, lines, sub: N.sum(lines, l => l.t), disc: opt.disc || 0, prAmt: opt.prAmt || 0, promo: opt.promo || null, tot: Math.max(0, tot), dd: null, st: 'ok', by: recAt('b1', ts), b: 'b1', note: '' };
     invQ.push(inv);
     return inv;
   };
   const mtPick = () => wpick([['cash', 54], ['insta', 19], ['card', 15], ['vf', 12]]);
-  const payInv = (inv, amt, ts, mt) => { const h = shiftAt(inv.b, ts, (R1u(inv.by) || {}).fl); S.pays.push({ id: N.uid('p'), inv: inv.id, at: ts, a: Math.round(amt), mt: mt || mtPick(), by: h ? h.u : inv.by, sh: h ? h.id : null, b: inv.b }); };
+  const payInv = (inv, amt, ts, mt) => { const h = shiftAt(inv.b, ts, inv.by); S.pays.push({ id: N.uid('p'), inv: inv.id, at: ts, a: Math.round(amt), mt: mt || mtPick(), by: h ? h.u : inv.by, sh: h ? h.id : null, b: inv.b }); };
   const R1u = id => S.users.find(u => u.id === id);
   const planW = (g, age) => [['m1', 28], ['s12', 14], ['s16', 10], ['m3', 16], ['m6', 6], ['y1', 3], ['off', g === 'f' ? 12 : age > 30 ? 7 : 3], ['stu', age < 24 ? 15 : 0], ['vip', 2.5]];
   const hourW = [.35, 0, 0, 0, 0, 0, 0, .9, .8, .6, .55, .5, .45, .4, .45, .6, .8, 1.2, 1.6, 1.8, 1.6, 1.3, .9, .6];
@@ -244,7 +245,7 @@ N.seed = async (onProg = () => { }) => {
       // past freezes for long plans
       if (p.fz && p.days >= 90 && r() < .14 && e < N.addD(TODAY, 200)) {
         const fs = N.addD(s, ri(10, Math.max(11, p.days - 30))); const days = ri(7, Math.min(p.fz, 21));
-        if (fs < TODAY) { const ft = N.addD(fs, days - 1); sub.fz.push({ f: fs, t: ft, days, why: pick(['سفر', 'امتحانات', 'إصابة', 'شغل']), by: recAt(b, at(fs, 700), g), at: at(fs, 700) }); sub.e = N.addD(sub.e, days); }
+        if (fs < TODAY) { const ft = N.addD(fs, days - 1); sub.fz.push({ f: fs, t: ft, days, why: pick(['سفر', 'امتحانات', 'إصابة', 'شغل']), by: recAt(b, at(fs, 700)), at: at(fs, 700) }); sub.e = N.addD(sub.e, days); }
       }
       first1 = false;
       const after = sub.e;
@@ -260,7 +261,7 @@ N.seed = async (onProg = () => { }) => {
   // currently frozen (5)
   actives().filter(m => { const s = R0.main(m); return s && s.k === 'time' && N.diffD(s.s, s.e) >= 89; }).slice(0, 5).forEach((m, i) => {
     const s = R0.main(m); const f = N.addD(TODAY, -ri(2, 9)); const days = [14, 10, 21, 7, 30][i];
-    s.fz = s.fz.filter(z => z.t < f); s.fz.push({ f, t: N.addD(f, days - 1), days, why: ['سفر', 'إصابة في الكتف', 'امتحانات', 'شغل برّه بني سويف', 'عملية بسيطة'][i], by: m.g === 'f' ? 'u4' : 'u3', at: at(f, 640) }); s.e = N.addD(s.e, days);
+    s.fz = s.fz.filter(z => z.t < f); s.fz.push({ f, t: N.addD(f, days - 1), days, why: ['سفر', 'إصابة في الكتف', 'امتحانات', 'شغل برّه بني سويف', 'عملية بسيطة'][i], by: recAt('b1', at(f, 640)), at: at(f, 640) }); s.e = N.addD(s.e, days);
   });
 
   /* ---- check-ins over the last 100 days ---- */
@@ -295,7 +296,7 @@ N.seed = async (onProg = () => { }) => {
         if (t > NOW - 2 * MIN) continue;
         used++;
         const gate = r() < .46;
-        const rec = { id: 'i' + S.ins.length.toString(36) + N.uid().slice(-3), m: m.id, t, b: 'b1', fl: m.g, by: gate ? 'gate' : recAt('b1', t, m.g), s: sub.id };
+        const rec = { id: 'i' + S.ins.length.toString(36) + N.uid().slice(-3), m: m.id, t, b: 'b1', fl: m.g, by: gate ? 'gate' : recAt('b1', t), s: sub.id };
         if (gate) rec.src = r() < .7 ? 'phone' : 'card';
         const stay = ri(55, 125) * MIN;
         if (r() < .62 && t + stay < NOW) rec.o = t + stay;
@@ -392,7 +393,7 @@ N.seed = async (onProg = () => { }) => {
         const bat = Math.min(start - ri(2, 70) * H, NOW - ri(1, 50) * MIN);
         let st = k < sl.cap ? 'in' : 'wait';
         if (start + sl.dur * MIN < NOW) st = st === 'wait' ? 'cxl' : (r() < .87 ? 'came' : r() < .6 ? 'no' : 'late');
-        S.bks.push({ id: 'b' + S.bks.length.toString(36), sl: sl.id, d: dk, m: m.id, at: bat, st, by: r() < .6 ? 'app' : recAt('b1', bat, sl.fl) });
+        S.bks.push({ id: 'b' + S.bks.length.toString(36), sl: sl.id, d: dk, m: m.id, at: bat, st, by: r() < .6 ? 'app' : recAt('b1', bat) });
         k++;
       }
     }

@@ -100,7 +100,9 @@ R.floors = (b = N.branchId || 'b1') => (R.branch(b) || {}).floors || [];
 R.floor = (id, b) => R.floors(b).find(f => f.id === id) || { id, ar: id === 'f' ? 'دور السيدات' : 'دور الرجالة', en: id === 'f' ? "Ladies' floor" : "Men's floor", loc: '', cap: 60 };
 /* X2 has one reception on the ground floor for both floors; after it men take their own door up to the first floor
    and ladies their own door on the ground floor. Only coaches belong to one floor. */
-R.myFl = (u = N.me) => (u && u.role === 'coach' && u.fl) || 'all';
+R.myFl = (u = N.me) => (u && u.role === 'coach' && (u.fl || R.floorOf(u))) || 'all';
+/* staff saved before the desk was shared may still say men's or ladies' reception: it is one reception for everyone */
+R.post = u => u.role === 'coach' ? (u.sp || '') : (u.sp || '').replace(/استقبال (الرجالة|السيدات)/g, 'الاستقبال');
 R.door = m => R.floorOf(m) === 'f' ? 'باب السيدات · الدور الأرضي' : 'باب الرجالة · يطلع الدور الأول';
 R.recFl = x => x.fl || (x.m ? R.floorOf(R.mem(x.m)) : 'm');
 /* privacy: ladies' photos and medical notes only for female staff and the owner */

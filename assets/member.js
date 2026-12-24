@@ -615,7 +615,7 @@ const workout = el => {
 };
 const ptPack = () => { const dk = N.today(); const ps = R.ptPacks(me).filter(x => x.s <= dk && x.e >= dk); return ps.find(x => x.n - (x.u || 0) > 0) || ps[0]; };
 const ptPlanned = pack => (R.ix().pt.get(me.id) || []).filter(x => x.st === 'plan' && x.sub === pack.id);
-const coachesHere = () => S().users.filter(u => u.role === 'coach' && u.on && u.b === me.b && (u.fl || 'm') === R.floorOf(me));
+const coachesHere = () => S().users.filter(u => u.role === 'coach' && u.on && u.b === me.b && R.myFl(u) === R.floorOf(me));
 const hour60 = () => L('60 min', '60 دقيقة');
 const coach = el => {
   const pack = ptPack();
