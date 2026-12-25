@@ -1,4 +1,4 @@
-/* X2 member app — English or Arabic, dark or light, on the X2 identity. Kept to the essentials:
+/* X2 member app — English or Arabic, dark or light, in X2's colors on Apple's interface guidelines. Kept to the essentials:
    entry code, plan, renew and pay, classes, workout. Reads and writes the same encrypted store as
    the staff system, so bookings and payments show up at reception and with the coach. */
 (() => {
@@ -32,10 +32,13 @@ const cloudErr = e => {
 const applyPrefs = () => {
   const de = document.documentElement;
   de.lang = LANG; de.dir = AR() ? 'rtl' : 'ltr'; de.dataset.theme = THEME;
-  const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = THEME === 'light' ? '#F4F4F2' : '#050505';
+  const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = THEME === 'light' ? '#F2F2F7' : '#000000';
   const cs = document.querySelector('meta[name="color-scheme"]'); if (cs) cs.content = THEME;
 };
 applyPrefs();
+/* text follows the size set on the phone; past this size the entry card no longer fits the screen */
+const capText = () => { const de = document.documentElement; de.style.fontSize = ''; if (parseFloat(getComputedStyle(de).fontSize) > 26) de.style.fontSize = '26px'; };
+capText(); document.addEventListener('visibilitychange', () => { if (!document.hidden) capText(); });
 const setLang = l => { LANG = l; try { localStorage.setItem(LK, l); } catch (e) { } applyPrefs(); if (me) shell(); else welcome(); };
 const setTheme = t => { THEME = t; try { localStorage.setItem(TK, t); } catch (e) { } applyPrefs(); refresh(); };
 const langSw = () => h`<div class="lng" role="group" aria-label="${L('Language', 'اللغة')}"><button type="button" data-lang="en" lang="en" class="${AR() ? '' : 'on'}" aria-pressed="${!AR()}">EN</button><button type="button" data-lang="ar" lang="ar" class="${AR() ? 'on' : ''}" aria-pressed="${AR()}">ع</button></div>`;
@@ -157,13 +160,18 @@ const back = fn => { if (layers.length) { if (fn) after = fn; history.back(); } 
 const backAll = fn => { if (layers.length) { if (fn) after = fn; history.go(-layers.length); } else if (fn) fn(); };
 
 const sheet = (title, opt = {}) => {
-  const el = N.el(String(h`<div class="sh-wrap"><div class="sh-bg"></div><div class="sh" role="dialog" aria-modal="true" aria-label="${title}"><div class="sh-grab"></div><div class="sh-h"><b>${title}</b><button class="ib" data-x aria-label="${L('Close', 'قفل')}">${ic('x')}</button></div><div class="sh-b"></div></div></div>`));
+  const el = N.el(String(h`<div class="sh-wrap"><div class="sh-bg"></div><div class="sh" role="dialog" aria-modal="true" aria-label="${title}"><div class="sh-top"><div class="sh-grab"></div><div class="sh-h"><b>${title}</b><button class="ib" data-x aria-label="${L('Close', 'قفل')}">${ic('x', 's')}</button></div></div><div class="sh-b"></div></div></div>`));
   document.body.appendChild(el);
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
   const sh = { el, b: el.querySelector('.sh-b'), open: true, set: x => N.set(sh.b, x), close: fn => back(fn) };
   pushLayer(() => { sh.open = false; clearInterval(sh.t); el.classList.remove('on'); setTimeout(() => el.remove(), 330); if (opt.onClose) opt.onClose(); });
   el.querySelector('.sh-bg').onclick = () => sh.close();
   el.querySelector('[data-x]').onclick = () => sh.close();
+  /* drag the top of the sheet down to close it; a short drag springs back */
+  const box = el.querySelector('.sh'), top = el.querySelector('.sh-top'); let y0 = null, dy = 0;
+  top.onpointerdown = e => { if (!sh.open || e.target.closest('[data-x]')) return; y0 = e.clientY; dy = 0; box.style.transition = 'none'; try { top.setPointerCapture(e.pointerId); } catch (x) { } };
+  top.onpointermove = e => { if (y0 == null) return; dy = Math.max(0, e.clientY - y0); box.style.transform = `translateY(${dy}px)`; };
+  top.onpointerup = top.onpointercancel = e => { if (y0 == null) return; y0 = null; box.style.transition = ''; box.style.transform = ''; if (e.type === 'pointerup' && dy > 90) sh.close(); };
   return sh;
 };
 const ask = (title, text, ok, danger) => new Promise(res => {
@@ -173,7 +181,7 @@ const ask = (title, text, ok, danger) => new Promise(res => {
 });
 const pages = [];
 const openPage = (title, fn) => {
-  const el = N.el(String(h`<section class="page" role="dialog" aria-label="${title}"><header class="page-h"><button class="ib" data-back aria-label="${L('Back', 'رجوع')}">${ic('arrow')}</button><b>${title}</b></header><div class="page-b"></div></section>`));
+  const el = N.el(String(h`<section class="page" role="dialog" aria-label="${title}"><header class="page-h"><button class="ib" data-back aria-label="${L('Back', 'رجوع')}">${raw('<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>')}</button><b>${title}</b></header><div class="page-b"></div></section>`));
   document.body.appendChild(el); document.body.style.overflow = 'hidden';
   const pg = { el, b: el.querySelector('.page-b'), title, draw: () => fn(pg.b, pg) };
   pages.push(pg);
@@ -231,7 +239,7 @@ const signInSheet = () => {
   const sh = sheet(L('Sign in', 'تسجيل الدخول'));
   sh.set(h`<form class="form" autocomplete="off" novalidate><div class="field"><label for="f-no">${L('Member number', 'رقم العضوية')}</label><input class="inp num" id="f-no" name="no" inputmode="numeric" placeholder="1042" autocomplete="off"></div>
     <div class="field"><label for="f-ph">${L('Mobile number', 'رقم الموبايل')}</label><input class="inp num" id="f-ph" name="ph" inputmode="tel" placeholder="01X XXXX XXXX" autocomplete="tel"></div>
-    <div class="err" data-err></div><button class="btn red block xl">${L('Sign in', 'دخول')}</button><p class="tiny mute" style="text-align:center">${L('No member number yet? Ask reception, or join from the app.', 'لسه معندكش رقم عضوية؟ اسأل الاستقبال، أو اشترك من الأبلكيشن.')}</p></form>`);
+    <div class="err" data-err role="alert"></div><button class="btn red block xl">${L('Sign in', 'دخول')}</button><p class="tiny mute" style="text-align:center">${L('No member number yet? Ask reception, or join from the app.', 'لسه معندكش رقم عضوية؟ اسأل الاستقبال، أو اشترك من الأبلكيشن.')}</p></form>`);
   const f = sh.b.querySelector('form'), err = sh.b.querySelector('[data-err]');
   setTimeout(() => f.no.focus(), 350);
   f.onsubmit = e => {
@@ -254,7 +262,7 @@ const signInLive = () => {
   const sh = sheet(L('Sign in', 'تسجيل الدخول'));
   sh.set(h`<form class="form" novalidate><div class="field"><label for="f-ph">${L('Mobile number', 'رقم الموبايل')}</label><input class="inp num" id="f-ph" name="ph" inputmode="tel" placeholder="01X XXXX XXXX" autocomplete="tel"></div>
     ${pwField('f-pw', L('Password', 'الباسورد'), 'current-password')}
-    <div class="err" data-err></div><button class="btn red block xl">${L('Sign in', 'دخول')}</button>
+    <div class="err" data-err role="alert"></div><button class="btn red block xl">${L('Sign in', 'دخول')}</button>
     <button type="button" class="btn line block" data-act-code>${L('First time? Use the code from reception', 'أول مرة؟ ادخل بالكود اللي من الاستقبال')}</button>
     <p class="tiny mute" style="text-align:center">${L('Reception gives every member and coach a 6-digit code to set up the app.', 'الاستقبال بيدّي كل عضو وكل كابتن كود من 6 أرقام عشان يفعّل الأبلكيشن.')}</p></form>`);
   const f = sh.b.querySelector('form'), err = sh.b.querySelector('[data-err]'), btn = f.querySelector('.btn.red');
@@ -275,7 +283,7 @@ const activateLive = () => {
     <form class="form" novalidate style="margin-top:14px"><div class="field"><label for="a-ph">${L('Mobile number', 'رقم الموبايل')}</label><input class="inp num" id="a-ph" name="ph" inputmode="tel" placeholder="01X XXXX XXXX" autocomplete="tel"></div>
     <div class="field"><label for="a-c">${L('Code from reception', 'الكود من الاستقبال')}</label><input class="inp num" id="a-c" name="c" inputmode="numeric" maxlength="7" autocomplete="one-time-code" placeholder="000000" style="letter-spacing:.3em"></div>
     ${pwField('a-pw', L('New password', 'باسورد جديد'), 'new-password')}
-    <div class="err" data-err></div><button class="btn red block xl">${L('Set up', 'فعّل')}</button></form>`);
+    <div class="err" data-err role="alert"></div><button class="btn red block xl">${L('Set up', 'فعّل')}</button></form>`);
   const f = sh.b.querySelector('form'), err = sh.b.querySelector('[data-err]'), btn = f.querySelector('.btn.red');
   setTimeout(() => f.ph.focus(), 350);
   f.onsubmit = async e => {
@@ -302,7 +310,7 @@ const joinPage = () => {
           ${LIVE ? pwField('j-pw', L('Choose a password', 'اختار باسورد'), 'new-password') : ''}
           <div class="field"><label>${L('Your floor', 'دورك')}</label><div class="pick">${[['m', L("Men's floor", 'دور الرجالة')], ['f', L("Ladies' floor", 'دور السيدات')]].map(x => h`<button type="button" class="${d.g === x[0] ? 'on' : ''}" data-g="${x[0]}">${x[1]}</button>`)}</div></div>
           <div class="field"><label>${L('Your goal', 'هدفك')}</label><div class="pick">${GOALS.slice(0, 4).map(x => h`<button type="button" class="${d.goal === x[0] ? 'on' : ''}" data-goal="${x[0]}">${goalT(x)}</button>`)}</div></div>
-          <div class="err" data-err></div><button class="btn red block xl">${L('Continue', 'كمّل')}</button></form>`);
+          <div class="err" data-err role="alert"></div><button class="btn red block xl">${L('Continue', 'كمّل')}</button></form>`);
       const f = b.querySelector('form'), err = b.querySelector('[data-err]');
       b.onclick = e => { const g = e.target.closest('[data-g]'); if (g) { d.g = g.dataset.g; b.querySelectorAll('[data-g]').forEach(x => x.classList.toggle('on', x === g)); } const o = e.target.closest('[data-goal]'); if (o) { d.goal = o.dataset.goal; b.querySelectorAll('[data-goal]').forEach(x => x.classList.toggle('on', x === o)); } };
       f.onsubmit = e => {
@@ -344,11 +352,11 @@ const planCard = (p, on) => h`<button class="plan ${on ? 'on' : ''}" data-plan="
 /* ================= shell & tabs ================= */
 const TABS = [['home', 'home', 'Home', 'الرئيسية'], ['classes', 'calendar', 'Classes', 'الكلاسات'], ['train', 'dumbbell', 'Train', 'التمرين'], ['me', 'user', 'Account', 'حسابي']];
 const shell = () => {
-  N.set(root, h`<div class="app"><main class="view" id="view"></main><nav class="tabs" aria-label="${L('Main', 'القايمة')}">${TABS.map(t => h`<button data-tab="${t[0]}" class="${t[0] === tab ? 'on' : ''}">${ic(t[1])}<span>${L(t[2], t[3])}</span></button>`)}</nav></div>`);
+  N.set(root, h`<div class="app"><main class="view" id="view"></main><nav class="tabs" aria-label="${L('Main', 'القايمة')}">${TABS.map(t => h`<button data-tab="${t[0]}" class="${t[0] === tab ? 'on' : ''}" ${t[0] === tab ? raw('aria-current="page"') : ''}>${ic(t[1])}<span>${L(t[2], t[3])}</span></button>`)}</nav></div>`);
   root.querySelector('.tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) goTab(b.dataset.tab); };
   draw(true);
 };
-const goTab = t => { tab = t; N.$$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t)); if (t !== 'train') stopRest(); draw(true); scrollTo(0, 0); };
+const goTab = t => { tab = t; N.$$('.tabs button').forEach(b => { const on = b.dataset.tab === t; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); if (t !== 'train') stopRest(); draw(true); scrollTo(0, 0); };
 const draw = anim => {
   clearInterval(qrT); const v = N.$('#view'); if (!v || !me) return;
   me = R.mem(me.id) || me;
@@ -509,10 +517,10 @@ const classes = v => {
   const list = R.slotsOn(dk, me.b).filter(x => (x.sl.g === 'any' || x.sl.g === me.g) && x.end > N.now());
   /* a timetable only: nothing is booked, you just come. The note says whether classes are in your plan */
   const st = R.status(me, dk), inPlan = !!(st.sub && ['active', 'expiring'].includes(st.k) && (R.plan(st.sub.p) || {}).cls) || R.subsOf(me).some(x => x.k === 'cls' && x.st === 'ok' && x.s <= dk && dk <= x.e && x.u < x.n);
-  N.set(v, h`<div class="top"><div class="grow"><div class="eb">${floorN(me)}</div><h1 class="h1">${L('Classes', 'الكلاسات')}</h1></div></div>
+  N.set(v, h`<div class="top"><div class="grow"><h1 class="h1">${L('Classes', 'الكلاسات')}</h1><div class="eb">${floorN(me)}</div></div></div>
     <div class="chips">${days.map((d, i) => dayChip(d, i, i === cDay, 'data-day'))}</div>
     <div class="stack" style="margin-top:16px">${list.map(clsCard)}${!list.length ? h`<div class="card">${empty('calendar', L('No more classes this day', 'مفيش كلاسات تانية اليوم ده'), L('Try another day.', 'جرّب يوم تاني.'))}</div>` : ''}</div>
-    ${list.length ? inPlan ? h`<p class="tiny mute" data-clsnote style="margin-top:16px;text-align:center">${L('Classes are in your plan. No booking, just come on time.', 'الكلاسات ضمن باقتك. من غير حجز، تعالى في الميعاد.')}</p>` : h`<div class="card" data-clsnote style="margin-top:16px;text-align:center"><div class="t1">${L('Classes are not in your plan', 'الكلاسات مش في باقتك')}</div><button class="btn sm red" style="margin-top:12px" data-act="renew" data-arg="cls">${L('Get access', 'اشترك')}</button></div>` : ''}`);
+    ${list.length ? inPlan ? h`<p class="tiny mute" data-clsnote style="margin-top:16px;text-align:center">${L('Classes are in your plan. No booking, just come on time.', 'الكلاسات ضمن باقتك. من غير حجز، تعالى في الميعاد.')}</p>` : h`<div class="card" data-clsnote style="margin-top:16px;text-align:center"><div class="h3">${L('Classes are not in your plan', 'الكلاسات مش في باقتك')}</div><button class="btn sm red" style="margin-top:12px" data-act="renew" data-arg="cls">${L('Get access', 'اشترك')}</button></div>` : ''}`);
   v.onclick = e => {
     const d = e.target.closest('[data-day]'); if (d) { cDay = +d.dataset.day; draw(); return; }
   };
@@ -579,7 +587,7 @@ const coach = el => {
     return;
   }
   const leftN = pack.n - (pack.u || 0), planned = ptPlanned(pack).length, canBook = leftN - planned > 0 && pack.e >= N.today();
-  N.set(el, h`<section class="pass" style="padding:16px"><div class="row"><div class="grow"><div class="lbl">${planN(R.plan(pack.p))}</div><div class="h3" style="margin-top:8px"><bdi>${coachN(pack.coach)}</bdi></div><div class="tiny mute" style="margin-top:4px">${L('Until ', 'لحد ')}${fDate(pack.e, true)}</div></div><div style="text-align:end"><b class="num" style="font:900 34px/1 var(--f)">${leftN}</b><div class="tiny mute">${L('of ' + pack.n + ' left', 'فاضل من ' + pack.n)}</div></div></div></section>
+  N.set(el, h`<section class="pass" style="padding:16px"><div class="row"><div class="grow"><div class="lbl">${planN(R.plan(pack.p))}</div><div class="h3" style="margin-top:8px"><bdi>${coachN(pack.coach)}</bdi></div><div class="tiny mute" style="margin-top:4px">${L('Until ', 'لحد ')}${fDate(pack.e, true)}</div></div><div style="text-align:end"><b class="num" style="font:var(--t-large)">${leftN}</b><div class="tiny mute">${L('of ' + pack.n + ' left', 'فاضل من ' + pack.n)}</div></div></div></section>
     <button class="btn red block xl" data-act="ptbook" style="margin-top:12px" ${canBook ? '' : raw('disabled')}>${L('Book a session', 'احجز حصة')}</button>
     ${!canBook && leftN > 0 ? h`<p class="tiny mute" style="text-align:center;margin-top:8px">${L('All your sessions are booked.', 'كل حصصك محجوزة.')}</p>` : ''}
     ${leftN <= 0 ? h`<button class="btn line block" data-act="ptbuy" data-arg="${pack.coach}" style="margin-top:8px">${L('Get more sessions', 'زوّد حصص')}</button>` : ''}
@@ -634,7 +642,7 @@ const history_ = el => {
   };
 };
 const train = v => {
-  N.set(v, h`<div class="top"><div class="grow"><div class="eb">${L('Train. Progress. Repeat.', 'اتمرن. اتقدم. كرر.')}</div><h1 class="h1">${L('Train', 'تمرينك')}</h1></div></div>
+  N.set(v, h`<div class="top"><div class="grow"><h1 class="h1">${L('Train', 'تمرينك')}</h1><div class="eb">${L('Train. Progress. Repeat.', 'اتمرن. اتقدم. كرر.')}</div></div></div>
     <div class="seg" role="tablist">${[['workout', 'Workout', 'البرنامج'], ['coach', 'Coach', 'الكوتش'], ['history', 'History', 'السجل']].map(s => h`<button role="tab" class="${trainSeg === s[0] ? 'on' : ''}" data-seg="${s[0]}">${L(s[1], s[2])}</button>`)}</div><div id="tseg" style="margin-top:16px"></div>`);
   v.querySelector('.seg').onclick = e => { const b = e.target.closest('[data-seg]'); if (b) { trainSeg = b.dataset.seg; if (trainSeg !== 'workout') stopRest(); draw(); } };
   const el = v.querySelector('#tseg');
@@ -647,7 +655,7 @@ const spark = (pts) => {
   const W = 320, H = 110, ys = pts.map(p => p.y), mn = Math.min(...ys), mx = Math.max(...ys), rg = Math.max(1, mx - mn);
   const xy = pts.map((p, i) => [12 + i * (W - 24) / (pts.length - 1), 14 + (1 - (p.y - mn) / rg) * (H - 34)]);
   const d = xy.map((q, i) => (i ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join(' ');
-  return raw(`<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path d="${d} L${xy[xy.length - 1][0]} ${H - 14} L${xy[0][0]} ${H - 14}Z" fill="rgba(225,6,6,.10)"/><path d="${d}" fill="none" stroke="#E10606" stroke-width="2" vector-effect="non-scaling-stroke"/>${xy.map(q => `<circle cx="${q[0]}" cy="${q[1]}" r="3" style="fill:var(--s1)" stroke="#E10606" stroke-width="2" vector-effect="non-scaling-stroke"/>`).join('')}</svg>`);
+  return raw(`<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path d="${d} L${xy[xy.length - 1][0]} ${H - 14} L${xy[0][0]} ${H - 14}Z" fill="rgba(255,69,58,.12)"/><path d="${d}" fill="none" stroke="#FF453A" stroke-width="2.5" vector-effect="non-scaling-stroke"/>${xy.map(q => `<circle cx="${q[0]}" cy="${q[1]}" r="3" style="fill:var(--s1)" stroke="#FF453A" stroke-width="2" vector-effect="non-scaling-stroke"/>`).join('')}</svg>`);
 };
 /* lives in Account as its own page, not a tab */
 const progressPage = () => openPage(L('My progress', 'تقدّمي'), v => {
@@ -668,7 +676,7 @@ const progressPage = () => openPage(L('My progress', 'تقدّمي'), v => {
 const logWeight = () => {
   const lw = S().meas.filter(x => x.m === me.id && x.w).sort(N.by('at')).pop();
   const sh = sheet(L('Log weight', 'سجّل وزنك'));
-  sh.set(h`<form class="form" novalidate><div class="field"><label for="lw">${L('Weight, kg', 'الوزن بالكيلو')}</label><input class="inp num" id="lw" name="w" inputmode="decimal" value="${lw ? lw.w : ''}" placeholder="80.5"></div><div class="err" data-err></div><button class="btn red block xl">${L('Save', 'حفظ')}</button></form>`);
+  sh.set(h`<form class="form" novalidate><div class="field"><label for="lw">${L('Weight, kg', 'الوزن بالكيلو')}</label><input class="inp num" id="lw" name="w" inputmode="decimal" value="${lw ? lw.w : ''}" placeholder="80.5"></div><div class="err" data-err role="alert"></div><button class="btn red block xl">${L('Save', 'حفظ')}</button></form>`);
   const f = sh.b.querySelector('form'); setTimeout(() => f.w.select(), 350);
   f.onsubmit = e => { e.preventDefault(); const w = Math.round(parseFloat(digits(f.w.value).replace(',', '.')) * 10) / 10; if (!(w >= 30 && w <= 250)) { sh.b.querySelector('[data-err]').textContent = L('Enter a weight between 30 and 250 kg.', 'اكتب وزن بين 30 و250 كيلو.'); return; } N.tx(s => { s.meas.push({ id: N.uid('q'), m: me.id, at: N.now(), w, by: 'self' }); N.audit.add(s, 'member.weight', 'member', me.id, me.name + ' · ' + w); }); sh.close(() => { toast(L('Logged: ', 'اتسجل: ') + w + ' ' + kg()); refresh(); }); };
 };
@@ -682,9 +690,9 @@ const account = v => {
   const mo = N.parse(N.today().slice(0, 8) + '01'), visits = R.insOf(me).filter(x => !x.v && x.t >= mo).length;
   const lw = S().meas.filter(x => x.m === me.id && x.w).sort(N.by('at')).pop();
   const dark = THEME === 'dark';
-  N.set(v, h`<div class="top"><div class="grow"><div class="eb">${L('Account', 'حسابي')}</div><h1 class="h1"><bdi>${first(me.name)}</bdi></h1></div></div>
-    <button class="card row" data-act="profile" style="width:100%;text-align:start">${av(me, 'l')}<span class="grow"><span class="h3" style="display:block"><bdi>${me.name}</bdi></span><span class="small mute num" style="display:block;margin-top:4px">#${me.no} · ${floorN(me)}</span></span>${chev}</button>
-    <button class="pass" data-act="membership" style="display:block;width:100%;text-align:start;margin-top:12px;padding:16px"><div class="row"><div class="grow"><div class="lbl">${L('My plan', 'اشتراكي')}</div><div class="h3" style="margin-top:8px">${planN(p)}</div><div class="tiny mute" style="margin-top:4px">${sub ? (st.k === 'future' ? L('Starts ', 'بيبدأ ') + fDate(sub.s, true) : (sub.e >= N.today() ? L('Until ', 'لحد ') : L('Ended ', 'خلص ')) + fDate(sub.e, true)) : L('Pick a plan to get started', 'اختار باقة وابدأ')}</div></div>${stChip(st)}</div></button>
+  N.set(v, h`<div class="top"><div class="grow"><h1 class="h1">${L('Account', 'حسابي')}</h1></div></div>
+    <div class="list"><button class="li" data-act="profile">${av(me, 'l')}<span class="grow"><span class="h2" style="display:block"><bdi>${me.name}</bdi></span><span class="t2 num" style="display:block">#${me.no} · ${floorN(me)}</span></span>${chev}</button>
+      <button class="li" data-act="membership"><span class="grow"><span class="t1" style="display:block">${planN(p)}</span><span class="t2" style="display:block">${sub ? (st.k === 'future' ? L('Starts ', 'بيبدأ ') + fDate(sub.s, true) : (sub.e >= N.today() ? L('Until ', 'لحد ') : L('Ended ', 'خلص ')) + fDate(sub.e, true)) : L('Pick a plan to get started', 'اختار باقة وابدأ')}</span></span>${stChip(st)}${chev}</button></div>
     <div class="sec"><div class="list">${row({ i: 'chart', t: L('My progress', 'تقدّمي'), s: L(pl(visits, 'visit') + ' this month', pl(visits, 'visit') + ' الشهر ده') + (lw ? ' · ' + lw.w + ' ' + kg() : ''), act: 'progress' })}</div></div>
     <div class="sec"><div class="list">
       ${row({ i: 'renew', t: L('Renew or change plan', 'جدّد أو غيّر باقتك'), act: 'renew' })}
@@ -702,7 +710,7 @@ const account = v => {
     </div></div>
     <div class="sec"><div class="list">
       ${!standalone() ? row({ i: 'download', t: L('Install the app', 'نزّل الأبلكيشن'), s: L('Add X2 to your home screen', 'حط X2 على الشاشة الرئيسية'), act: 'install' }) : ''}
-      ${row({ i: 'out', t: L('Sign out', 'تسجيل الخروج'), act: 'signout', noChev: true })}
+      ${row({ i: 'out', t: L('Sign out', 'تسجيل الخروج'), act: 'signout', noChev: true, cls: 'danger' })}
     </div></div>
     <div class="foot" style="margin-top:22px"><span class="badge">${L('Demo', 'ديمو')}</span> &nbsp;${L('Built by', 'تنفيذ')} <b>ATHR</b></div>`);
 };
@@ -724,8 +732,8 @@ const plansPage = filter => openPage(filter === 'cls' ? L('Class access', 'ال�
   const st = R.status(me), sub = st.sub, live = sub && ['active', 'expiring', 'frozen', 'future'].includes(st.k);
   const main = S().plans.filter(p => p.on && ['time', 'sess'].includes(p.k));
   const list = filter === 'cls' ? main.filter(p => p.cls).concat(S().plans.filter(p => p.on && p.k === 'cls')) : main;
-  N.set(b, h`<div class="row"><h1 class="h1 grow">${filter === 'cls' ? L('Get classes', 'اشترك في الكلاسات') : L('Plans', 'الباقات')}</h1>${S().plans.some(p => p.demo) ? h`<span class="badge">${L('Demo prices', 'أسعار تجريبية')}</span>` : ''}</div>
-    <p class="small soft" style="margin:8px 0 18px">${live ? L('Renewing? Your new plan starts the day after ' + fDate(sub.e) + '.', 'بتجدد؟ الباقة الجديدة بتبدأ من اليوم اللي بعد ' + fDate(sub.e) + '.') : L('Your plan starts once the payment is confirmed.', 'اشتراكك يبدأ أول ما الدفع يتأكد.')}</p>
+  N.set(b, h`${S().plans.some(p => p.demo) ? h`<div style="text-align:center;margin-bottom:8px"><span class="badge">${L('Demo prices', 'أسعار تجريبية')}</span></div>` : ''}
+    <p class="small soft" style="margin:0 4px 18px;text-align:center">${live ? L('Renewing? Your new plan starts the day after ' + fDate(sub.e) + '.', 'بتجدد؟ الباقة الجديدة بتبدأ من اليوم اللي بعد ' + fDate(sub.e) + '.') : L('Your plan starts once the payment is confirmed.', 'اشتراكك يبدأ أول ما الدفع يتأكد.')}</p>
     ${list.map(p => planCard(p, sub && sub.p === p.id && live))}`);
   b.onclick = e => { const p = e.target.closest('[data-plan]'); if (p) checkoutPage({ kind: 'plan', plan: p.dataset.plan }); };
 });
@@ -771,7 +779,7 @@ const checkoutPage = o => {
 };
 const sentView = (b, order, o) => {
   const desk = order.mt === 'desk';
-  N.set(b, h`<div class="done" style="padding-top:30px"><span class="done-i">${ic(desk ? 'receipt' : 'clock')}</span><h1 class="h1">${desk ? L('Order placed', 'الطلب اتسجل') : L('Payment sent', 'الدفع اتبعت')}</h1><p class="soft">${desk ? L('Pay ' + egp(order.tot) + ' at reception on your next visit.', 'ادفع ' + egp(order.tot) + ' في الاستقبال في زيارتك الجاية.') : L('Reception is checking your transfer. You get a notification once it is confirmed.', 'الاستقبال بيراجع التحويل. هيجيلك إشعار أول ما يتأكد.')}</p></div>
+  N.set(b, h`<div class="done" style="padding-top:30px"><span class="done-i ${desk ? '' : 'wait'}">${ic(desk ? 'check' : 'clock')}</span><h1 class="h1">${desk ? L('Order placed', 'الطلب اتسجل') : L('Payment sent', 'الدفع اتبعت')}</h1><p class="soft">${desk ? L('Pay ' + egp(order.tot) + ' at reception on your next visit.', 'ادفع ' + egp(order.tot) + ' في الاستقبال في زيارتك الجاية.') : L('Reception is checking your transfer. You get a notification once it is confirmed.', 'الاستقبال بيراجع التحويل. هيجيلك إشعار أول ما يتأكد.')}</p></div>
     <div class="card" style="margin-top:18px"><div class="sum">${order.lines.map(l => h`<div class="r"><span>${lineN(l)}</span><span class="num">${l.t < 0 ? neg(-l.t) : egp(l.t)}</span></div>`)}<div class="r tot"><span>${L('Total', 'الإجمالي')}</span><span class="num">${egp(order.tot)}</span></div></div></div>
     <button class="btn red block xl" data-home style="margin-top:18px">${L('Done', 'تمام')}</button>`);
   b.onclick = e => { if (e.target.closest('[data-home]')) backAll(() => goTab(o.kind === 'pt' ? 'train' : 'home')); };
@@ -842,7 +850,7 @@ const issueSheet = () => {
   const sh = sheet(L('Report a problem', 'بلّغ عن مشكلة'));
   const paint = txt => {
     sh.set(h`<div class="pick">${types.map(x => h`<button type="button" class="${d.t === x[0] ? 'on' : ''}" data-t="${x[0]}">${L(x[1], x[2])}</button>`)}</div>
-      <div class="field"><label for="i-t">${L('What happened', 'إيه اللي حصل')}</label><textarea class="inp" id="i-t" placeholder="${L('A few words are enough', 'كلمتين كفاية')}" dir="auto">${txt || ''}</textarea></div><div class="err" data-err></div><button class="btn red block xl" data-go>${L('Send', 'ابعت')}</button>`);
+      <div class="field"><label for="i-t">${L('What happened', 'إيه اللي حصل')}</label><textarea class="inp" id="i-t" placeholder="${L('A few words are enough', 'كلمتين كفاية')}" dir="auto">${txt || ''}</textarea></div><div class="err" data-err role="alert"></div><button class="btn red block xl" data-go>${L('Send', 'ابعت')}</button>`);
   };
   paint();
   sh.b.onclick = e => {

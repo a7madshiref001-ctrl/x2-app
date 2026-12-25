@@ -41,3 +41,13 @@ Live copy only. A device that has opened a page once online can open it again wi
 - Online, pages always come from the network first, so nothing needs bumping in `sw.js`. Keep raising `?v=` on changed scripts. A page loading extra files from code needs them in `LATER` in `sw.js`.
 - The Synced chip in the system shows "Opens offline: Ready" once the device is prepared.
 - If a device was signed out by the server, the chip says "Sign in to sync"; unsent work stays on the device.
+
+## Member app design, 25 Dec 2026
+
+`assets/member.css` follows Apple's Human Interface Guidelines, in X2's colors:
+
+- The phone's own font on the iOS text styles. `1rem` is the Body size (17) and follows the text size set on the phone. Nothing under 11.
+- Everything you press takes a touch at least 44 x 44.
+- Red is for what you can press or what needs attention. Quiet text is gray; done is green.
+- Glass only on what floats: tab bar, page buttons, rest timer, messages.
+- Reduce Motion, Reduce Transparency and Increase Contrast on the phone are respected.
