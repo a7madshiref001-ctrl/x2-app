@@ -449,9 +449,9 @@ table.tbl{width:100%;border-collapse:collapse;font-size:14px}
 .plansec+.plansec{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
 .plansec>h4{display:flex;align-items:baseline;gap:8px;margin:0 0 12px;font:800 15px "ES","CG"} .plansec>h4 small{font:700 11.5px "CG";color:var(--ink3)}
 .disc-box{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
-.disc-box .btn{min-height:46px} .disc-box .d20{font:800 18px "CG";min-width:84px;justify-content:center}
+.disc-box .btn{min-height:46px} .disc-box .btn b{font-size:16px}
 .disc-box .btn.on{background:var(--ink);color:#fff;border-color:var(--ink)}
-.disc-own{display:flex;flex:1;min-width:210px;gap:6px} .disc-own .inp{flex:1;min-width:0;min-height:46px}
+.disc-own{display:flex;gap:6px;margin-top:8px} .disc-own .inp{flex:1;min-width:0;min-height:46px}
 .pp{position:relative;padding:14px;border-radius:14px;border:1.5px solid var(--line);background:var(--card);text-align:start;transition:all var(--d2) var(--e);display:flex;flex-direction:column;gap:4px;min-height:112px}
 .pp:hover{border-color:var(--ink4);transform:translateY(-2px)}
 .pp.on{border-color:var(--ink);box-shadow:0 0 0 2px var(--ink);background:#fff}
@@ -656,3 +656,5 @@ table.tbl{width:100%;border-collapse:collapse;font-size:14px}
 .li.act .av{background:var(--bg2);color:var(--ink2)} .li.act .av.sens{background:var(--warn);color:#fff}
 .imgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:8px}
 .imgs button{padding:0;border-radius:12px;overflow:hidden;aspect-ratio:1;border:2px solid transparent;cursor:pointer} .imgs button.on{border-color:var(--ac)} .imgs img{width:100%;height:100%;object-fit:cover;display:block}
+/* payroll month switch */
+.pay-mo{gap:10px} .pay-mo b{min-width:120px;text-align:center;font-size:17px}

@@ -227,16 +227,15 @@ N.views.requests = {
           await N.confirm({ title: 'Order does not match', icon: 'alert', tone: 'bad', no: 'رجوع', text: 'الطلب ده مش مطابق للأسعار الحالية: ' + chk.why + '. لو الفلوس وصلت فعلًا اعمل البيع من الديسك بالسعر الصح، أو ارفض الطلب.', ok: 'تمام' });
           return;
         }
-        if (mt === 'desk') { const pick = await N.ask({ title: 'Collect', text: m.name + ' · ' + N.mt(o.tot), label: 'دفع إزاي', options: ['كاش', 'فيزا', 'إنستاباي', 'فودافون كاش'], ok: 'استلمت' }); if (!pick) return; mt = { 'كاش': 'cash', 'فيزا': 'card', 'إنستاباي': 'insta', 'فودافون كاش': 'vf' }[pick]; if (!mt) return N.toast('اختار طريقة الدفع من الزراير', 'bad'); if (mt === 'cash' && !(await N.needShift())) return; }
-        const shId = (R.curShift() || {}).id;
-        if (o.kind === 'due') R.collect(m, o.tot, mt, shId);
+        if (mt === 'desk') { const pick = await N.ask({ title: 'Collect', text: m.name + ' · ' + N.mt(o.tot), label: 'دفع إزاي', options: ['كاش', 'فيزا', 'إنستاباي', 'فودافون كاش'], ok: 'استلمت' }); if (!pick) return; mt = { 'كاش': 'cash', 'فيزا': 'card', 'إنستاباي': 'insta', 'فودافون كاش': 'vf' }[pick]; if (!mt) return N.toast('اختار طريقة الدفع من الزراير', 'bad'); }
+        if (o.kind === 'due') R.collect(m, o.tot, mt);
         else {
           if (o.upgrade) { const sub = S().subs.find(x => x.id === o.upgrade); if (sub && sub.st === 'ok') R.closeForUpgrade(sub, 'ترقية من الأبلكيشن'); }
           const lines = o.lines.map(l => Object.assign({}, l));
           lines.forEach(l => {
             if (l.start && l.start < N.today()) l.start = N.today();
           });
-          R.sell({ m, lines, prAmt: o.prAmt || 0, promo: o.promo || null, tot: o.tot, pays: [{ a: o.tot, mt }], sh: shId, note: 'طلب من الأبلكيشن' });
+          R.sell({ m, lines, prAmt: o.prAmt || 0, promo: o.promo || null, tot: o.tot, pays: [{ a: o.tot, mt }], note: 'طلب من الأبلكيشن' });
         }
         close('done'); N.toast((o.kind === 'due' ? 'الفلوس اتسجلت. ' : 'الاشتراك بدأ. ') + m.name + ' هيشوفه في الأبلكيشن على طول', 'ok'); return;
       }

@@ -24,13 +24,17 @@ N.TOURS.push(
     { before: closeAll, go: '#/classes', sel: '[data-newslot]', t: 'كلاس جديد', d: 'اختار الكلاس والأيام والساعة والكابتن، وبينزل في الجدول وفي أبلكيشن الأعضاء.' },
     { before: () => { const b = N.$('#wk .slot:not(.past):not(.cancel)'); if (b) b.click(); }, sel: '.sheet [data-edit]', t: 'عدّل كلاس موجود', d: 'اليوم والساعة والكابتن والعدد. التعديل بيظهر في أبلكيشن الأعضاء على طول.' },
   ] },
-  { en: 'Close your shift', ar: 'تقفيل الوردية', icon: 'cash', perm: 'sell', steps: [
-    { before: closeAll, go: '#/money/shift', sel: '[data-close], [data-open]', t: 'الدرج باسمك', d: 'بتفتح الوردية بالـ PIN بتاعك وبيقولك في الدرج كام. وإنت ماشي اكتب المبلغ اللي سايبه، وبعده الـ PIN، وتتقفل.' },
-    { sel: '[data-see], [data-open]', t: 'كشف الدرج', d: 'المبلغ متخبي لحد ما تكتب الـ PIN بتاعك، وبيستخبى لوحده بعد دقيقة. الساعة 12 بالليل الدرج بيتصفّى واليوم بيتقفل لوحده.' },
+  { en: 'The drawer', ar: 'الدرج', icon: 'cash', perm: 'sell', steps: [
+    { before: closeAll, go: '#/money/drawer', sel: '[data-see], [data-hide]', t: 'كشف الدرج', d: 'المبلغ متخبي لحد ما تكتب الـ PIN بتاعك، وبيستخبى لوحده بعد دقيقة. الساعة 12 بالليل الدرج بيتصفّى واليوم بيتقفل لوحده.' },
+    { sel: '#tc', t: 'كل حركة باسم صاحبها', d: 'أي بيع أو استرجاع أو صرف بيتسجل على الحساب اللي عمله. مفيش وردية تتفتح ولا تتقفل.' },
   ] },
   { en: 'Who owes money', ar: 'المتأخرات', icon: 'wallet', perm: 'sell', steps: [
     { before: closeAll, go: '#/money/debts', sel: '#view .grid.g3', t: 'كل المتأخرات في مكان', d: 'إجمالي اللي على الأعضاء واللي فات ميعاده.' },
     { sel: '[data-remind]', t: 'فكّره بضغطة', d: 'واتساب بيفتح والرسالة مكتوبة بالمبلغ والميعاد. «حصّل» بيسجل الفلوس على الفواتير الأقدم الأول.' },
+  ] },
+  { en: 'Payroll', ar: 'المرتبات', icon: 'wallet', perm: 'staff', steps: [
+    { before: closeAll, go: '#/payroll', sel: '#view .tbl', t: 'مرتبات الشهر', d: 'دوس على أي موظف: تضيف حافز أو خصم أو سلفة، وتعدّل مرتبه، وتصرفه.' },
+    { sel: '[data-all]', t: 'اصرف الكل', d: 'بيصرف كل المرتبات اللي لسه، وبيسجلها في المصروفات لوحده.' },
   ] },
   { en: 'Who did what', ar: 'سجل الحركة', icon: 'history', perm: 'security', steps: [
     { before: closeAll, go: '#/activity', sel: '#ap', t: 'كل واحد عمل كام حركة', d: 'دوس على أي حد تشوف حركاته بس. الرقم الأحمر هو الحركات الحساسة.' },

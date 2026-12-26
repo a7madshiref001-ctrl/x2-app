@@ -361,7 +361,7 @@ N.receipt = async (inv) => {
   return h`<div class="rcpt ${inv.st === 'void' ? 'void' : ''}"><h4>${s.gym.name}</h4><div class="c">${s.gym.ar} · ${(R.branch(inv.b) || {}).name}</div><div class="c">${N.fph(s.gym.phone)}</div><hr>
   <table><tr><td>فاتورة</td><td class="n">#${inv.no}</td></tr><tr><td>التاريخ</td><td class="n">${N.dk(inv.at)} ${N.ft(inv.at)}</td></tr>${m ? h`<tr><td>العضو</td><td class="n">${m.name} · ${m.no}</td></tr>` : ''}<tr><td>الموظف</td><td class="n">${R.uname(inv.by)}</td></tr></table><hr>
   <table>${inv.lines.map(l => h`<tr><td>${l.d}${l.q > 1 ? ' × ' + l.q : ''}</td><td class="n">${N.fmt(l.t)}</td></tr>`)}
-  ${inv.prAmt ? h`<tr><td>كود ${inv.promo}</td><td class="n">-${N.fmt(inv.prAmt)}</td></tr>` : ''}${inv.disc ? h`<tr><td>خصم</td><td class="n">-${N.fmt(inv.disc)}</td></tr>` : ''}
+  ${inv.prAmt ? h`<tr><td>كود ${inv.promo}</td><td class="n">-${N.fmt(inv.prAmt)}</td></tr>` : ''}${inv.disc ? h`<tr><td>${inv.dn || 'خصم'}</td><td class="n">-${N.fmt(inv.disc)}</td></tr>` : ''}
   <tr class="tot"><td>الإجمالي</td><td class="n">${N.fmt(inv.tot)} ج.م</td></tr>
   ${pays.map(p => h`<tr><td>${p.a < 0 ? 'استرجاع' : 'مدفوع'} ${R.METHODS[p.mt][1]}</td><td class="n">${N.fmt(p.a)}</td></tr>`)}
   ${due ? h`<tr><td><b>المتبقي</b> (لحد ${N.fd(inv.dd)})</td><td class="n"><b>${N.fmt(due)}</b></td></tr>` : ''}</table><hr>
@@ -489,9 +489,9 @@ N.NAV = [
   ['Today', [['home', 'Overview', 'نظرة عامة', 'home', 'reports'], ['desk', 'Front desk', 'الاستقبال', 'desk', 'checkin'], ['coach', 'My day', 'يومي', 'calendar', '@coach']]],
   ['People', [['members', 'Members', 'الأعضاء', 'users', null], ['requests', 'App requests', 'طلبات الأبلكيشن', 'phone', 'checkin']]],
   ['Training', [['classes', 'Classes', 'الكلاسات', 'zap', null], ['pt', 'Personal training', 'البرايفت', 'award', null]]],
-  ['Money', [['money', 'Payments', 'الفلوس والورديات', 'wallet', 'sell'], ['plans', 'Plans', 'الباقات والعروض', 'tag', null]]],
+  ['Money', [['money', 'Payments', 'الفلوس والدرج', 'wallet', 'sell'], ['plans', 'Plans', 'الباقات والعروض', 'tag', null]]],
   ['Gym', [['messages', 'Messages', 'رسايل واتساب', 'wa', 'messages'], ['staff', 'Team', 'الفريق', 'idcard', null]]],
-  ['Control', [['activity', 'Activity', 'سجل الحركة', 'history', 'security'], ['reports', 'Reports', 'التقارير', 'bars', 'reports'], ['security', 'Security', 'الأمان', 'shield', 'security'], ['settings', 'Settings', 'الإعدادات', 'settings', 'settings']]],
+  ['Control', [['payroll', 'Payroll', 'المرتبات', 'wallet', 'staff'], ['activity', 'Activity', 'سجل الحركة', 'history', 'security'], ['reports', 'Reports', 'التقارير', 'bars', 'reports'], ['security', 'Security', 'الأمان', 'shield', 'security'], ['settings', 'Settings', 'الإعدادات', 'settings', 'settings']]],
 ];
 N.navOk = perm => perm == null || (perm === '@coach' ? N.me.role === 'coach' : R.can(perm));
 N.navCount = k => {
@@ -599,7 +599,7 @@ N.cmdk = () => {
   const acts = [
     { t: 'عضو جديد', icon: 'userplus', k: 'F2', fn: () => N.join && N.join() },
     { t: 'تذكرة يوم واحد', icon: 'ticket', k: 'F3', fn: () => N.dayPass && N.dayPass() },
-    { t: 'افتح / اقفل الوردية', icon: 'cash', fn: () => N.go('#/money/shift') },
+    { t: 'الدرج', icon: 'cash', fn: () => N.go('#/money/drawer') },
     { t: 'اقفل الشاشة', icon: 'lock', k: 'Ctrl L', fn: () => N.lock('manual') },
     { t: 'الشرح والجولات', icon: 'guide', fn: () => N.guide() },
   ];

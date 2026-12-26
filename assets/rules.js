@@ -24,7 +24,6 @@ R.PERMS = [
   ['void', 'Void invoice', 'إلغاء فاتورة'],
   ['cash_move', 'Cash in / out', 'إدخال وصرف من الدرج'],
   ['expense', 'Record expenses', 'تسجيل مصروفات'],
-  ['shift_all', 'Manage all shifts', 'كل الورديات'],
   ['classes', 'Edit classes', 'تعديل الكلاسات'],
   ['pt_manage', 'Manage PT', 'إدارة البرايفت'],
   ['messages', 'WhatsApp messages', 'رسايل واتساب'],
@@ -356,16 +355,24 @@ R.movePlan = (id, by) => N.tx(s => {
   A(s, 'plan.order', 'plan', p.id, 'ترتيب ' + p.ar);
 });
 
+/* ready discounts: the owner writes them once in Settings, and they are one press in every sale. Anything else is typed by hand with a reason. */
+R.DISCS = [{ id: 'd20', ar: 'خصم', v: 20, pct: true, on: true }];
+R.discs = all => (S().settings.discs || R.DISCS).filter(d => all || d.on);
+R.discText = d => d.pct ? d.v + '%' : N.mt(d.v);
+R.setDiscs = (L, what, ok) => { if (!N.me || N.me.role !== 'owner') return false; N.tx(s => { s.settings.discs = L; A(s, 'discount.set', 'settings', null, what, null, ok); }); return true; };
+
 /* the one place money comes in */
 R.sell = o => N.tx(s => {
   const dk = N.today();
   const invNo = N.nextNo(s, 'inv');
-  const inv = { id: N.uid('v'), no: invNo, at: N.now(), m: o.m ? o.m.id : null, name: o.name || null, lines: o.lines.map(l => Object.assign({}, l)), sub: N.sum(o.lines, l => l.t), disc: o.disc || 0, prAmt: o.prAmt || 0, promo: o.promo || null, tot: o.tot, dd: null, st: 'ok', by: N.me && N.me.id, b: N.branchId || 'b1', sh: o.sh || null, note: o.note || '' };
+  const inv = { id: N.uid('v'), no: invNo, at: N.now(), m: o.m ? o.m.id : null, name: o.name || null, lines: o.lines.map(l => Object.assign({}, l)), sub: N.sum(o.lines, l => l.t), disc: o.disc || 0, prAmt: o.prAmt || 0, promo: o.promo || null, tot: o.tot, dd: null, st: 'ok', by: N.me && N.me.id, b: N.branchId || 'b1', note: o.note || '' };
+  if (inv.disc && o.dn) inv.dn = o.dn;   // which ready discount
+  if (inv.disc && o.dw) inv.dw = o.dw;   // why, when it was typed by hand
   if (o.ok) inv.ok = o.ok;
   s.invs.push(inv);
   const paidNow = N.sum(o.pays || [], p => p.a);
   if (inv.tot - paidNow > 0.5) inv.dd = o.dd || N.addD(dk, 7);
-  (o.pays || []).filter(p => p.a > 0).forEach(p => s.pays.push({ id: N.uid('p'), inv: inv.id, at: inv.at, a: Math.round(p.a), mt: p.mt, by: inv.by, sh: o.sh || null, b: inv.b }));
+  (o.pays || []).filter(p => p.a > 0).forEach(p => s.pays.push({ id: N.uid('p'), inv: inv.id, at: inv.at, a: Math.round(p.a), mt: p.mt, by: inv.by, b: inv.b }));
   if (o.promo) { const pr = s.promos.find(x => x.code === o.promo); if (pr) pr.used = (pr.used || 0) + 1; }
   const created = [];
   const ratio = inv.sub > 0 ? inv.tot / inv.sub : 1;
@@ -380,23 +387,23 @@ R.sell = o => N.tx(s => {
     }
   });
   const what = inv.lines.map(l => l.d).join(' + ');
-  A(s, 'sale', 'invoice', inv.id, '#' + inv.no + ' · ' + (o.m ? o.m.name : (o.name || 'عميل')) + ' · ' + what + ' · ' + N.mt(inv.tot) + (inv.disc ? ' · خصم ' + N.mt(inv.disc) : '') + (o.waived ? ' · إعفاء من رسوم ' + N.mt(o.waived) : ''), (inv.disc || inv.prAmt) ? { disc: inv.disc, promo: inv.promo } : null, o.ok);
+  A(s, 'sale', 'invoice', inv.id, '#' + inv.no + ' · ' + (o.m ? o.m.name : (o.name || 'عميل')) + ' · ' + what + ' · ' + N.mt(inv.tot) + (inv.disc ? ' · خصم ' + N.mt(inv.disc) + (inv.dn ? ' (' + inv.dn + ')' : inv.dw ? ' يدوي، السبب: ' + inv.dw : '') : '') + (o.waived ? ' · إعفاء من رسوم ' + N.mt(o.waived) : ''), (inv.disc || inv.prAmt) ? Object.assign({ disc: inv.disc, promo: inv.promo }, inv.dn ? { dn: inv.dn } : null, inv.dw ? { dw: inv.dw } : null) : null, o.ok);
   return { inv, subs: created };
 });
-R.collect = (m, amount, mt, sh) => N.tx(s => {
+R.collect = (m, amount, mt) => N.tx(s => {
   let left = Math.round(amount); const done = [];
   const open = R.invsOf(m).filter(i => R.due(i) > 0).sort(N.by('at'));
   for (const i of open) {
     if (left <= 0) break;
     const a = Math.min(left, R.due(i));
-    s.pays.push({ id: N.uid('p'), inv: i.id, at: N.now(), a, mt, by: N.me && N.me.id, sh: sh || null, b: N.branchId || 'b1', kind: 'debt' });
+    s.pays.push({ id: N.uid('p'), inv: i.id, at: N.now(), a, mt, by: N.me && N.me.id, b: N.branchId || 'b1', kind: 'debt' });
     left -= a; done.push(i.no);
   }
   A(s, 'debt.collect', 'member', m.id, m.name + ' · ' + N.mt(amount) + ' · فواتير ' + done.map(x => '#' + x).join(' '));
   return done;
 });
-R.refund = (inv, amount, mt, why, ok, sh) => N.tx(s => {
-  s.pays.push({ id: N.uid('p'), inv: inv.id, at: N.now(), a: -Math.round(amount), mt, by: N.me && N.me.id, sh: sh || null, b: N.branchId || 'b1', kind: 'refund', why, ok });
+R.refund = (inv, amount, mt, why, ok) => N.tx(s => {
+  s.pays.push({ id: N.uid('p'), inv: inv.id, at: N.now(), a: -Math.round(amount), mt, by: N.me && N.me.id, b: N.branchId || 'b1', kind: 'refund', why, ok });
   A(s, 'refund', 'invoice', inv.id, '#' + inv.no + ' · ' + N.mt(amount) + ' · ' + why, { mt }, ok);
 });
 R.voidInv = (inv, why, ok) => N.tx(s => {
@@ -414,8 +421,8 @@ R.voidInv = (inv, why, ok) => N.tx(s => {
   });
   if (v.promo) { const pr = s.promos.find(x => x.code === v.promo); if (pr && pr.used > 0) pr.used--; }
   const net = {}; s.pays.filter(p => p.inv === v.id).forEach(p => { net[p.mt] = (net[p.mt] || 0) + p.a; });
-  const paid = R.paid(v) - R.refunded(v), sh = R.curShift();
-  Object.entries(net).forEach(([mt, a]) => { if (a > 0) s.pays.push({ id: N.uid('p'), inv: v.id, at: N.now(), a: -a, mt, by: N.me && N.me.id, sh: sh ? sh.id : null, b: N.branchId || 'b1', kind: 'refund', why: 'إلغاء فاتورة', ok }); });
+  const paid = R.paid(v) - R.refunded(v);
+  Object.entries(net).forEach(([mt, a]) => { if (a > 0) s.pays.push({ id: N.uid('p'), inv: v.id, at: N.now(), a: -a, mt, by: N.me && N.me.id, b: N.branchId || 'b1', kind: 'refund', why: 'إلغاء فاتورة', ok }); });
   A(s, 'invoice.void', 'invoice', v.id, '#' + v.no + ' · ' + why, { paid }, ok);
 });
 
@@ -463,11 +470,11 @@ R.transfer = (sub, to, ok) => N.tx(s => {
   A(s, 'transfer', 'member', x.m, (R.mem(x.m) || {}).name + ' ← ' + to.name + ' · ' + (L.sess != null ? N.sess(L.sess) : N.days(L.days)), null, ok);
   return nsub;
 });
-R.cancelSub = (sub, refund, mt, why, ok, sh) => N.tx(s => {
+R.cancelSub = (sub, refund, mt, why, ok) => N.tx(s => {
   const x = s.subs.find(y => y.id === sub.id); x.st = 'cxl'; x.cx = { at: N.now(), why, by: N.me && N.me.id, ok }; x.e = N.addD(N.today(), -1);
   const inv = x.inv && s.invs.find(i => i.id === x.inv);
   if (inv) { const due = R.due(inv); if (due > 0) inv.adj = (inv.adj || 0) + due; }
-  if (refund > 0 && inv) s.pays.push({ id: N.uid('p'), inv: inv.id, at: N.now(), a: -Math.round(refund), mt, by: N.me && N.me.id, sh: sh || null, b: N.branchId || 'b1', kind: 'refund', why, ok });
+  if (refund > 0 && inv) s.pays.push({ id: N.uid('p'), inv: inv.id, at: N.now(), a: -Math.round(refund), mt, by: N.me && N.me.id, b: N.branchId || 'b1', kind: 'refund', why, ok });
   A(s, 'sub.cancel', 'member', x.m, (R.mem(x.m) || {}).name + ' · ' + (R.plan(x.p) || {}).ar + ' · استرجاع ' + N.mt(refund) + ' · ' + why, null, ok);
 });
 /* what a cancelled plan should give back: what was paid for it less what was used, by sessions if it has them, by days if not */
@@ -485,12 +492,9 @@ R.refundQuote = (sub, dk = N.today()) => {
 R.refundable = m => R.subsOf(m).filter(x => x.st === 'ok' && x.e >= N.today());
 
 /* ---------- one drawer per branch ----------
-   There is one box of cash. Whoever holds it opens a shift on it, and hands it over by closing. Nobody types what they
-   start with: it is what the last one left. At midnight the old cash leaves the drawer and the day is closed, even in
-   the middle of a shift. All of this is worked out from the records, so every device gets the same answer and nothing
-   has to be running at midnight. */
-R.openShifts = b => S().shifts.filter(x => !x.c && (!b || x.b === b)).sort(N.by('o'));
-R.curShift = (b = N.branchId || 'b1') => { const L = R.openShifts(b); return L.find(x => N.me && x.u === N.me.id) || L[0] || null; };
+   There is one box of cash and no shifts: everybody works on it, and every movement carries the name of the account that
+   made it. At midnight the cash leaves the drawer and the day is closed. All of this is worked out from the records, so
+   every device gets the same answer and nothing has to be running at midnight. */
 /* cash in and out of a branch's drawer between two moments (both included) */
 R.cashFlow = (b, from, to, s = S()) => {
   const hit = x => (x.b || 'b1') === b && x.at >= from && x.at <= to, cash = x => x.mt === 'cash' && hit(x);
@@ -499,7 +503,8 @@ R.cashFlow = (b, from, to, s = S()) => {
   const cin = N.sum(mv.filter(x => x.k === 'in'), x => x.a), cout = N.sum(mv.filter(x => x.k === 'out'), x => x.a), exp = N.sum(s.exps.filter(cash), x => x.a);
   return { sales, refunds, cin, cout, exp, net: sales - refunds + cin - cout - exp };
 };
-/* what should be in the drawer at a moment: what the last person counted today, or nothing at midnight, and what moved since */
+/* what should be in the drawer at a moment: what moved since midnight.
+   Shifts are gone, but days that had them still start from what was counted then, so their closed totals do not change. */
 R.inDrawer = (b = N.branchId || 'b1', t = N.now(), s = S()) => {
   const m0 = N.sod(t); let from = m0, base = 0;
   s.shifts.forEach(x => {
@@ -520,32 +525,79 @@ R.dayClose = (b, dk) => {
 /* the day that has just closed stays within reach for two hours */
 R.DAY_PEEK = 2;
 R.lastDay = (t = N.now()) => { const m0 = N.sod(t); return t - m0 < R.DAY_PEEK * N.HOUR ? N.dk(m0 - 1) : null; };
-/* one shift: everything taken on it by method, and how today's drawer adds up */
-R.drawer = sh => {
-  const pays = S().pays.filter(p => p.sh === sh.id), by = {}; Object.keys(R.METHODS).forEach(k => by[k] = 0);
-  pays.forEach(p => { by[p.mt] = (by[p.mt] || 0) + p.a; });
-  const b = sh.b || 'b1', end = sh.c || N.now(), m0 = N.sod(end), swept = sh.o < m0, f = R.cashFlow(b, Math.max(sh.o, m0), end);
-  const expected = sh.c ? sh.exp : R.inDrawer(b, end);
-  return Object.assign(f, { by, swept, start: swept ? 0 : sh.fl || 0, expected, total: N.sum(pays, p => p.a), n: new Set(pays.map(p => p.inv)).size });
+/* who moved money between two moments, and how much. Sales, debts, refunds, drawer moves and expenses all count. */
+R.byPerson = (b, from, to = N.now()) => {
+  const s = S(), P = new Map(), hit = x => (x.b || 'b1') === b && x.at >= from && x.at <= to;
+  const at = u => P.get(u) || P.set(u, { u, n: 0, cash: 0, other: 0, back: 0, out: 0, L: [] }).get(u);
+  s.pays.forEach(p => { if (!hit(p)) return; const x = at(p.by); x.n++; if (p.a < 0) x.back -= p.a; else if (p.mt === 'cash') x.cash += p.a; else x.other += p.a; x.L.push({ k: 'pay', at: p.at, a: p.a, x: p }); });
+  s.moves.forEach(m => { if (!hit(m)) return; const x = at(m.by); x.n++; if (m.k === 'out') x.out += m.a; x.L.push({ k: 'move', at: m.at, a: m.k === 'out' ? -m.a : m.a, x: m }); });
+  s.exps.forEach(e => { if (!hit(e)) return; const x = at(e.by); x.n++; x.out += e.a; x.L.push({ k: 'exp', at: e.at, a: -e.a, x: e }); });
+  return [...P.values()].map(x => { x.L.sort(N.by('at', -1)); x.total = x.cash + x.other - x.back; return x; }).sort((x, y) => y.total - x.total || y.n - x.n);
 };
-R.openShift = () => {
-  const b = N.branchId || 'b1'; if (R.curShift(b)) return null;
-  return N.tx(s => { const sh = { id: N.uid('h'), u: N.me.id, b, o: N.now(), fl: R.inDrawer(b), auto: 1 }; s.shifts.push(sh); A(s, 'shift.open', 'shift', sh.id, 'استلم الدرج وفيه ' + N.mt(sh.fl)); return sh; });
-};
-/* by: who closed it with their own PIN, when that is a manager and not the one who opened it */
-R.closeShift = (sh, left, note, by) => N.tx(s => {
-  const x = s.shifts.find(y => y.id === sh.id); if (!x || x.c) return null;
-  const now = N.now(), exp = R.inDrawer(x.b || 'b1', now);
-  x.c = now; x.cnt = Math.round(left); x.exp = exp; x.var = x.cnt - exp; x.cn = note || ''; if (by) x.ok = by;
-  A(s, 'shift.close', 'shift', x.id, R.uname(x.u) + ' · المفروض ' + N.mt(x.exp) + ' · في الدرج ' + N.mt(x.cnt) + (x.var ? ' · ' + R.varText(x.var) : ''), x.var ? { var: x.var } : null, by);
-  return x;
-});
-R.varText = v => v ? (v < 0 ? 'ناقص ' : 'زيادة ') + N.mt(Math.abs(v)) : 'مظبوط';
-R.cashMove = (k, a, why, ok) => N.tx(s => { const sh = R.curShift(); const mv = { id: N.uid('c'), sh: sh && sh.id, k, a: Math.round(a), why, at: N.now(), by: N.me.id, b: N.branchId || 'b1', ok }; s.moves.push(mv); A(s, 'cash.' + k, 'shift', sh && sh.id, N.mt(a) + ' · ' + why, null, ok); });
-R.expense = (cat, a, mt, why, ok) => N.tx(s => { const sh = R.curShift(); const e = { id: N.uid('e'), at: N.now(), cat, a: Math.round(a), mt, why, by: N.me.id, sh: mt === 'cash' && sh ? sh.id : null, b: N.branchId || 'b1', ok }; s.exps.push(e); A(s, 'expense', 'expense', e.id, R.EXP[cat] + ' · ' + N.mt(a) + ' · ' + why, null, ok); });
+R.cashMove = (k, a, why, ok) => N.tx(s => { const mv = { id: N.uid('c'), k, a: Math.round(a), why, at: N.now(), by: N.me.id, b: N.branchId || 'b1', ok }; s.moves.push(mv); A(s, 'cash.' + k, 'drawer', mv.id, N.mt(a) + ' · ' + why, null, ok); });
+R.expense = (cat, a, mt, why, ok) => N.tx(s => { const e = { id: N.uid('e'), at: N.now(), cat, a: Math.round(a), mt, why, by: N.me.id, b: N.branchId || 'b1', ok }; s.exps.push(e); A(s, 'expense', 'expense', e.id, R.EXP[cat] + ' · ' + N.mt(a) + ' · ' + why, null, ok); });
 /* repairs and goods stay readable on old expenses, but are no longer offered */
 R.EXP_OFF = ['maint', 'stock'];
 R.EXP = { rent: 'إيجار', salary: 'مرتبات', power: 'كهربا ومياه', maint: 'صيانة', clean: 'نظافة', supply: 'مستلزمات', ads: 'إعلانات', stock: 'بضاعة', other: 'أخرى' };
+
+/* ---------- payroll ----------
+   Bonuses, deductions and advances are lines in `adv` (k: bonus / ded / adv; the old ones have no k and are advances), each on
+   a month. Paying a salary, and giving an advance, is an expense too, so profit is right without typing it twice. A paid
+   month keeps the numbers it was paid with. Nothing is erased: a cancelled line stays, marked, with an opposite expense. */
+R.PAY_FROM = { out: 'كاش من بره الدرج', cash: 'كاش من الدرج', insta: 'إنستاباي', vf: 'فودافون كاش', bank: 'تحويل بنكي' };
+R.payMo = (ts = N.now()) => N.dk(ts).slice(0, 7);
+R.addMo = (mo, n) => { const [y, m] = mo.split('-').map(Number); return N.dk(new Date(y, m - 1 + n, 1).getTime()).slice(0, 7); };
+R.slipOf = (uid, mo) => S().exps.find(e => e.slip && e.pu === uid && e.mo === mo && !e.x) || null;
+R.payItems = (uid, mo) => S().adv.filter(x => x.u === uid && !x.x && (x.mo || R.payMo(x.at)) === mo).sort(N.by('at'));
+R.workDays = (uid, mo) => new Set(S().att.filter(a => a.u === uid).map(a => N.today(a.i)).filter(d => d.startsWith(mo))).size;
+R.payRow = (u, mo) => {
+  const slip = R.slipOf(u.id, mo), items = R.payItems(u.id, mo);
+  if (slip) return Object.assign({ u, mo, slip, items }, slip.slip);
+  /* a month paid before it ended leaves the rest of its commissions to the next one */
+  const prev = R.slipOf(u.id, R.addMo(mo, -1)), a = N.parse(mo + '-01'), from = prev && prev.at < a ? prev.at + 1 : a, to = N.parse(R.addMo(mo, 1) + '-01');
+  const pt = u.role === 'coach' ? Math.round(N.sum(S().pt.filter(x => x.coach === u.id && x.st === 'done' && x.at >= from && x.at < to), x => { const pk = R.ix().sub.get(x.sub); return pk && pk.n ? pk.price / pk.n : 0; }) * (u.ptPct || 0) / 100) : 0;
+  const sales = u.salePct ? Math.round(N.sum(S().invs.filter(i => i.by === u.id && i.at >= from && i.at < to && i.st !== 'void'), i => i.tot) * u.salePct / 100) : 0;
+  const of = k => N.sum(items.filter(x => (x.k || 'adv') === k), x => x.a), base = Math.round(u.sal || 0), bonus = of('bonus'), ded = of('ded'), adv = of('adv');
+  return { u, mo, slip: null, items, base, ptPct: u.ptPct || 0, salePct: u.salePct || 0, pt, sales, bonus, ded, adv, net: Math.round(base + pt + sales + bonus - ded - adv) };
+};
+/* everyone who is owed something that month: who works here, and who was stopped but still has a line in it */
+R.payroll = mo => S().users.filter(u => u.role !== 'owner' && (!u.since || String(u.since).slice(0, 7) <= mo) && (u.on || (u.offAt && u.offAt.slice(0, 7) >= mo) || R.slipOf(u.id, mo) || R.payItems(u.id, mo).length)).map(u => R.payRow(u, mo));
+const payExp = (s, u, a, mt, why, ok, more) => { const e = Object.assign({ id: N.uid('e'), at: N.now(), cat: 'salary', a: Math.round(a), mt, why, by: N.me.id, b: N.branchId || u.b || 'b1', pu: u.id }, ok ? { ok } : null, more); s.exps.push(e); return e; };
+R.payAdd = (k, u, a, why, mo, mt, ok) => !R.slipOf(u.id, mo) && N.tx(s => {
+  const x = { id: N.uid('ad'), k, u: u.id, at: N.now(), a: Math.round(a), why, mo, by: N.me.id }; if (ok) x.ok = ok;
+  if (k === 'adv') x.e = payExp(s, u, a, mt, 'سلفة ' + R.uname(u.id), ok).id;
+  s.adv.push(x); A(s, 'payroll.' + k, 'user', u.id, R.uname(u.id) + ' · ' + N.mt(a) + ' · ' + why + ' · شهر ' + mo, null, ok);
+  return x;
+});
+const backExp = (s, id, why, ok) => { const e = s.exps.find(y => y.id === id); if (!e || e.x) return; e.x = { at: N.now(), by: N.me.id }; if (e.a) payExp(s, R.user(e.pu), -e.a, e.mt, why, ok, { rev: e.id }); };
+R.payDel = (id, ok) => { const i = S().adv.find(x => x.id === id); return !!i && !i.x && !R.slipOf(i.u, i.mo || R.payMo(i.at)) && N.tx(s => {
+  const x = s.adv.find(y => y.id === id); x.x = { at: N.now(), by: N.me.id }; if (x.e) backExp(s, x.e, 'إلغاء سلفة ' + R.uname(x.u), ok);
+  A(s, 'payroll.del', 'user', x.u, R.uname(x.u) + ' · ' + ({ bonus: 'حافز ', ded: 'خصم ' }[x.k] || 'سلفة ') + N.mt(x.a) + ' · ' + x.why, null, ok); return true;
+}); };
+R.paySet = (uid, v, ok) => N.tx(s => {
+  const x = s.users.find(y => y.id === uid), old = { sal: x.sal || 0, ptPct: x.ptPct || 0, salePct: x.salePct || 0 }; Object.assign(x, v);
+  A(s, 'payroll.set', 'user', uid, R.uname(uid) + ' · ' + N.mt(old.sal) + ' ← ' + N.mt(v.sal), { before: old, after: v }, ok);
+});
+/* the id is made from the person and the month, so two devices paying the same salary make one record and not two */
+R.payOut = (u, mo, mt, ok) => {
+  const x = R.payRow(u, mo), nx = R.addMo(mo, 1); if (x.slip) return 'المرتب ده اتصرف خلاص';
+  if (x.net < 0 && R.slipOf(u.id, nx)) return 'مرتب الشهر اللي بعده اتصرف، فمينفعش يترحّل عليه حاجة';
+  N.tx(s => {
+    const n = s.exps.filter(e => e.slip && e.pu === u.id && e.mo === mo).length, id = 'sl' + u.id + '-' + mo + (n ? '-' + n : ''), v = Math.max(0, x.net);
+    const { base, ptPct, salePct, pt, sales, bonus, ded, adv } = x;
+    payExp(s, u, v, mt, 'مرتب ' + R.uname(u.id) + ' · ' + mo, ok, { id, mo, slip: { base, ptPct, salePct, pt, sales, bonus, ded, adv, net: v } });
+    if (x.net < 0) s.adv.push({ id: 'ad' + id, k: 'adv', u: u.id, at: N.now(), a: -x.net, why: 'مرحّل من شهر ' + mo, mo: nx, by: N.me.id, slip: id });
+    A(s, 'payroll.pay', 'user', u.id, R.uname(u.id) + ' · مرتب ' + mo + ' · ' + N.mt(v) + ' · ' + R.PAY_FROM[mt], null, ok);
+  });
+  return '';
+};
+R.payUndo = (id, ok) => {
+  const e = S().exps.find(x => x.id === id); if (!e || e.x) return 'الصرف ده ملغي خلاص';
+  const c = S().adv.find(x => x.slip === id && !x.x), nx = R.addMo(e.mo, 1);
+  if (R.slipOf(e.pu, nx)) return 'مرتب الشهر اللي بعده اتصرف. الغيه هو الأول';
+  N.tx(s => { if (c) s.adv.find(x => x.id === c.id).x = { at: N.now(), by: N.me.id }; backExp(s, id, 'إلغاء صرف مرتب ' + R.uname(e.pu) + ' · ' + e.mo, ok); A(s, 'payroll.undo', 'user', e.pu, R.uname(e.pu) + ' · مرتب ' + e.mo + ' · ' + N.mt(e.a), null, ok); });
+  return '';
+};
 
 /* classes. A weekly slot may start on a date (f) and end on one (t, with off): that way an edit never rewrites the classes already held */
 R.slotLive = (x, dk) => (!x.f || dk >= x.f) && (!x.off || (!!x.t && dk <= x.t));
@@ -720,7 +772,6 @@ R.alerts = (b = N.branchId) => {
   if (bday.length) out.push({ k: 'bday', tone: 'ok', n: bday.length, t: 'أعياد ميلاد النهارده', go: '#/messages', list: bday });
   if (frozenEnd.length) out.push({ k: 'frz', tone: 'vio', n: frozenEnd.length, t: 'تجميد بيخلص قريب', go: '#/members?f=frozen', list: frozenEnd });
   if (away.length) out.push({ k: 'away', tone: 'warn', n: away.length, t: 'بقالهم أسبوعين مجوش', go: '#/members?f=away', list: away });
-  if (R.can('finance')) { const off = s.shifts.filter(x => x.c && x.c > N.now() - N.DAY && mine(x) && Math.abs(x.var || 0) > (rules.varMax || 0)); if (off.length) out.push({ k: 'var', tone: 'bad', n: off.length, t: 'وردية اتقفلت بفرق في الدرج', go: '#/money/shift' }); }
   return out;
 };
 

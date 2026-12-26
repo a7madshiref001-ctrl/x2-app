@@ -90,15 +90,13 @@ N.refundFlow = async inv => {
   if (a > net) return N.toast('أكبر من المدفوع', 'bad');
   const why = await N.ask({ title: 'Reason', label: 'السبب', options: ['اتحاسب غلط', 'طلب العميل'] }); if (!why) return;
   const ap = await N.approve('refund', 'استرجاع ' + N.mt(a) + ' من فاتورة #' + inv.no, { force: true }); if (!ap) return;
-  if (!(await N.needShift())) return;
-  R.refund(inv, a, 'cash', why, ap.ok || ap.by, (R.curShift() || {}).id); N.toast('اترجع ' + N.mt(a), 'ok'); N.refresh(true);
+  R.refund(inv, a, 'cash', why, ap.ok || ap.by); N.toast('اترجع ' + N.mt(a), 'ok'); N.refresh(true);
 };
 N.voidFlow = async inv => {
   const why = await N.ask({ title: 'Void invoice', text: 'الإلغاء بيرجّع الفلوس بنفس طريقة دفعها، والمخزون ويقفل الاشتراك اللي في الفاتورة. الرقم بيفضل محفوظ ومكتوب عليه VOID.', label: 'السبب', options: ['اتسجلت مرتين', 'غلط في الباقة', 'العميل رجع في كلامه'] }); if (!why) return;
   /* voiding a paid invoice gives all of it back, so like any refund it is the owner's */
   const back = R.paid(inv) - R.refunded(inv);
   const ap = await N.approve('void', 'إلغاء فاتورة #' + inv.no + ' · ' + N.mt(inv.tot) + (back > 0 ? ' · هيرجع ' + N.mt(back) : ''), back > 0 ? { force: true, filter: u => R.can('refund', u) } : { force: true }); if (!ap) return;
-  if (R.paysOf(inv).some(p => p.mt === 'cash') && !(await N.needShift())) return;
   R.voidInv(inv, why, ap.ok || ap.by); N.toast('الفاتورة #' + inv.no + ' اتلغت', 'warn'); N.refresh(true);
 };
 

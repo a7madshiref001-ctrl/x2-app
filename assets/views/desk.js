@@ -98,13 +98,12 @@ const dfl = () => N.deskFl || R.myFl();
 const floorCard = (fl, i) => { const f = R.floor(fl), ins = R.inside(N.branchId, N.now(), fl).length, cap = f.cap, r = ins / cap; return h`<div class="card kpi rise floor-card ${fl}" style="--i:${i}"><div class="k-l">${N.flp(fl)} <span class="mut">${f.loc}</span></div><div class="row" style="align-items:baseline;gap:6px"><span class="big num" data-count="${ins}">${ins}</span><span class="mut small">جوّه من ${cap}</span></div><div class="bar ${r > .85 ? 'bad' : r > .6 ? 'warn' : 'ok'}" style="margin-top:8px"><i style="width:${Math.min(100, r * 100).toFixed(0)}%"></i></div><div class="k-s" style="margin-top:6px">${R.todayIns(N.branchId, fl).length} دخلوا النهارده</div></div>`; };
 const kpis = () => {
   const fl = dfl();
-  const b = N.branchId, ins = R.inside(b, N.now(), fl), today = R.todayIns(b, fl), sh = R.curShift();
+  const b = N.branchId, ins = R.inside(b, N.now(), fl), today = R.todayIns(b, fl), mine = R.byPerson(b, N.sod(N.now())).find(x => x.u === N.me.id);
   const exp = S().members.filter(m => m.b === b && !m.arch && (fl === 'all' || R.floorOf(m) === fl)).filter(m => { const st = R.status(m); return st.k === 'expiring' && st.left.days <= 3; }).length;
-  const dr = sh ? R.drawer(sh) : null;
   const cap = R.branch(b).cap;
   return h`<div class="grid g4">
     ${fl === 'all' ? h`${floorCard('m', 0)}${floorCard('f', 1)}` : h`${floorCard(fl, 0)}${N.kpi({ l: h`${ic('in', 's')} Check-ins · دخلوا النهارده`, v: today.length, s: N.pl(today.filter(x => x.by === 'gate').length, 'واحد من البوابة', 'اتنين من البوابة', 'من البوابة', 'من البوابة'), i: 1 })}`}
-    ${sh ? N.kpi({ l: h`${ic('cash', 's')} Shift · ${sh.u === N.me.id ? 'ورديتك' : 'الدرج مع ' + R.uname(sh.u)}`, v: dr.n, u: 'عملية', s: 'مفتوحة من ' + N.ft(sh.o), go: '#/money/shift', i: 2 }) : h`<button class="card kpi clickable rise" style="--i:2;text-align:start" data-openshift><div class="k-l">${ic('cash', 's')} Shift · الوردية</div><div class="k-v" style="font-size:20px">مقفولة</div><div class="k-s">اضغط تفتح ورديتك</div></button>`}
+    ${N.kpi({ l: h`${ic('cash', 's')} Your moves · حركاتك النهارده`, v: mine ? mine.n : 0, u: 'حركة', s: 'مسجّلة باسمك', go: '#/money/drawer', i: 2 })}
     ${N.kpi({ l: h`${ic('alert', 's')} Expiring · بيخلصوا خلال 3 أيام`, v: exp, go: '#/members?f=expiring', i: 3 })}
   </div>`;
 };
@@ -161,8 +160,8 @@ N.views.desk = {
   title: 'Front desk', perm: 'checkin',
   live,
   render(el) {
-    const sh = R.curShift(), br = R.branch(N.branchId);
-    N.set(el, h`${N.ph('Front desk', 'الاستقبال · الدور الأرضي للدورين' + (sh ? ' · الدرج مع ' + R.uname(sh.u) + ' من ' + N.ft(sh.o) : ''), h`<div class="seg" id="dfl"><span class="pill"></span>${[['all', 'الدورين'], ['m', 'رجالة'], ['f', 'سيدات']].map(x => h`<button data-v="${x[0]}" class="${dfl() === x[0] ? 'on' : ''}">${x[1]}</button>`)}</div><button class="btn hide-s" data-camwin id="camb"></button><button class="btn" data-guide>${ic('guide', 's')} الشرح</button>`)}
+    const br = R.branch(N.branchId);
+    N.set(el, h`${N.ph('Front desk', 'الاستقبال · الدور الأرضي للدورين', h`<div class="seg" id="dfl"><span class="pill"></span>${[['all', 'الدورين'], ['m', 'رجالة'], ['f', 'سيدات']].map(x => h`<button data-v="${x[0]}" class="${dfl() === x[0] ? 'on' : ''}">${x[1]}</button>`)}</div><button class="btn hide-s" data-camwin id="camb"></button><button class="btn" data-guide>${ic('guide', 's')} الشرح</button>`)}
     <div class="desk"><div class="col" style="gap:0;min-width:0">
       <div class="scanbox">${ic('scan')}<input id="scan" class="inp" placeholder="الاسم أو الموبايل أو رقم العضوية، أو امسح الكارت" autocomplete="off" spellcheck="false" data-live="1" aria-label="دوّر على عضو"><span class="beam"></span>
         <div class="scan-acts"><button class="btn icon" data-cam title="امسح بالكاميرا" aria-label="كاميرا">${ic('qr')}</button><button class="btn pri hide-s" data-join>${ic('userplus', 's')}<span class="hide-m">عضو جديد</span></button></div>
@@ -211,7 +210,6 @@ N.views.desk = {
       if (t2.closest('[data-join]')) return N.join();
       if (t2.closest('[data-guide]')) return N.guide();
       if (t2.closest('[data-camwin]')) return N.cam.open();
-      if (t2.closest('[data-openshift]')) { if (await N.openShift()) live(); return; }
       if (t2.closest('[data-dayclose]')) return N.dayPeek();
       const q = t2.closest('[data-q]');
       if (q) { const k = q.dataset.q; if (k === 'join') N.join(); if (k === 'day') N.dayPass(); if (k === 'members') N.go('#/members?find=1'); return; }

@@ -1,17 +1,17 @@
-/* X2 money — payments, invoices, debts, expenses, shifts · plans */
+/* X2 money — payments, invoices, debts, expenses, the drawer · plans */
 (() => {
 'use strict';
 const N = window.N, R = N.R, ST = N.store, h = N.h, ic = N.icon;
 const S = () => ST.S;
-const mtName = k => (R.METHODS[k] || [k, k])[1];
+const mtName = k => (R.METHODS[k] || [k, R.PAY_FROM[k] || k])[1];
 
 N.views.money = {
   title: 'Payments', perm: 'sell',
   render(el, a) {
     const fin = R.can('finance');
-    let tab = a[0] === 'today' && !fin ? 'shift' : a[0] || 'shift';
-    const tabs = [['shift', 'Shift', 'الدرج والوردية'], ...(fin ? [['today', 'Today', 'النهارده']] : []), ['invoices', 'Invoices', 'الفواتير'], ['debts', 'Debts', 'المتأخرات'], ...(R.can('expense') ? [['expenses', 'Expenses', 'المصروفات']] : [])];
-    N.set(el, h`${N.ph('Payments', 'الفلوس والورديات · فرع ' + R.branch(N.branchId).name, h`<button class="btn pri" data-day>${ic('ticket', 's')} تذكرة يوم</button>`)}
+    let tab = (a[0] === 'today' && !fin) || a[0] === 'shift' ? 'drawer' : a[0] || 'drawer';
+    const tabs = [['drawer', 'Drawer', 'الدرج'], ...(fin ? [['today', 'Today', 'النهارده']] : []), ['invoices', 'Invoices', 'الفواتير'], ['debts', 'Debts', 'المتأخرات'], ...(R.can('expense') ? [['expenses', 'Expenses', 'المصروفات']] : [])];
+    N.set(el, h`${N.ph('Payments', 'الفلوس والدرج · فرع ' + R.branch(N.branchId).name, h`<button class="btn pri" data-day>${ic('ticket', 's')} تذكرة يوم</button>`)}
       <div class="tabs" id="tabs">${tabs.map(t => h`<button data-v="${t[0]}" class="${tab === t[0] ? 'on' : ''}">${t[1]} <span class="mut" style="font-weight:500">${t[2]}</span></button>`)}</div><div id="tc" style="margin-top:16px"></div>`);
     const tc = el.querySelector('#tc');
     const b = N.branchId, st = N.sod(N.now());
@@ -26,21 +26,16 @@ N.views.money = {
           <div class="grid g2" style="margin-top:14px"><div class="card pad"><div class="lbl" style="margin-bottom:14px">By method <small>حسب طريقة الدفع</small></div>${N.chart.hbars(Object.entries(by).filter(([, v]) => v).map(([k, v]) => ({ l: mtName(k), v })), { fmt: N.mt })}</div><div class="card pad"><div class="lbl" style="margin-bottom:14px">By type <small>حسب النوع</small></div>${N.chart.hbars(Object.entries(kinds).sort((x, y) => y[1] - x[1]).map(([k, v]) => ({ l: k, v, tone: 'ac' })), { fmt: N.mt })}</div></div>` : ''}
           <div class="card" style="margin-top:14px"><div class="card-h"><h3>Today's invoices <small>فواتير النهارده</small></h3><span class="sp"></span><span class="tag">${inv.length}</span></div>${invTable(inv)}</div>`;
       },
-      shift() {
-        const sh = R.curShift(b), open = R.openShifts(b), fin = R.can('finance');
-        const hist = S().shifts.filter(x => x.b === b && x.c && (fin || x.u === N.me.id)).sort(N.by('c', -1)).slice(0, fin ? 20 : 6);
-        const tail = h`${shiftHist(hist, open)}${fin ? daysCard(b) : ''}`;
-        if (!sh) return h`${N.dayBox()}<div class="card pad-l" style="text-align:center"><span class="av l" style="background:var(--bg2);color:var(--ink2);margin:0 auto">${ic('cash', 'l')}</span><h3 style="margin:14px 0 4px">الدرج مقفول</h3><p class="mut">افتح ورديتك: هتشوف في الدرج كام، وتأكد بالـ PIN بتاعك.</p><button class="btn pri lg" data-open>افتح الوردية</button></div>${tail}`;
-        const d = R.drawer(sh), see = N.drawerSeen(), mine = sh.u === N.me.id;
-        const mv = S().moves.filter(x => x.sh === sh.id).sort(N.by('at', -1));
+      drawer() {
+        const now = N.now(), see = N.drawerSeen(), f = R.cashFlow(b, st, now), left = R.inDrawer(b, now), base = Math.round(left - f.net);
+        const mv = S().moves.filter(x => (x.b || 'b1') === b && x.at >= st).sort(N.by('at', -1));
         const r = (l, v, c) => h`<div class="r ${c || ''}"><span>${l}</span><span class="v">${v}</span></div>`;
-        return h`${N.dayBox()}<div class="grid g2"><div class="card pad-l"><div class="row"><span class="live-dot"></span><b>${mine ? 'ورديتك مفتوحة' : 'الدرج مع ' + R.uname(sh.u)}</b><span class="mut small">من ${N.ft(sh.o)} · ${(m => m < 60 ? N.mins(m) : N.hrs(Math.floor(m / 60)) + (m % 60 ? ' و' + N.mins(m % 60) : ''))(Math.max(0, Math.round((N.now() - sh.o) / N.MIN)))}</span></div>
-          ${!mine ? h`<div class="banner ac" style="margin:14px 0 0">${ic('info')}<span>لو هتستلم الدرج، ${R.uname(sh.u)} يقفل ورديته الأول بالـ PIN بتاعه.</span></div>` : ''}
-          ${see ? h`<div class="sum" data-drawer style="margin-top:16px">${r(d.swept ? 'بعد ما الدرج اتصفّى الساعة 12' : 'استلمت الدرج وفيه', N.fmt(d.start))}${r('كاش اتحصّل', N.fmt(d.sales))}${d.refunds ? r('استرجاع كاش', '-' + N.fmt(d.refunds)) : ''}${d.cin ? r('إدخال فلوس', N.fmt(d.cin)) : ''}${d.cout ? r('صرف من الدرج', '-' + N.fmt(d.cout)) : ''}${d.exp ? r('مصروفات كاش', '-' + N.fmt(d.exp)) : ''}${r('في الدرج دلوقتي', N.mt(d.expected), 'tot')}</div>
-            <div class="row w small mut2" style="margin-top:12px;gap:14px">${Object.entries(d.by).filter(([k, v]) => v && k !== 'cash').map(([k, v]) => h`<span>${mtName(k)}: <b class="num">${N.fmt(v)}</b></span>`)}</div>`
-            : h`<div class="sum" style="margin-top:16px">${r('عمليات الوردية', d.n)}${r('في الدرج دلوقتي', '••••', 'tot')}</div>`}
-          <div class="row w" style="margin-top:16px">${see ? h`<button class="btn" data-hide>${ic('eyeoff', 's')} خبّي</button>` : h`<button class="btn" data-see>${ic('eye', 's')} كشف الدرج</button>`}<button class="btn" data-mv="in">${ic('plus', 's')} إدخال فلوس</button><button class="btn" data-mv="out">${ic('minus', 's')} صرف من الدرج</button><span class="sp"></span><button class="btn pri" data-close>${ic('lock', 's')} اقفل الوردية</button></div></div>
-          <div class="card"><div class="card-h"><h3>Drawer moves <small>حركات الدرج</small></h3></div>${mv.length ? mv.map(x => h`<div class="li"><span class="av s sq" style="background:${x.k === 'in' ? 'var(--ok)' : 'var(--bad)'}">${ic(x.k === 'in' ? 'plus' : 'minus', 's')}</span><div class="grow"><div class="t1">${x.why}</div><div class="t2">${N.ft(x.at)} · ${R.uname(x.by)}${x.ok ? ' · موافقة ' + R.uname(x.ok) : ''}</div></div><b class="num">${N.fmt(x.a)}</b></div>`) : h`<div class="card-b mut small">مفيش حركات</div>`}</div></div>${tail}`;
+        return h`${N.dayBox()}<div class="grid g2"><div class="card pad-l"><div class="row"><span class="live-dot"></span><b>درج النهارده</b><span class="mut small">بيتصفّى لوحده الساعة 12 بالليل</span></div>
+          ${see ? h`<div class="sum" data-drawer style="margin-top:16px">${base ? r('كان في الدرج', N.fmt(base)) : ''}${r('كاش اتحصّل', N.fmt(f.sales))}${f.refunds ? r('استرجاع كاش', '-' + N.fmt(f.refunds)) : ''}${f.cin ? r('إدخال فلوس', N.fmt(f.cin)) : ''}${f.cout ? r('صرف من الدرج', '-' + N.fmt(f.cout)) : ''}${f.exp ? r('مصروفات كاش', N.fmt(-f.exp)) : ''}${r('في الدرج دلوقتي', N.mt(left), 'tot')}</div>`
+            : h`<div class="sum" style="margin-top:16px">${r('في الدرج دلوقتي', '••••', 'tot')}</div>`}
+          <div class="row w" style="margin-top:16px">${see ? h`<button class="btn" data-hide>${ic('eyeoff', 's')} خبّي</button>` : h`<button class="btn" data-see>${ic('eye', 's')} كشف الدرج</button>`}<button class="btn" data-mv="in">${ic('plus', 's')} إدخال فلوس</button><button class="btn" data-mv="out">${ic('minus', 's')} صرف من الدرج</button></div></div>
+          <div class="card"><div class="card-h"><h3>Drawer moves <small>حركات الدرج النهارده</small></h3></div>${mv.length ? mv.map(x => h`<div class="li"><span class="av s sq" style="background:${x.k === 'in' ? 'var(--ok)' : 'var(--bad)'}">${ic(x.k === 'in' ? 'plus' : 'minus', 's')}</span><div class="grow"><div class="t1">${x.why}</div><div class="t2">${N.ft(x.at)} · ${R.uname(x.by)}${x.ok ? ' · موافقة ' + R.uname(x.ok) : ''}</div></div><b class="num">${N.fmt(x.a)}</b></div>`) : h`<div class="card-b mut small">مفيش حركات</div>`}</div></div>
+          <div class="card" style="margin-top:14px"><div class="card-h"><h3>By person <small>${fin ? 'كل واحد عمل إيه النهارده' : 'حركاتك النهارده'}</small></h3></div>${peopleTable(R.byPerson(b, st, now).filter(x => fin || x.u === N.me.id), fin || see)}</div>${fin ? daysCard(b) : ''}`;
       },
       invoices() {
         const all = S().invs.filter(i => i.b === b).sort(N.by('at', -1));
@@ -61,7 +56,7 @@ N.views.money = {
       },
     };
     const draw = () => {
-      N.set(tc, T[tab] ? T[tab]() : T.shift()); N.count(tc);
+      N.set(tc, T[tab] ? T[tab]() : T.drawer()); N.count(tc);
       const iq = tc.querySelector('#iq'), ik = tc.querySelector('#ik');
       if (iq) { const f = () => { const q = iq.value.trim(); const k = ik.value; let list = S().invs.filter(i => i.b === b); if (k === 'due') list = list.filter(i => R.due(i) > 0); if (k === 'void') list = list.filter(i => i.st === 'void'); if (k === 'ref') list = list.filter(i => R.refunded(i) > 0); if (q) { const ids = new Set(R.search(q, 50).map(m => m.id)); list = list.filter(i => String(i.no) === q.replace('#', '') || ids.has(i.m)); } N.set(tc.querySelector('#il'), invTable(list.sort(N.by('at', -1)).slice(0, 120))); }; iq.oninput = f; ik.onchange = f; }
     };
@@ -70,29 +65,46 @@ N.views.money = {
     el.onclick = async e => {
       const t = e.target;
       if (t.closest('[data-day]')) return N.dayPass();
-      if (t.closest('[data-open]')) { if (await N.openShift()) draw(); return; }
       if (t.closest('[data-see]')) { if (await reveal(again)) draw(); return; }
       if (t.closest('[data-hide]')) { seen = null; draw(); return; }
       if (t.closest('[data-dayclose]')) return N.dayPeek();
       const mv = t.closest('[data-mv]'); if (mv) return moveFlow(mv.dataset.mv, draw);
-      if (t.closest('[data-close]')) return closeFlow(draw);
       if (t.closest('[data-exp]')) return expFlow(draw);
       const iv = t.closest('[data-inv]'); if (iv) return N.invMenu(iv, R.ix().inv.get(iv.dataset.inv));
       const c = t.closest('[data-collect]'); if (c) return N.payDebt(R.mem(c.dataset.collect));
       const rm = t.closest('[data-remind]'); if (rm) { const m = R.mem(rm.dataset.remind); const bal = R.balance(m); N.sendWa(m, R.fill(S().tpls.find(x => x.k === 'debt').t, m, { amount: N.mt(bal.due), due: N.fd(bal.next) }), 'debt'); return; }
-      const shv = t.closest('[data-shv]'); if (shv) return shiftView(S().shifts.find(x => x.id === shv.dataset.shv), again);
+      const pp = t.closest('[data-person]'); if (pp) return personView(b, pp.dataset.person, st, N.now(), again);
+      const dd = t.closest('[data-dayof]'); if (dd) return dayView(b, dd.dataset.dayof);
     };
-    const again = () => { if (tab === 'shift' && tc.isConnected) draw(); };
+    const again = () => { if (tab === 'drawer' && tc.isConnected) draw(); };
     const tick = setInterval(() => { if (!N.overlayOpen()) again(); }, 30000);
     return () => clearInterval(tick);
   },
 };
 const invTable = list => list.length ? h`<div class="tbl-wrap"><table class="tbl cards"><thead><tr><th>#</th><th>Time</th><th>Member · العضو</th><th>Items</th><th>Method</th><th class="n">Total</th><th class="n">Due</th><th></th></tr></thead><tbody>${list.map(i => { const m = i.m && R.mem(i.m); const due = R.due(i); const pays = R.paysOf(i); return h`<tr><td class="main ${i.st === 'void' ? 'void' : ''}"><b>#${i.no}</b> ${i.st === 'void' ? N.pill('bad', 'ملغية') : R.refunded(i) ? N.pill('warn', 'استرجاع') : ''}</td><td data-l="الوقت">${N.fdt(i.at)}</td><td data-l="العضو">${m ? h`<a href="#/member/${m.id}" class="b">${m.name}</a>` : h`<span class="mut">${i.name || 'عميل'}</span>`}</td><td data-l="البنود" class="small">${i.lines.map(l => l.d + (l.q > 1 ? ' ×' + l.q : '')).join(' + ')}</td><td data-l="الدفع" class="small">${[...new Set(pays.filter(p => p.a > 0).map(p => mtName(p.mt)))].join(' + ') || '—'}</td><td class="n" data-l="الإجمالي">${N.fmt(i.tot)}</td><td class="n" data-l="الباقي">${due ? h`<b style="color:var(--bad)">${N.fmt(due)}</b>` : '0'}</td><td><button class="btn ghost sm icon" data-inv="${i.id}" aria-label="خيارات">${ic('more', 's')}</button></td></tr>`; })}</tbody></table></div>` : N.empty('receipt', 'مفيش فواتير');
-const shiftHist = (hist, open) => { const see = R.can('finance') || N.drawerSeen(), m = v => see ? N.fmt(v) : '••••'; return !hist.length && !open.length ? '' : h`<div class="card" style="margin-top:14px"><div class="card-h"><h3>Shifts <small>${R.can('finance') ? 'الورديات' : 'وردياتك'}</small></h3><span class="sp"></span>${open.length ? h`<span class="tag ok">مفتوحة دلوقتي</span>` : ''}</div><div class="tbl-wrap"><table class="tbl cards"><thead><tr><th>Who</th><th>Opened · فتح</th><th>Closed · قفل</th><th class="n">المفروض</th><th class="n">اللي في الدرج</th><th class="n">الفرق</th><th></th></tr></thead><tbody>
-  ${open.map(x => h`<tr class="click" data-shv="${x.id}"><td class="main"><div class="row">${N.av(R.user(x.u), 's')}<b>${R.uname(x.u)}</b></div></td><td data-l="فتح">${N.fdt(x.o)}</td><td data-l="قفل">${N.pill('ok', 'مفتوحة')}</td><td class="n" data-l="المفروض">—</td><td class="n" data-l="في الدرج">—</td><td class="n" data-l="الفرق">—</td><td>${ic('chev', 's')}</td></tr>`)}
-  ${hist.map(x => h`<tr class="click" data-shv="${x.id}"><td class="main"><div class="row">${N.av(R.user(x.u), 's')}<b>${R.uname(x.u)}</b></div></td><td data-l="فتح">${N.fdt(x.o)}</td><td data-l="قفل">${N.fdt(x.c)}</td><td class="n" data-l="المفروض">${m(x.exp)}</td><td class="n" data-l="في الدرج">${m(x.cnt)}</td><td class="n" data-l="الفرق">${see ? h`<b style="color:${x.var < 0 ? 'var(--bad)' : x.var > 0 ? 'var(--warn)' : 'var(--ok)'}">${x.var > 0 ? '+' : ''}${N.fmt(x.var)}</b>` : '••••'}${x.ok ? h` <span class="tag warn">قفلها ${R.uname(x.ok)}</span>` : ''}</td><td>${ic('chev', 's')}</td></tr>`)}</tbody></table></div></div>`; };
+/* every movement is on the account that made it: one line per person, and a press opens what they did */
+const peopleTable = (L, see) => { const m = v => see ? N.fmt(v) : '••••'; return L.length ? h`<div class="tbl-wrap"><table class="tbl cards"><thead><tr><th>Who</th><th class="n">حركات</th><th class="n">كاش</th><th class="n">فيزا وتحويلات</th><th class="n">استرجاع</th><th class="n">مصروف وصرف</th><th class="n">صافي اللي حصّله</th><th></th></tr></thead><tbody>${L.map(x => h`<tr class="click" data-person="${x.u}"><td class="main"><div class="row">${N.av(R.user(x.u), 's')}<b>${R.uname(x.u)}</b></div></td><td class="n" data-l="حركات">${N.fmt(x.n)}</td><td class="n" data-l="كاش">${m(x.cash)}</td><td class="n" data-l="فيزا وتحويلات">${m(x.other)}</td><td class="n" data-l="استرجاع">${m(x.back)}</td><td class="n" data-l="مصروف وصرف">${m(x.out)}</td><td class="n b" data-l="صافي اللي حصّله">${m(x.total)}</td><td>${ic('chev', 's')}</td></tr>`)}</tbody></table></div>` : h`<div class="card-b mut small">مفيش حركات لسه</div>`; };
+const personView = async (b, u, from, to, done) => {
+  if (!R.can('finance') && (u !== N.me.id || !(await reveal(done)))) return;
+  done && done();
+  const x = R.byPerson(b, from, to).find(y => y.u === u); if (!x) return;
+  const s = N.sheet({ title: R.uname(u), ar: 'حركاته يوم ' + N.fd(N.dk(from)), wide: true, foot: false, icon: 'cash' });
+  s.set(h`<div class="grid g4">${[['كاش', x.cash], ['فيزا وتحويلات', x.other], ['استرجاع', x.back], ['صافي اللي حصّله', x.total]].map(y => h`<div class="card pad sunk"><div class="tiny mut">${y[0]}</div><b class="num" style="font-size:20px">${N.fmt(y[1])}</b></div>`)}</div>
+    <div class="card" style="margin-top:14px"><div class="list">${x.L.map(l => {
+      const i = l.k === 'pay' && R.ix().inv.get(l.x.inv), m = i && i.m && R.mem(i.m);
+      const t1 = l.k === 'pay' ? '#' + (i ? i.no : '') + ' · ' + (m ? m.name : (i && i.name) || 'عميل') : l.k === 'move' ? l.x.why : (R.EXP[l.x.cat] || '') + ' · ' + l.x.why;
+      const t2 = l.k === 'pay' ? mtName(l.x.mt) + (l.x.kind === 'refund' ? ' · استرجاع' : l.x.kind === 'debt' ? ' · تحصيل متأخرات' : '') : l.k === 'move' ? (l.x.k === 'in' ? 'إدخال للدرج' : 'صرف من الدرج') : 'مصروف · ' + mtName(l.x.mt);
+      return h`<div class="li"><div class="grow"><div class="t1">${t1}</div><div class="t2">${N.ft(l.at)} · ${t2}</div></div><b class="num" style="${l.a < 0 ? 'color:var(--bad)' : ''}">${N.fmt(l.a)}</b></div>`; })}</div></div>`);
+};
+/* a closed day, person by person */
+const dayView = (b, dk) => {
+  const from = N.parse(dk), to = N.parse(N.addD(dk, 1)) - 1;
+  const s = N.sheet({ title: 'Closed day', ar: N.WD[N.wd(dk)] + ' ' + N.fd(dk), wide: true, foot: false, icon: 'cash' });
+  s.set(h`<div class="card">${peopleTable(R.byPerson(b, from, to), true)}</div>`);
+  s.body.onclick = e => { const p = e.target.closest('[data-person]'); if (p) personView(b, p.dataset.person, from, to); };
+};
 /* owner and manager: what each closed day made, and the cash that left the drawer at midnight */
-const daysCard = b => { const days = [1, 2, 3, 4, 5, 6, 7].map(i => R.dayClose(b, N.addD(R.moneyDay(), -i))).filter(x => x.n || x.drawer || x.exp); return days.length ? h`<div class="card" style="margin-top:14px"><div class="card-h"><h3>Closed days <small>الأيام اللي اتقفلت الساعة 12</small></h3></div><div class="tbl-wrap"><table class="tbl cards"><thead><tr><th>Day · اليوم</th><th class="n">الإيراد</th><th class="n">منه كاش</th><th class="n">مصروفات</th><th class="n">اتسحب من الدرج</th></tr></thead><tbody>${days.map(x => h`<tr><td class="main b">${N.WD[N.wd(x.dk)]} ${N.fd(x.dk)}</td><td class="n" data-l="الإيراد"><b>${N.fmt(x.total)}</b></td><td class="n" data-l="منه كاش">${N.fmt(x.by.cash)}</td><td class="n" data-l="مصروفات">${N.fmt(x.exp)}</td><td class="n" data-l="اتسحب من الدرج">${N.fmt(x.drawer)}</td></tr>`)}</tbody></table></div></div>` : ''; };
+const daysCard = b => { const days = [1, 2, 3, 4, 5, 6, 7].map(i => R.dayClose(b, N.addD(R.moneyDay(), -i))).filter(x => x.n || x.drawer || x.exp); return days.length ? h`<div class="card" style="margin-top:14px"><div class="card-h"><h3>Closed days <small>الأيام اللي اتقفلت الساعة 12</small></h3></div><div class="tbl-wrap"><table class="tbl cards"><thead><tr><th>Day · اليوم</th><th class="n">الإيراد</th><th class="n">منه كاش</th><th class="n">مصروفات</th><th class="n">اتسحب من الدرج</th></tr></thead><tbody>${days.map(x => h`<tr class="click" data-dayof="${x.dk}"><td class="main b">${N.WD[N.wd(x.dk)]} ${N.fd(x.dk)}</td><td class="n" data-l="الإيراد"><b>${N.fmt(x.total)}</b></td><td class="n" data-l="منه كاش">${N.fmt(x.by.cash)}</td><td class="n" data-l="مصروفات">${N.fmt(x.exp)}</td><td class="n" data-l="اتسحب من الدرج">${N.fmt(x.drawer)}</td></tr>`)}</tbody></table></div></div>` : ''; };
 
 /* ---------- the drawer's amount is behind the PIN of whoever is signed in, and hides itself after a minute ---------- */
 let seen = null;
@@ -101,7 +113,7 @@ const reveal = async done => {
   if (N.drawerSeen()) return true;
   const u = await N.askPin({ title: 'Drawer', sub: 'كشف الدرج · اكتب الـ PIN بتاعك', icon: 'eye', who: [N.me], ctx: 'كشف الدرج' }); if (!u) return false;
   seen = { u: u.id, until: Date.now() + 60000 };
-  N.tx(s => N.audit.add(s, 'drawer.view', 'shift', (R.curShift() || {}).id || null, 'شاف الدرج'));
+  N.tx(s => N.audit.add(s, 'drawer.view', 'drawer', null, 'شاف الدرج'));
   setTimeout(() => done && done(), 60200);
   return true;
 };
@@ -111,37 +123,13 @@ N.dayPeek = async () => {
   const dk = R.lastDay(); if (!dk) { N.toast('الوقت خلص. الإيراد عند المدير في التقارير', 'warn'); return; }
   const u = await N.askPin({ title: 'Closed day', sub: 'إيراد يوم ' + N.fd(dk) + ' · اكتب الـ PIN بتاعك', who: [N.me], ctx: 'إيراد يوم مقفول' }); if (!u) return;
   const x = R.dayClose(N.branchId || 'b1', dk), r = (l, v, c) => h`<div class="r ${c || ''}"><span>${l}</span><span class="v">${v}</span></div>`;
-  N.tx(s => N.audit.add(s, 'day.view', 'shift', null, 'شاف إيراد يوم ' + N.fd(dk)));
+  N.tx(s => N.audit.add(s, 'day.view', 'drawer', null, 'شاف إيراد يوم ' + N.fd(dk)));
   const sh = N.sheet({ title: 'Closed day', ar: 'يوم ' + N.WD[N.wd(dk)] + ' ' + N.fd(dk) + ' · اتقفل الساعة 12', icon: 'lock' });
   sh.set(h`<div class="sum" data-dayrev>${Object.entries(x.by).filter(([k, v]) => v || k === 'cash').map(([k, v]) => r(mtName(k), N.fmt(v)))}${r('إيراد اليوم', N.mt(x.total), 'tot')}</div>
     <div class="sum" style="margin-top:14px">${x.exp ? r('مصروفات اليوم', N.fmt(x.exp)) : ''}${r('الكاش اللي اتسحب من الدرج الساعة 12', N.mt(x.drawer), 'tot')}</div>`, h`<span class="sp"></span><button class="btn pri" data-ok>تمام</button>`);
   sh.foot.querySelector('[data-ok]').onclick = () => sh.close();
 };
 
-/* ---------- opening: you are told what is in the drawer and confirm with your PIN. There is nothing to type ---------- */
-N.openShift = async () => {
-  const b = N.branchId || 'b1', cur = R.curShift(b);
-  if (cur) { N.toast('الدرج مع ' + R.uname(cur.u) + '. لازم الوردية تتقفل الأول', 'warn'); return false; }
-  const a = R.inDrawer(b);
-  const u = await N.askPin({
-    title: 'Open shift', sub: 'فتح وردية · ' + N.me.name, icon: 'cash', who: [N.me], ctx: 'فتح وردية',
-    body: h`<div class="card pad sunk" style="text-align:center"><div class="small mut">في الدرج</div><div class="num" data-in style="font:800 34px CG">${N.mt(a)}</div></div><div class="small mut" style="text-align:center">عدّ الدرج قبل ما تأكد. لو المبلغ مش مظبوط متفتحش وكلّم المدير.</div>`,
-  });
-  if (!u) return false;
-  const sh = R.openShift(); if (!sh) { N.toast('حد تاني فتح الوردية قبلك', 'warn'); return false; }
-  N.toast('ورديتك اتفتحت. في الدرج ' + N.mt(sh.fl), 'ok'); return true;
-};
-
-const shiftView = async (sh, done) => {
-  if (!R.can('finance') && !(await reveal(done))) return;
-  done();
-  const d = R.drawer(sh); const pays = S().pays.filter(p => p.sh === sh.id).sort(N.by('at', -1));
-  const s = N.sheet({ title: 'Shift', ar: R.uname(sh.u) + ' · ' + N.fdt(sh.o), wide: true, foot: false, icon: 'cash' });
-  s.set(h`<div class="grid g4">${[['استلم الدرج وفيه', sh.fl], ['كاش الوردية', d.by.cash], ['كل الطرق', d.total], [sh.c ? 'ساب في الدرج' : 'في الدرج دلوقتي', sh.c ? sh.cnt : d.expected]].map(x => h`<div class="card pad sunk"><div class="tiny mut">${x[0]}</div><b class="num" style="font-size:20px">${N.fmt(x[1])}</b></div>`)}</div>
-    ${d.swept ? h`<div class="banner ac" style="margin-top:14px">${ic('info')}<span>الوردية عدّت الساعة 12، فكاش اليوم القديم اتسحب من الدرج وهو ${N.mt(R.inDrawer(sh.b || 'b1', N.sod(sh.c || N.now()) - 1))}.</span></div>` : ''}
-    ${sh.c ? h`<div class="banner ${sh.var ? (Math.abs(sh.var) > S().settings.rules.varMax ? 'bad' : 'warn') : 'ok'}" style="margin-top:14px">${ic(sh.var ? 'alert' : 'check')}<span>اتقفلت ${N.fdt(sh.c)} · المفروض ${N.mt(sh.exp)} · في الدرج ${N.mt(sh.cnt)} · ${R.varText(sh.var)}${sh.cn ? ' · ' + sh.cn : ''}${sh.ok ? ' · قفلها ' + R.uname(sh.ok) : ''}</span></div>` : ''}
-    <div class="card" style="margin-top:14px"><div class="list">${pays.map(p => { const i = R.ix().inv.get(p.inv); const m = i && i.m && R.mem(i.m); return h`<div class="li"><div class="grow"><div class="t1">#${i ? i.no : ''} · ${m ? m.name : (i && i.name) || 'عميل'}</div><div class="t2">${N.ft(p.at)} · ${mtName(p.mt)}${p.by !== sh.u ? ' · ' + R.uname(p.by) : ''}${p.kind === 'refund' ? ' · استرجاع' : p.kind === 'debt' ? ' · تحصيل متأخرات' : ''}</div></div><b class="num" style="${p.a < 0 ? 'color:var(--bad)' : ''}">${N.fmt(p.a)}</b></div>`; })}${!pays.length ? N.empty('receipt', 'مفيش عمليات') : ''}</div></div>`);
-};
 const moveFlow = async (k, done) => {
   const a = await N.ask({ title: k === 'in' ? 'Cash in' : 'Cash out', text: k === 'in' ? 'فلوس داخلة الدرج من غير بيع (فكة مثلاً)' : 'فلوس خارجة من الدرج (مش مصروف)', label: 'المبلغ', type: 'number' }); if (!a) return;
   const why = await N.ask({ title: 'Reason', label: 'السبب', options: k === 'in' ? ['فكة أول اليوم', 'فكة من البنك', 'رجوع سلفة'] : ['فكة للمحل اللي جنبنا', 'توريد للإدارة', 'بنزين للمندوب'] }); if (!why) return;
@@ -154,49 +142,9 @@ const expFlow = done => {
   sh.foot.querySelector('[data-go]').onclick = async () => {
     const f = sh.body.querySelector('form'); const a = +f.a.value; if (!(a > 0)) return N.toast('اكتب المبلغ', 'bad'); if (!f.why.value.trim()) return N.toast('اكتب التفاصيل', 'bad');
     let ok = null; if (a > 2000) { const ap = await N.approve('finance', 'مصروف ' + N.mt(a) + ' · ' + R.EXP[f.cat.value], { force: !R.can('finance') }); if (!ap) return; ok = ap.ok; }
-    if (f.mt.value === 'cash' && !(await N.needShift())) return;
     R.expense(f.cat.value, a, f.mt.value, f.why.value.trim(), ok); sh.close(); N.toast('المصروف اتسجل', 'ok'); done();
   };
 };
-/* closing: type what is in the drawer, then the PIN of whoever opened it (or a manager's). A difference is shown before it is saved. */
-const closeFlow = done => {
-  const sh0 = R.curShift(); if (!sh0) return done();
-  const s = N.sheet({ title: 'Close shift', ar: 'قفل الوردية · ' + R.uname(sh0.u), icon: 'lock' });
-  const draw = () => {
-    const keep = s.body.querySelector('[data-left]'), v0 = keep ? keep.value : '', n0 = keep ? s.body.querySelector('[data-note]').value : '';
-    s.set(h`<div class="field"><label>In the drawer <small>المبلغ اللي في الدرج دلوقتي</small></label><input class="inp num" data-left inputmode="numeric" placeholder="0" value="${v0}" autocomplete="off" style="font-size:28px;min-height:64px;text-align:center"></div>
-      <div class="row small" style="margin-top:12px">${N.drawerSeen() ? h`<span data-exp>المفروض في الدرج <b class="num">${N.mt(R.inDrawer(sh0.b || 'b1'))}</b></span>` : h`<button class="btn sm" data-see>${ic('eye', 's')} كشف الدرج</button><span class="mut">يوريك المفروض يبقى كام</span>`}</div>
-      <p class="small mut" style="margin:14px 0 0">اللي هيستلم بعدك هيلاقي المبلغ ده مكتوب له، ومش هيقدر يغيّره.</p>
-      <div class="field" style="margin-top:14px"><label>Note <small>ملاحظة</small></label><input class="inp" data-note placeholder="اختياري" value="${n0}" maxlength="200"></div>`, h`<button class="btn ghost" data-x2>إلغاء</button><span class="sp"></span><button class="btn pri lg" data-go>${ic('lock')} اقفل الوردية</button>`);
-    const see = s.body.querySelector('[data-see]'); if (see) see.onclick = async () => { if (await reveal(() => { if (!s.closed && s.body.isConnected && s.body.querySelector('[data-exp]')) draw(); done(); })) { draw(); done(); } };
-    s.foot.querySelector('[data-x2]').onclick = () => s.close();
-    s.foot.querySelector('[data-go]').onclick = go;
-    const i = s.body.querySelector('[data-left]'); i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } }; setTimeout(() => i.focus(), 60);
-  };
-  let busy = false;
-  const go = async () => {
-    if (busy) return; const inp = s.body.querySelector('[data-left]'), raw = N.latin(inp.value).replace(/[,\s]/g, '');
-    if (!/^\d+$/.test(raw)) { inp.classList.add('err'); inp.focus(); return N.toast('اكتب المبلغ اللي في الدرج. لو فاضي اكتب 0', 'bad'); }
-    const left = +raw, note = s.body.querySelector('[data-note]').value.trim(), owner = R.user(sh0.u);
-    const boss = S().users.filter(u => u.on && u.id !== sh0.u && R.can('shift_all', u) && (!u.b || u.b === (sh0.b || 'b1'))).sort((x, y) => (y.id === N.me.id) - (x.id === N.me.id));
-    busy = true;
-    try {
-      const u = await N.askPin({ title: 'Close shift', sub: 'اكتب الـ PIN بتاع ' + R.uname(sh0.u) + ' اللي فاتح الوردية', who: [...(owner && owner.on ? [owner] : []), ...boss], ctx: 'قفل وردية', body: h`<div class="card pad sunk" style="text-align:center"><div class="small mut">هتسيب في الدرج</div><div class="num" style="font:800 30px CG">${N.mt(left)}</div></div>` });
-      if (!u) return;
-      const v = left - R.inDrawer(sh0.b || 'b1');
-      if (v && !(await N.confirm({ title: 'The drawer is off', icon: 'alert', tone: 'bad', text: 'المفروض في الدرج ' + N.mt(left - v) + '، وإنت كتبت ' + N.mt(left) + '. ' + R.varText(v) + '. لو قفلت كده الفرق هيتسجل على الوردية ويظهر للمدير.', ok: 'اقفل بالفرق', no: 'أعدّل المبلغ' }))) return;
-      const x = R.closeShift(sh0, left, note, u.id === sh0.u ? null : u.id);
-      if (!x) { s.close(); done(); return N.toast('الوردية دي اتقفلت من جهاز تاني', 'warn'); }
-      seen = null;
-      s.set(h`<div class="col" style="align-items:center;text-align:center;gap:12px;padding:20px 0"><span class="av xl" style="background:${x.var ? 'var(--warn)' : 'var(--ok)'}">${ic(x.var ? 'alert' : 'check', 'xl')}</span><div style="font:800 24px CG">Shift closed</div><div class="sum" style="width:100%;max-width:360px;text-align:start"><div class="r"><span>المفروض</span><span class="v">${N.fmt(x.exp)}</span></div><div class="r"><span>في الدرج للي بعدك</span><span class="v">${N.fmt(x.cnt)}</span></div><div class="r tot"><span>الفرق</span><span class="v">${x.var > 0 ? '+' : ''}${N.fmt(x.var)}</span></div></div></div>`, h`<span class="sp"></span><button class="btn" data-pz>${ic('print', 's')} اطبع التقرير</button><button class="btn pri" data-ok>تمام</button>`);
-      done();
-      s.foot.querySelector('[data-ok]').onclick = () => s.close();
-      s.foot.querySelector('[data-pz]').onclick = () => { const d = R.drawer(x); N.print(h`<div class="rcpt"><h4>Z · ${S().gym.name}</h4><div class="c">${R.uname(x.u)} · ${R.branch(x.b).name}</div><hr><table><tr><td>فتح</td><td class="n">${N.fdt(x.o)}</td></tr><tr><td>قفل</td><td class="n">${N.fdt(x.c)}</td></tr><tr><td>استلم الدرج وفيه</td><td class="n">${N.fmt(x.fl)}</td></tr>${Object.entries(d.by).map(([k, v]) => h`<tr><td>${mtName(k)}</td><td class="n">${N.fmt(v)}</td></tr>`)}<tr><td>مصروفات كاش</td><td class="n">${N.fmt(d.exp)}</td></tr><tr class="tot"><td>المفروض في الدرج</td><td class="n">${N.fmt(x.exp)}</td></tr><tr><td>في الدرج</td><td class="n">${N.fmt(x.cnt)}</td></tr><tr><td>الفرق</td><td class="n">${N.fmt(x.var)}</td></tr></table></div>`); };
-    } finally { busy = false; }
-  };
-  draw();
-};
-
 /* ---------- plans & promos ---------- */
 N.views.plans = {
   title: 'Plans', perm: null,

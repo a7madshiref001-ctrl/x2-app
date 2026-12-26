@@ -4,9 +4,6 @@
 const N = window.N, R = N.R, ST = N.store, h = N.h, ic = N.icon;
 const S = () => ST.S;
 
-/* ---------- shift guard ---------- */
-N.needShift = async () => !S().settings.rules.shiftNeeded || !!R.curShift() || N.openShift();
-
 /* ---------- payment panel: one method, or as many as it takes ---------- */
 N.payPanel = (host, total, opt = {}) => {
   const M = R.METHODS;
@@ -71,41 +68,46 @@ N.payPanel = (host, total, opt = {}) => {
 };
 
 /* ---------- discount / promo panel ---------- */
-/* one button. It opens a ready 20% and a box to type any other discount. Nobody has to approve it; the sale's line in the log says how much it was. */
-const DISC_READY = 20;
+/* the owner's ready discounts are one press each. The other button opens a box to type any discount, and then the reason must be written. Nobody has to approve either. */
 N.discPanel = (host, onChange) => {
-  const st = { promo: '', disc: '', pct: true, waive: false, prErr: '', open: false, own: false, code: false };
+  const st = { ready: null, open: false, disc: '', pct: false, why: '', bad: false, promo: '', prErr: '', code: false, waive: false };
+  const pick = () => st.ready && R.discs().find(d => d.id === st.ready);
+  /* what goes into the price */
+  const val = () => { const d = pick(); return d ? { disc: d.v, pct: d.pct, name: d.ar + ' ' + R.discText(d) } : st.open ? { disc: st.disc, pct: st.pct, why: st.why.trim() } : { disc: 0, pct: false }; };
   const draw = (q) => {
-    const was = host.contains(document.activeElement) && document.activeElement.matches('input') ? document.activeElement.dataset.f : null;
-    N.set(host, h`<div class="disc-box"><button type="button" class="btn ${st.open ? 'on' : ''}" data-open aria-expanded="${st.open}">${ic('percent', 's')} Discount <small style="font-weight:500">خصم</small></button>
-      ${st.open ? h`<button type="button" class="btn d20 ${!st.own && +st.disc === DISC_READY ? 'on' : ''}" data-ready>${DISC_READY}%</button>
-      <div class="disc-own"><input class="inp num" data-f="disc" inputmode="decimal" value="${st.own ? st.disc : ''}" placeholder="اكتب الخصم" aria-label="اكتب الخصم" data-live="1"><div class="seg" data-pct><span class="pill"></span><button type="button" data-v="egp" class="${st.own && st.pct ? '' : 'on'}">ج.م</button><button type="button" data-v="pct" class="${st.own && st.pct ? 'on' : ''}">%</button></div></div>` : ''}</div>
+    const was = host.contains(document.activeElement) && document.activeElement.matches('input') ? document.activeElement : null, wf = was && was.dataset.f, wp = was && was.selectionStart;
+    N.set(host, h`<div class="lbl" style="margin-bottom:8px">Discount <small>خصم</small></div>
+      <div class="disc-box">${R.discs().map(d => h`<button type="button" class="btn ${st.ready === d.id ? 'on' : ''}" data-ready="${d.id}" aria-pressed="${st.ready === d.id}"><span>${d.ar}</span><b class="num">${R.discText(d)}</b></button>`)}<button type="button" class="btn ${st.open ? 'on' : ''}" data-open aria-expanded="${st.open}">${ic('edit', 's')} خصم يدوي</button></div>
+      ${st.open ? h`<div class="disc-own"><input class="inp num" data-f="disc" inputmode="decimal" value="${st.disc}" placeholder="اكتب الخصم" aria-label="اكتب الخصم" data-live="1"><div class="seg" data-pct><span class="pill"></span><button type="button" data-v="egp" class="${st.pct ? '' : 'on'}">ج.م</button><button type="button" data-v="pct" class="${st.pct ? 'on' : ''}">%</button></div></div>
+        <input class="inp ${st.bad && !st.why.trim() ? 'err' : ''}" data-f="why" value="${st.why}" placeholder="سبب الخصم (لازم يتكتب)" aria-label="سبب الخصم" maxlength="120" data-live="1" style="margin-top:8px">` : ''}
       ${q && q.disc ? h`<div class="hint">خصم ${N.mt(q.disc)}${q.discPct ? ' (' + q.discPct + '%)' : ''}</div>` : ''}
-      ${!st.open || !S().promos.some(p => p.on) ? '' : st.code || st.promo || st.prErr ? h`<div class="row" style="gap:6px;margin-top:10px"><input class="inp" data-f="promo" value="${st.promo}" placeholder="كود الخصم" style="text-transform:uppercase" data-live="1"><button type="button" class="btn" data-apply>طبّق</button></div><div class="hint ${st.prErr ? 'bad' : ''}">${st.prErr || (q && q.promo && !q.promo.err ? 'اتطبق: ' + q.promo.ar + ' · -' + N.mt(q.prAmt) : '')}</div>` : h`<button type="button" class="btn ghost sm" data-code style="margin-top:8px">عندك كود خصم؟</button>`}`);
+      ${!S().promos.some(p => p.on) ? '' : st.code || st.promo || st.prErr ? h`<div class="row" style="gap:6px;margin-top:10px"><input class="inp" data-f="promo" value="${st.typed ?? st.promo}" placeholder="كود الخصم" style="text-transform:uppercase" data-live="1"><button type="button" class="btn" data-apply>طبّق</button></div><div class="hint ${st.prErr ? 'bad' : ''}">${st.prErr || (q && q.promo && !q.promo.err ? 'اتطبق: ' + q.promo.ar + ' · -' + N.mt(q.prAmt) : '')}</div>` : h`<button type="button" class="btn ghost sm" data-code style="margin-top:8px">عندك كود خصم؟</button>`}`);
     const di = host.querySelector('[data-f="disc"]');
-    if (di) di.oninput = () => {
-      const v = N.latin(di.value).replace(/[^\d.]/g, '');
-      if (!st.own) { st.own = true; st.pct = false; }
-      st.disc = v; clearTimeout(st.t); st.t = setTimeout(onChange, 400);
-    };
-    const pi = host.querySelector('[data-f="promo"]'); if (pi) pi.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); apply(); } };
-    const sg = host.querySelector('[data-pct]'); if (sg) N.seg(sg, v => { if (!st.own) { st.own = true; st.disc = ''; } st.pct = v === 'pct'; onChange(); host.querySelector('[data-f="disc"]').focus(); });
-    if (was) { const i = host.querySelector('[data-f="' + was + '"]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
+    if (di) di.oninput = () => { st.disc = N.latin(di.value).replace(/[^\d.]/g, ''); clearTimeout(st.t); st.t = setTimeout(onChange, 400); };
+    const wi = host.querySelector('[data-f="why"]'); if (wi) wi.oninput = () => { st.why = wi.value; wi.classList.remove('err'); };
+    const pi = host.querySelector('[data-f="promo"]'); if (pi) { pi.oninput = () => { st.typed = pi.value; }; pi.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); apply(); } }; }
+    const sg = host.querySelector('[data-pct]'); if (sg) N.seg(sg, v => { st.pct = v === 'pct'; onChange(); host.querySelector('[data-f="disc"]').focus(); });
+    if (wf) { const i = host.querySelector('[data-f="' + wf + '"]'); if (i) { i.focus(); const p = Math.min(wp ?? i.value.length, i.value.length); i.setSelectionRange(p, p); } }
   };
-  const apply = () => { st.promo = host.querySelector('[data-f="promo"]').value.trim().toUpperCase(); onChange(); };
+  const apply = () => { st.typed = null; st.promo = host.querySelector('[data-f="promo"]').value.trim().toUpperCase(); onChange(); };
   host.onclick = e => {
+    const rd = e.target.closest('[data-ready]');
+    if (rd) { clearTimeout(st.t); st.ready = st.ready === rd.dataset.ready ? null : rd.dataset.ready; st.open = false; st.disc = ''; st.why = ''; st.bad = false; return onChange(); }
     if (e.target.closest('[data-open]')) {
-      clearTimeout(st.t); st.open = !st.open;
-      if (!st.open) { st.disc = ''; st.own = false; st.promo = ''; st.code = false; }   // closing it takes the discount off
-      return onChange();
+      clearTimeout(st.t); st.open = !st.open; st.ready = null; st.disc = ''; st.why = ''; st.bad = false;   // closing it takes the discount off
+      onChange(); const i = host.querySelector('[data-f="disc"]'); if (i) i.focus(); return;
     }
-    if (e.target.closest('[data-ready]')) { clearTimeout(st.t); const off = !st.own && +st.disc === DISC_READY; st.own = false; st.pct = true; st.disc = off ? '' : String(DISC_READY); return onChange(); }
     if (e.target.closest('[data-code]')) { st.code = true; onChange(); return host.querySelector('[data-f="promo"]').focus(); }
     if (e.target.closest('[data-apply]')) apply();
   };
   /* a number typed a moment before pressing pay still counts */
   const settle = () => { if (st.t) { clearTimeout(st.t); st.t = null; } };
-  return { st, draw, settle };
+  /* a discount typed by hand does not go through without its reason */
+  const missing = () => {
+    if (!st.open || !(+st.disc > 0) || st.why.trim().length >= 3) return false;
+    st.bad = true; const i = host.querySelector('[data-f="why"]'); if (i) { i.classList.add('err'); i.focus(); i.scrollIntoView({ block: 'center' }); } return true;
+  };
+  return { st, draw, settle, val, missing };
 };
 
 /* ---------- checkout (shared by every sale) ---------- */
@@ -120,7 +122,7 @@ N.checkout = (o) => {
   const disc = N.discPanel(discH, () => recalc());
   const quote = () => {
     const lines = o.lines ? o.lines() : [];
-    const qq = R.quote({ plan: o.plan ? o.plan() : null, m: o.m && o.m(), promo: disc.st.promo, disc: disc.st.disc, discPct: disc.st.pct, regFee: !disc.st.waive, extra: lines });
+    const dv = disc.val(), qq = R.quote({ plan: o.plan ? o.plan() : null, m: o.m && o.m(), promo: disc.st.promo, disc: dv.disc, discPct: dv.pct, regFee: !disc.st.waive, extra: lines });
     return qq;
   };
   const drawSum = () => {
@@ -128,7 +130,7 @@ N.checkout = (o) => {
     N.set(sumH, h`<div class="sum">${(plain ? [] : q.lines).map((l, i) => h`<div class="r"><span>${l.d}${l.q > 1 ? ' × ' + l.q : ''}${l.k === 'fee' ? h` <button type="button" class="btn ghost sm" data-waive style="min-height:24px;padding:0 8px">${disc.st.waive ? 'رجّعها' : 'إعفاء'}</button>` : ''}</span><span class="v">${N.fmt(l.t)}</span></div>`)}
       ${disc.st.waive && R.quote({ plan: o.plan ? o.plan() : null, m: o.m && o.m(), extra: o.lines ? o.lines() : [] }).lines.some(l => l.k === 'fee') ? h`<div class="r mut"><span>رسوم التسجيل (معفي)</span><span class="v">0</span></div>` : ''}
       ${q.prAmt ? h`<div class="r" style="color:var(--ok)"><span>كود ${q.promo.code}</span><span class="v">-${N.fmt(q.prAmt)}</span></div>` : ''}
-      ${q.disc ? h`<div class="r" style="color:var(--ok)"><span>خصم</span><span class="v">-${N.fmt(q.disc)}</span></div>` : ''}
+      ${q.disc ? h`<div class="r" style="color:var(--ok)"><span>${disc.val().name || 'خصم يدوي'}</span><span class="v">-${N.fmt(q.disc)}</span></div>` : ''}
       <div class="r tot"><span>الإجمالي</span><span class="v">${N.fmt(q.tot)} ج.م</span></div></div>`);
     const w = sumH.querySelector('[data-waive]'); if (w) w.onclick = () => { disc.st.waive = !disc.st.waive; recalc(); };
   };
@@ -148,9 +150,9 @@ N.checkout = (o) => {
   const go = async () => {
     const seen = q.tot; disc.settle();
     if (quote().tot !== seen) { recalc(); return N.toast('الإجمالي اتغيّر بعد الخصم. راجعه وادفع', 'info'); }
+    if (disc.missing()) return N.toast('اكتب سبب الخصم الأول', 'bad');
     if (o.validate) { const err = o.validate(); if (err) { N.toast(err, 'bad'); return; } }
     const p = pay.get();
-    if (p.cash && !(await N.needShift())) return;
     let ok = null;
     const full = R.quote({ plan: o.plan ? o.plan() : null, m: o.m && o.m(), extra: o.lines ? o.lines() : [] });
     const waived = full.sub - q.sub;
@@ -164,7 +166,7 @@ N.checkout = (o) => {
     if (o.beforeSell) { m = await o.beforeSell(m); if (!m && o.needMember) { btn.disabled = false; return; } }
     const lines = q.lines.map(l => Object.assign({}, l));
     if (o.decorate) o.decorate(lines);
-    const res = R.sell({ m, name: o.name ? o.name() : null, lines, disc: q.disc, waived, prAmt: q.prAmt, promo: q.promo && !q.promo.err ? q.promo.code : null, tot: q.tot, pays: p.pays, dd: p.due ? p.dd : null, ok, sh: (R.curShift() || {}).id });
+    const res = R.sell({ m, name: o.name ? o.name() : null, lines, disc: q.disc, dn: disc.val().name, dw: disc.val().why, waived, prAmt: q.prAmt, promo: q.promo && !q.promo.err ? q.promo.code : null, tot: q.tot, pays: p.pays, dd: p.due ? p.dd : null, ok });
     if (o.after) await o.after(res, sh);
     N.saleDone(sh, res, Object.assign({ m }, o.done || {}));
   };
@@ -345,8 +347,7 @@ N.payDebt = m => {
   sh.foot.querySelector('[data-x2]').onclick = () => sh.close();
   sh.foot.querySelector('[data-go]').onclick = async () => {
     const p = pay.get(); if (!p.paid) return N.toast('اكتب المبلغ', 'bad');
-    if (p.cash && !(await N.needShift())) return;
-    for (const x of p.pays) R.collect(m, x.a, x.mt, (R.curShift() || {}).id);
+    for (const x of p.pays) R.collect(m, x.a, x.mt);
     sh.close(); N.toast('اتحصّل ' + N.mt(p.paid) + ' من ' + m.name, 'ok'); N.refresh(true);
   };
 };
@@ -466,8 +467,7 @@ N.cancelFlow = (m, subId) => {
       if (a > q.net) return N.toast('أكبر من اللي اتدفع (' + N.mt(q.net) + ')', 'bad');
       if (!why.trim()) return N.toast('اكتب السبب', 'bad');
       const ap = await N.approve('refund', 'إلغاء ' + p.ar + ' لـ ' + m.name + ' واسترجاع ' + N.mt(a), { force: true }); if (!ap) return;
-      if (mt === 'cash' && a && !(await N.needShift())) return;
-      R.cancelSub(sub, a, mt, why.trim(), ap.ok || ap.by, (R.curShift() || {}).id); sh.close(); N.toast('الاشتراك اتلغى' + (a ? ' واترجع ' + N.mt(a) : ''), 'ok'); N.refresh(true);
+      R.cancelSub(sub, a, mt, why.trim(), ap.ok || ap.by); sh.close(); N.toast('الاشتراك اتلغى' + (a ? ' واترجع ' + N.mt(a) : ''), 'ok'); N.refresh(true);
     };
   };
   draw();

@@ -32,7 +32,8 @@ N.seed = async (onProg = () => { }) => {
     classes: [], sched: [], bks: [], cxl: [], pt: [], meas: [], progs: [], leads: [], prods: [], stock: [], lockers: [], eq: [], maint: [],
     tpls: [], sent: [], reqs: [], tasks: [], att: [], adv: [], audit: [], logins: [],
     settings: {
-      rules: { expDays: 5, lowSess: 2, grace: 0, passback: 120, passbackMode: 'warn', debtDays: 7, debtMode: 'warn', genderMode: 'warn', hoursMode: 'warn', autoOut: 180, lockMin: 5, pinTries: 5, pinLock: 60, varMax: 50, lateCancel: 2, freezeMin: 7, transferFee: 200, regFee: 200, shiftNeeded: true, autoScan: true, maskPhones: true, clearAfter: 9, ladiesPrivacy: true, floorGate: 'deny' },
+      rules: { expDays: 5, lowSess: 2, grace: 0, passback: 120, passbackMode: 'warn', debtDays: 7, debtMode: 'warn', genderMode: 'warn', hoursMode: 'warn', autoOut: 180, lockMin: 5, pinTries: 5, pinLock: 60, lateCancel: 2, freezeMin: 7, transferFee: 200, regFee: 200, autoScan: true, maskPhones: true, clearAfter: 9, ladiesPrivacy: true, floorGate: 'deny' },
+      discs: [{ id: 'd20', ar: 'عرض الدراسة', v: 20, pct: true, on: true }, { id: 'd100', ar: 'خصم الأصحاب', v: 100, pct: false, on: true }],
       receipt: { footer: 'شكراً لزيارتك. الاشتراك شخصي.' },
       tax: { on: false, rate: 14 },
     },
@@ -126,8 +127,9 @@ N.seed = async (onProg = () => { }) => {
     { id: 't8', k: 'receipt', n: 'إيصال', t: 'إيصال {gym} رقم {inv}: {total}. شكراً يا {name}.' },
   ];
 
-  /* ---- shifts (last 45 days) ---- */
-  onProg(.35, 'بنبني الورديات');
+  /* ---- who was at the desk (last 45 days). Not stored: the system has no shifts ---- */
+  onProg(.35, 'بنبني أيام الشغل');
+  const onDesk = [];
   const SHIFT_DAYS = 45;
   const shiftDefs = [['b1', 'u3', 420, 900], ['b1', 'u5', 900, 1500], ['b1', 'u4', 540, 1020], ['b1', 'u6', 1020, 1500]];   // who works when
   const drawerDefs = [[['b1', 'u3', 420, 900], ['b1', 'u5', 900, 1500]], [['b1', 'u4', 420, 900], ['b1', 'u6', 900, 1500]]];   // one drawer, handed over once a day
@@ -137,13 +139,13 @@ N.seed = async (onProg = () => { }) => {
     for (const [b, u, f, t] of drawerDefs[d % 2]) {
       const o = Math.max(at(dk, f + ri(-8, 6)), last + 2 * MIN), c = at(dk, t + ri(-5, 15)); last = c;
       if (o > NOW) continue;
-      const h = { id: 'h' + (S.shifts.length + 1), u, b, o, fl: 0, auto: 1, c: c < NOW ? c : null, _t: at(dk, t) };
-      S.shifts.push(h);
-      if (f === 420 && o + 5 * MIN < NOW) S.moves.push({ id: N.uid('c'), sh: h.id, k: 'in', a: 300, why: 'فكة أول اليوم', at: o + 5 * MIN, by: u, b });
+      const h = { id: 'h' + (onDesk.length + 1), u, b, o, fl: 0, auto: 1, c: c < NOW ? c : null, _t: at(dk, t) };
+      onDesk.push(h);
+      if (f === 420 && o + 5 * MIN < NOW) S.moves.push({ id: N.uid('c'), k: 'in', a: 300, why: 'فكة أول اليوم', at: o + 5 * MIN, by: u, b });
     }
   }
   /* one desk: whoever is on shift serves men and ladies alike; a payment stays with the person who made the invoice */
-  const shiftAt = (b, ts, u) => { const on = S.shifts.filter(h => h.b === b && h.o <= ts && ts < (h.c || h._t)); return on.find(h => h.u === u) || on[Math.floor(ts / MIN) % on.length] || null; };
+  const shiftAt = (b, ts, u) => { const on = onDesk.filter(h => h.b === b && h.o <= ts && ts < (h.c || h._t)); return on.find(h => h.u === u) || on[Math.floor(ts / MIN) % on.length] || null; };
   const recAt = (b, ts) => { const h = shiftAt(b, ts); return h ? h.u : 'u2'; };
 
   /* ---- members, subscriptions, invoices, payments ---- */
@@ -160,7 +162,7 @@ N.seed = async (onProg = () => { }) => {
     return inv;
   };
   const mtPick = () => wpick([['cash', 54], ['insta', 19], ['card', 15], ['vf', 12]]);
-  const payInv = (inv, amt, ts, mt) => { const h = shiftAt(inv.b, ts, inv.by); S.pays.push({ id: N.uid('p'), inv: inv.id, at: ts, a: Math.round(amt), mt: mt || mtPick(), by: h ? h.u : inv.by, sh: h ? h.id : null, b: inv.b }); };
+  const payInv = (inv, amt, ts, mt) => { const h = shiftAt(inv.b, ts, inv.by); S.pays.push({ id: N.uid('p'), inv: inv.id, at: ts, a: Math.round(amt), mt: mt || mtPick(), by: h ? h.u : inv.by, b: inv.b }); };
   const R1u = id => S.users.find(u => u.id === id);
   const planW = (g, age) => [['m1', 28], ['s12', 14], ['s16', 10], ['m3', 16], ['m6', 6], ['y1', 3], ['off', g === 'f' ? 12 : age > 30 ? 7 : 3], ['stu', age < 24 ? 15 : 0], ['vip', 2.5]];
   const hourW = [.35, 0, 0, 0, 0, 0, 0, .9, .8, .6, .55, .5, .45, .4, .45, .6, .8, 1.2, 1.6, 1.8, 1.6, 1.3, .9, .6];
@@ -348,16 +350,17 @@ N.seed = async (onProg = () => { }) => {
   /* ---- expenses (6 months) ---- */
   for (let mo = 5; mo >= 0; mo--) {
     const d0 = new Date(); d0.setDate(1); d0.setMonth(d0.getMonth() - mo); const first = N.dk(d0.getTime());
-    const E = (dOff, cat, a, b, mt, why) => { const dk = N.addD(first, dOff); const ts = at(dk, ri(600, 1100)); if (ts > NOW) return; const h = mt === 'cash' ? shiftAt(b, ts) : null; S.exps.push({ id: N.uid('e'), at: ts, cat, a, mt, why, by: b === 'b1' ? 'u2' : 'u5', sh: h ? h.id : null, b }); };
+    const E = (dOff, cat, a, b, mt, why) => { const dk = N.addD(first, dOff); const ts = at(dk, ri(600, 1100)); if (ts > NOW) return; S.exps.push({ id: N.uid('e'), at: ts, cat, a, mt, why, by: 'u2', b }); };
     E(0, 'rent', 30000, 'b1', 'bank', 'إيجار الدورين');
-    E(27, 'salary', 82000, 'b1', 'bank', 'مرتبات');
+    const payTs = at(N.addD(first, 27), 780);
+    if (payTs < NOW) S.users.filter(u => u.role !== 'owner' && u.since.slice(0, 7) <= first.slice(0, 7)).forEach(u => S.exps.push({ id: 'sl' + u.id + '-' + first.slice(0, 7), at: payTs, cat: 'salary', a: u.sal, mt: 'bank', why: 'مرتب ' + u.name + ' · ' + first.slice(0, 7), by: 'u2', b: 'b1', pu: u.id, mo: first.slice(0, 7), slip: { base: u.sal, ptPct: u.ptPct || 0, salePct: u.salePct || 0, pt: 0, sales: 0, bonus: 0, ded: 0, adv: 0, net: u.sal } }));
     E(9, 'power', ri(9000, 12500), 'b1', 'card', 'كهربا ومياه');
     E(4, 'clean', ri(1800, 2600), 'b1', 'vf', 'منظفات ومناديل'); E(15, 'ads', 4500, 'b1', 'card', 'إعلانات إنستجرام');
     E(18, 'supply', ri(900, 2400), 'b1', 'vf', 'ورق وأكواب ومستلزمات الاستقبال');
   }
   // drawer moves
-  const openSh = S.shifts.filter(h => !h.c);
-  openSh.forEach(h => S.moves.push({ id: N.uid('c'), sh: h.id, k: 'out', a: 120, why: 'بنزين للمندوب', at: Math.min(NOW - MIN, Math.max(h.o + 50 * MIN, NOW - 60 * MIN)), by: h.u, b: h.b }));
+  const openSh = onDesk.filter(h => !h.c);
+  openSh.forEach(h => S.moves.push({ id: N.uid('c'), k: 'out', a: 120, why: 'بنزين للمندوب', at: Math.min(NOW - MIN, Math.max(h.o + 50 * MIN, NOW - 60 * MIN)), by: h.u, b: h.b }));
 
   /* ---- portal requests, tasks, advances, staff attendance ---- */
   const act = actives();
@@ -365,7 +368,8 @@ N.seed = async (onProg = () => { }) => {
   S.reqs.push({ id: 'rq2', m: act[17].id, k: 'renew', d: 'عايز أجدد 3 شهور وأدفع إنستاباي', at: NOW - 70 * MIN, st: 'new' });
   S.reqs.push({ id: 'rq3', m: act[29].id, k: 'pt', d: 'عايز أعرف أسعار البرايفت مع كابتن عمر', at: NOW - 26 * H, st: 'done', by: 'u3' });
   S.tasks.push({ id: 'tk1', t: 'كلّم الفني بخصوص تريدميل 3', due: TODAY, u: 'u2', done: false }, { id: 'tk2', t: 'اطلب 2 كرتونة مياه', due: N.addD(TODAY, 1), u: 'u3', done: false }, { id: 'tk3', t: 'جهّز عرض الشركات لشركة الاتصالات', due: N.addD(TODAY, 3), u: 'u1', done: false });
-  S.adv.push({ id: 'ad1', u: 'u3', at: NOW - 9 * N.DAY, a: 1500, why: 'سلفة', by: 'u2' }, { id: 'ad2', u: 'c4', at: NOW - 4 * N.DAY, a: 1000, why: 'سلفة', by: 'u2' });
+  const thisMo = N.dk(NOW).slice(0, 7);
+  [['u3', 'adv', 1500, 'سلفة', 9], ['c4', 'adv', 1000, 'سلفة', 4], ['u5', 'bonus', 500, 'حقق التارجت', 3], ['u6', 'ded', 200, 'تأخير', 2]].forEach(([u, k, a, why, d], n) => S.adv.push({ id: 'ad' + (n + 1), k, u, at: Math.max(NOW - d * N.DAY, N.parse(thisMo + '-01')), a, why, mo: thisMo, by: 'u2' }));
   for (let d = 30; d >= 0; d--) {
     const dk = N.addD(TODAY, -d);
     for (const [b, u, f, t] of shiftDefs) { const i = at(dk, f - ri(0, 15)); if (i > NOW) continue; const o = at(dk, t + ri(0, 20)); S.att.push({ id: N.uid('a'), u, i, o: o < NOW ? o : null, b }); }
@@ -396,20 +400,10 @@ N.seed = async (onProg = () => { }) => {
   S.meta.seq.mem = 1000 + S.members.length;
   // a voided invoice + a refund for the trail
   const vInv = invQ.filter(v => v.lines[0].k === 'day' && v.at > NOW - 5 * N.DAY)[0];
-  if (vInv) { vInv.st = 'void'; S.subs.filter(x => x.inv === vInv.id).forEach(x => { x.st = 'cxl'; x.cx = { at: vInv.at + 3 * MIN, why: 'فاتورة ملغية' }; }); vInv.vd = { at: vInv.at + 3 * MIN, by: vInv.by, why: 'اتسجلت مرتين', ok: 'u2' }; const pp = S.pays.find(p => p.inv === vInv.id); if (pp) S.pays.push({ id: N.uid('p'), inv: vInv.id, at: vInv.at + 3 * MIN, a: -pp.a, mt: 'cash', by: vInv.by, sh: pp.sh, b: vInv.b, kind: 'refund', why: 'إلغاء فاتورة', ok: 'u2' }); }
+  if (vInv) { vInv.st = 'void'; S.subs.filter(x => x.inv === vInv.id).forEach(x => { x.st = 'cxl'; x.cx = { at: vInv.at + 3 * MIN, why: 'فاتورة ملغية' }; }); vInv.vd = { at: vInv.at + 3 * MIN, by: vInv.by, why: 'اتسجلت مرتين', ok: 'u2' }; const pp = S.pays.find(p => p.inv === vInv.id); if (pp) S.pays.push({ id: N.uid('p'), inv: vInv.id, at: vInv.at + 3 * MIN, a: -pp.a, mt: 'cash', by: vInv.by, b: vInv.b, kind: 'refund', why: 'إلغاء فاتورة', ok: 'u2' }); }
   const cxSub = S.subs.find(x => x.k === 'time' && x.s > N.addD(TODAY, -20) && x.s < N.addD(TODAY, -10) && x.p === 'm1');
-  if (cxSub) { cxSub.st = 'cxl'; cxSub.cx = { at: N.parse(N.addD(cxSub.s, 2)) + 12 * H, why: 'اتنقل من المنطقة', by: 'u3', ok: 'u2' }; const ci = S.invs.find(v => v.id === cxSub.inv); S.pays.push({ id: N.uid('p'), inv: ci.id, at: cxSub.cx.at, a: -700, mt: 'insta', by: 'u3', sh: (shiftAt('b1', cxSub.cx.at) || {}).id || null, b: 'b1', kind: 'refund', why: 'اتنقل من المنطقة', ok: 'u2' }); }
+  if (cxSub) { cxSub.st = 'cxl'; cxSub.cx = { at: N.parse(N.addD(cxSub.s, 2)) + 12 * H, why: 'اتنقل من المنطقة', by: 'u3', ok: 'u2' }; const ci = S.invs.find(v => v.id === cxSub.inv); S.pays.push({ id: N.uid('p'), inv: ci.id, at: cxSub.cx.at, a: -700, mt: 'insta', by: 'u3', b: 'b1', kind: 'refund', why: 'اتنقل من المنطقة', ok: 'u2' }); }
 
-  /* ---- close past shifts with realistic variance ---- */
-  const closes = new Map(S.shifts.map(h => [h, h.c])); S.shifts.forEach(h => { h.c = null; });
-  for (const h of S.shifts) {
-    h.fl = Math.max(0, N.R.inDrawer(h.b, h.o, S));
-    if (closes.get(h)) {
-      const end = closes.get(h), exp = N.R.inDrawer(h.b, end, S), v = r() < .78 ? 0 : pick([-50, -20, -10, 10, 5, -100, 20]);
-      h.exp = exp; h.cnt = Math.max(0, exp + v); h.var = h.cnt - exp; h.c = end; if (Math.abs(h.var) > 50) h.cn = 'فكة ناقصة اتراجعت';
-    }
-    delete h._t;
-  }
   S.members.forEach(m => { delete m._f; delete m._loyal; delete m._pref; });
 
   /* ---- sent messages, logins and the audit trail ---- */
@@ -428,7 +422,6 @@ N.seed = async (onProg = () => { }) => {
   S.logins.push({ at: NOW - 9 * H, u: 'u6', ok: false, dev: 'Reception', why: 'PIN غلط' });
   S.invs.filter(v => v.at > NOW - 2.5 * N.DAY).forEach(v => { const m = v.m && S.members.find(x => x.id === v.m); au(v.at, v.by, 'sale', 'invoice', v.id, '#' + v.no + ' · ' + (m ? m.name : 'عميل') + ' · ' + v.lines.map(l => l.d).join(' + ') + ' · ' + N.mt(v.tot), (v.disc || v.prAmt) ? { disc: v.disc, promo: v.promo } : null); });
   S.ins.filter(x => x.t > NOW - 1.2 * N.DAY).forEach(x => { const m = S.members.find(y => y.id === x.m); au(x.t, x.by, x.ov ? 'checkin.override' : 'checkin', 'member', x.m, m.name + (x.ov ? ' · ' + x.ov.why : ''), null, x.ov && x.ov.by); if (x.v) au(x.v.at, x.v.by, 'checkin.undo', 'member', x.m, m.name); });
-  S.shifts.filter(h => h.o > NOW - 2.5 * N.DAY).forEach(h => { au(h.o, h.u, 'shift.open', 'shift', h.id, 'استلم الدرج وفيه ' + N.mt(h.fl)); if (h.c) au(h.c, h.u, 'shift.close', 'shift', h.id, R1(h.u) + ' · المفروض ' + N.mt(h.exp) + ' · في الدرج ' + N.mt(h.cnt) + (h.var ? ' · ' + N.R.varText(h.var) : ''), h.var ? { var: h.var } : null); });
   if (vInv) au(vInv.vd.at, vInv.by, 'invoice.void', 'invoice', vInv.id, '#' + vInv.no + ' · اتسجلت مرتين', null, 'u2');
   au(NOW - 40 * N.DAY, 'u1', 'plan.price', 'plan', 'm1', 'شهر مفتوح من 850 لـ 950');
   au(NOW - 6 * N.DAY, 'u1', 'promo.add', 'promo', 'pr3', 'NEWYEAR · 500 ج.م على السنة');
