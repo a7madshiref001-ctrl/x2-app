@@ -452,51 +452,19 @@ html[data-theme=light] .rc-mk{filter:invert(1) hue-rotate(180deg)}
 @media (prefers-reduced-transparency:reduce){.top .ib,.page-h .ib,.tabs,.rest,.toast{background:var(--s1);-webkit-backdrop-filter:none;backdrop-filter:none}}
 @media (prefers-contrast:more){:root{--soft:#fff;--mute:rgba(255,255,255,.85);--line:rgba(160,160,168,.8)}html[data-theme=light]{--soft:#000;--mute:rgba(0,0,0,.8);--line:rgba(60,60,67,.6)}.card,.list,.plan,.ex,.cls,.stat,.tabs{outline:1px solid var(--line)}}
 
-/* ---- X2 red: every screen starts on the brand's red and settles into the page color.
-   Home gets the tallest one, behind the entry card; cards stay dark on top of it so they stand out ---- */
-:root{
-  --hot:linear-gradient(140deg,#F01414 0%,#C20505 48%,#7A0303 100%);
-  --tile:linear-gradient(150deg,rgba(225,6,6,.42),rgba(225,6,6,.16)); --tileT:#FF8A84;
-  --edge:inset 0 0 0 .5px rgba(255,255,255,.1);
-  --hero:linear-gradient(115deg,rgba(255,255,255,.13) 0%,transparent 34%),radial-gradient(120% 90% at 88% 0%,#F21212 0%,rgba(242,18,18,0) 62%),linear-gradient(180deg,#C20505 0%,#9C0404 100%)}
+/* ---- flat on purpose: no red gradient or shade behind anything (Ahmed, 26 Dec). Red is for buttons, picks and small marks ---- */
+:root{--tile:rgba(225,6,6,.22);--tileT:#FF8A84;--edge:inset 0 0 0 .5px rgba(255,255,255,.1)}
 html[data-theme=light]{--tile:rgba(225,6,6,.1);--tileT:#C80808;--edge:0 1px 3px rgba(0,0,0,.07)}
-/* Arabic mirrors it: the title always sits on the deeper red, where white reads best */
-[dir=rtl]{--hot:linear-gradient(220deg,#F01414 0%,#C20505 48%,#7A0303 100%);--hero:linear-gradient(245deg,rgba(255,255,255,.1) 0%,transparent 34%),radial-gradient(120% 90% at 12% 0%,#F21212 0%,rgba(242,18,18,0) 62%),linear-gradient(180deg,#C20505 0%,#9C0404 100%)}
-body{position:relative}
-body:has(.app)::before{content:"";position:absolute;z-index:-1;top:0;left:0;right:0;height:calc(250px + var(--safe-t));background:var(--hero);-webkit-mask:linear-gradient(#000 34%,transparent);mask:linear-gradient(#000 34%,transparent);pointer-events:none}
-body[data-tab=home]:has(.app)::before{height:calc(520px + var(--safe-t));-webkit-mask:linear-gradient(#000 48%,transparent);mask:linear-gradient(#000 48%,transparent)}
-html[data-theme=light] body[data-tab=home]:has(.app)::before{height:calc(420px + var(--safe-t))}
-html[data-theme=light] body:not([data-tab=home]):has(.app)::before{height:calc(190px + var(--safe-t));-webkit-mask:linear-gradient(#000 48%,transparent 94%);mask:linear-gradient(#000 48%,transparent 94%)}
-.app::before{opacity:0;transition:opacity .2s}
-body.sc .app::before{opacity:1}
-.top{color:#fff;--w:#fff;--mute:rgba(255,255,255,.9);--soft:#fff}
-.top .ib,.top .lng{background:rgba(0,0,0,.3);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.22);color:#fff}
-.top .lng button{color:rgba(255,255,255,.92)}
-.top .lng button.on{color:#B00404}
-.top .lng button.on::before{background:#fff}
-.top .dot{background:#fff;box-shadow:0 0 0 2px #B00404}
-
-/* inner pages: the same red behind the title, shorter */
-.page::before{content:"";position:absolute;z-index:-1;top:0;left:0;right:0;height:calc(210px + var(--safe-t));background:var(--hero);-webkit-mask:linear-gradient(#000 30%,transparent);mask:linear-gradient(#000 30%,transparent);pointer-events:none}
-html[data-theme=light] .page::before{height:calc(96px + var(--safe-t));-webkit-mask:linear-gradient(#000 62%,transparent);mask:linear-gradient(#000 62%,transparent)}
-.page-h::before{opacity:0;transition:opacity .2s}
-.page.sc .page-h::before{opacity:1}
-.page:not(.sc) .page-h{color:#fff}
-.page:not(.sc) .page-h .ib{background:rgba(0,0,0,.3);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.22);color:#fff}
-.page-b{padding-top:14px}
 
 /* surfaces: a hairline edge lifts them off the page */
 .card,.list,.plan,.ex,.cls,.stat,.box,.alert,.chip:not(.on),.seg{box-shadow:var(--edge)}
-.pass,html[data-theme=light] .pass,[dir=rtl] .pass{background:radial-gradient(90% 70% at 100% 0%,rgba(225,6,6,.34),transparent 70%),linear-gradient(165deg,#19191B,#0C0C0D);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.16),0 18px 44px rgba(0,0,0,.5)}
-[dir=rtl] .pass{background:radial-gradient(90% 70% at 0% 0%,rgba(225,6,6,.34),transparent 70%),linear-gradient(195deg,#19191B,#0C0C0D)}
+.pass,[dir=rtl] .pass{background:#1C1C1E;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.14)}
 html[data-theme=light] .pass{box-shadow:0 14px 34px rgba(0,0,0,.28)}
 .pass-top img{height:30px}
-.card.hot,.plan.hot{background:var(--hot);color:#fff;--w:#fff;--soft:#fff;--mute:rgba(255,255,255,.9);--s3:rgba(0,0,0,.32);box-shadow:none}
+.card.hot,.plan.hot{box-shadow:inset 0 0 0 1px rgba(225,6,6,.45)}
 .card.hot .bar{height:8px}
-.card.hot .bar i{background:#fff}
-.plan.hot:active{background:var(--red2)}
-.plan.hot .tag{background:rgba(0,0,0,.3);color:#fff}
-.plan.hot.on{box-shadow:inset 0 0 0 2px #fff}
+.card.hot .bar i{background:var(--red)}
+.plan.hot.on{box-shadow:inset 0 0 0 2px var(--redT)}
 .plan-h .p{font:var(--t-title2)}
 
 /* red icon tiles, stronger numbers */
@@ -504,16 +472,12 @@ html[data-theme=light] .pass{box-shadow:0 14px 34px rgba(0,0,0,.28)}
 .li-i .ic,.li-i.tx{color:var(--tileT)}
 .stat b{font-size:2rem}
 .prof .av{box-shadow:0 0 0 2px var(--s1),0 0 0 4px var(--red)}
-.segs-r i::after,.heat i.on{background:linear-gradient(160deg,#FF4A3D,#E10606)}
 
 /* where you are */
 .tabs button.on,.tabs button.on:active{background:var(--red);color:#fff}
 .seg button.on,html[data-theme=light] .seg button.on{background:var(--red);color:#fff}
 .chip.on{background:var(--red);color:#fff}
 .chip.on small{color:#fff}
-/* on the red header, the picked day turns white so it still reads as picked */
-body[data-tab=classes] .view>.chips .chip.on{background:#fff;color:#B00404}
-body[data-tab=classes] .view>.chips .chip.on small{color:#B00404}
 
 /* a photo of the room behind each class */
 .cls{position:relative;overflow:hidden;isolation:isolate;min-height:86px}
@@ -521,7 +485,3 @@ body[data-tab=classes] .view>.chips .chip.on small{color:#B00404}
 [dir=rtl] .cls-p{-webkit-mask:linear-gradient(to right,#000 30%,transparent);mask:linear-gradient(to right,#000 30%,transparent)}
 html[data-theme=light] .cls-p{filter:none}
 .cls-t b{color:var(--redT)}
-
-/* welcome: red light coming from the top */
-.wel::after{background:radial-gradient(120% 55% at 50% 0%,rgba(225,6,6,.62),rgba(225,6,6,0) 72%),linear-gradient(180deg,rgba(0,0,0,.1),rgba(0,0,0,.1) 35%,rgba(0,0,0,.88) 72%,#000)}
-@media (prefers-contrast:more){.top,.card.hot,.plan.hot{--mute:#fff}}

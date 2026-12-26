@@ -32,7 +32,7 @@ const cloudErr = e => {
 const applyPrefs = () => {
   const de = document.documentElement;
   de.lang = LANG; de.dir = AR() ? 'rtl' : 'ltr'; de.dataset.theme = THEME;
-  const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = '#C20505'; /* the red at the top of every screen */
+  const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = THEME === 'light' ? '#F2F2F7' : '#000000';
   const cs = document.querySelector('meta[name="color-scheme"]'); if (cs) cs.content = THEME;
 };
 applyPrefs();
@@ -187,7 +187,6 @@ const openPage = (title, fn) => {
   pages.push(pg);
   pushLayer(() => { pages.splice(pages.indexOf(pg), 1); if (pg.bye) pg.bye(); el.remove(); if (!pages.length) document.body.style.overflow = ''; refresh(); });
   el.querySelector('[data-back]').onclick = () => back();
-  el.addEventListener('scroll', () => el.classList.toggle('sc', el.scrollTop > 24), { passive: true });
   pg.draw(); pg.b.classList.add('enter');
   return pg;
 };
@@ -329,8 +328,6 @@ const planCard = (p, on) => h`<button class="plan ${p.pop ? 'hot' : ''} ${on ? '
 
 /* ================= shell & tabs ================= */
 const TABS = [['home', 'home', 'Home', 'الرئيسية'], ['classes', 'calendar', 'Classes', 'الكلاسات'], ['train', 'dumbbell', 'Train', 'التمرين'], ['me', 'user', 'Account', 'حسابي']];
-/* the page starts on red; once it scrolls, the strip under the clock goes back to the page color */
-addEventListener('scroll', () => document.body.classList.toggle('sc', scrollY > 24), { passive: true });
 const shell = () => {
   N.set(root, h`<div class="app"><main class="view" id="view"></main><nav class="tabs" aria-label="${L('Main', 'القايمة')}">${TABS.map(t => h`<button data-tab="${t[0]}" class="${t[0] === tab ? 'on' : ''}" ${t[0] === tab ? raw('aria-current="page"') : ''}>${ic(t[1])}<span>${L(t[2], t[3])}</span></button>`)}</nav></div>`);
   root.querySelector('.tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) goTab(b.dataset.tab); };
@@ -338,7 +335,7 @@ const shell = () => {
 };
 const goTab = t => { tab = t; N.$$('.tabs button').forEach(b => { const on = b.dataset.tab === t; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); if (t !== 'train') stopRest(); draw(true); scrollTo(0, 0); };
 const draw = anim => {
-  clearInterval(qrT); const v = N.$('#view'); if (!v || !me) return; document.body.dataset.tab = tab;
+  clearInterval(qrT); const v = N.$('#view'); if (!v || !me) return;
   me = R.mem(me.id) || me;
   v.onclick = null; v.oninput = null;
   homeAnim = !!anim; VIEWS[tab](v); homeAnim = false;
