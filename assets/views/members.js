@@ -76,34 +76,63 @@ const invMenu = (anchor, inv) => {
     { l: 'اطبع الإيصال', icon: 'print', fn: async () => N.print(await N.receipt(inv)) },
     m ? { l: 'ابعت على واتساب', icon: 'wa', fn: () => N.sendWa(m, R.fill(S().tpls.find(t => t.k === 'receipt').t, m, { inv: '#' + inv.no, total: N.mt(inv.tot) }), 'receipt') } : null,
     '-',
+    R.canFix(inv) && !R.fixWhy(inv) ? { l: 'تعديل البيعة', icon: 'edit', fn: () => N.fixSale(inv) } : null,
     R.can('refund') ? { l: 'استرجاع فلوس', icon: 'receipt', dis: inv.st === 'void', fn: () => N.refundFlow(inv) } : null,
-    { l: 'إلغاء الفاتورة', icon: 'trash', tone: 'bad', dis: inv.st === 'void', fn: () => N.voidFlow(inv) },
+    R.canFix(inv) ? { l: 'إلغاء الفاتورة', icon: 'trash', tone: 'bad', fn: () => N.voidFlow(inv) } : null,
   ].filter(Boolean));
 };
 N.invMenu = invMenu;
+const stuck = inv => { const b = R.builtOn(inv); if (!b) return false; N.toast('الاشتراك ده اتعمل عليه ترقية (' + (R.plan(b.p) || {}).ar + '). ألغي فاتورة الترقية الأول', 'warn'); return true; };
 N.refundFlow = async inv => {
   if (!R.can('refund')) return N.toast('الاسترجاع للمالك بس', 'warn');
+  if (stuck(inv)) return;
   const net = R.paid(inv) - R.refunded(inv);
   if (net <= 0) return N.toast('مفيش فلوس مدفوعة ترجع', 'warn');
-  const a = await N.ask({ title: 'Refund', text: 'فاتورة #' + inv.no + ' · اتدفع ' + N.mt(net) + ' · الفلوس هتطلع كاش من الدرج', label: 'اكتب المبلغ اللي هيرجع', type: 'number' }); if (!a) return;
-  if (!(a > 0)) return;
+  const a = +(await N.ask({ title: 'Refund', text: 'فاتورة #' + inv.no + ' · المدفوع فيها ' + N.mt(net), label: 'اكتب المبلغ اللي هيرجع', type: 'number' })); if (!(a > 0)) return;
   if (a > net) return N.toast('أكبر من المدفوع', 'bad');
+  const names = Object.entries(R.METHODS).map(([k, v]) => [k, v[1]]), how = await N.ask({ title: 'Method', label: 'هيرجع إزاي', options: names.map(x => x[1]) }); if (!how) return;
+  const mt = (names.find(x => x[1] === how.trim()) || [])[0]; if (!mt) return N.toast('اختار الطريقة من الزراير', 'bad');
+  const held = Math.max(0, N.sum(R.paysOf(inv), R.aside));
+  if (mt === 'cash' && !R.drawerHas(Math.max(0, a - held))) return N.toast('الدرج فيه ' + N.mt(R.inDrawer()) + ' بس. اختار طريقة تانية', 'bad');
   const why = await N.ask({ title: 'Reason', label: 'السبب', options: ['اتحاسب غلط', 'طلب العميل'] }); if (!why) return;
   const ap = await N.approve('refund', 'استرجاع ' + N.mt(a) + ' من فاتورة #' + inv.no, { force: true }); if (!ap) return;
-  R.refund(inv, a, 'cash', why, ap.ok || ap.by); N.toast('اترجع ' + N.mt(a), 'ok'); N.refresh(true);
+  const t0 = N.now(), got = R.refund(inv, a, mt, why, ap.ok || ap.by); N.coachBack(inv.id); const as = N.asideNote(R.paysOf(inv.id).filter(p => p.at >= t0));
+  N.toast(got ? 'اترجع ' + N.mt(got) + (as ? '. منهم ' + as.text : '') : 'الفلوس دي رجعت خلاص من جهاز تاني', got ? 'ok' : 'warn'); N.refresh(true);
+  /* all of it went back: the plan should not stay open for free */
+  const live = inv.lines.map(l => l.sub && S().subs.find(x => x.id === l.sub)).filter(x => x && x.st === 'ok' && x.e >= N.today());
+  if (got && got >= net && live.length && await N.confirm({ title: 'Close the plan', text: 'الفلوس كلها رجعت. نقفل ' + live.map(x => (R.plan(x.p) || {}).ar).join(' + ') + ' كمان؟', ok: 'أيوه، اقفله', no: 'سيبه شغال', icon: 'idcard' })) { live.forEach(x => R.cancelSub(x, 0, mt, why, ap.ok || ap.by)); N.toast('الاشتراك اتقفل', 'ok'); N.refresh(true); }
 };
 N.voidFlow = async inv => {
-  const why = await N.ask({ title: 'Void invoice', text: 'الإلغاء بيرجّع الفلوس بنفس طريقة دفعها، والمخزون ويقفل الاشتراك اللي في الفاتورة. الرقم بيفضل محفوظ ومكتوب عليه VOID.', label: 'السبب', options: ['اتسجلت مرتين', 'غلط في الباقة', 'العميل رجع في كلامه'] }); if (!why) return;
+  if (!R.canFix(inv)) return N.toast('الإلغاء للي عمل البيعة في نفس اليوم، أو للمدير والمالك', 'warn');
+  if (stuck(inv)) return;
+  const why = await N.ask({ title: 'Void invoice', text: 'الإلغاء بيقفل الاشتراك اللي في الفاتورة، وبيرجّع الفلوس بنفس طريقة دفعها. الرقم بيفضل محفوظ ومكتوب عليه VOID.', label: 'السبب', options: ['اتسجلت مرتين', 'غلط في الباقة', 'العميل رجع في كلامه'] }); if (!why) return;
   /* voiding a paid invoice gives all of it back, so like any refund it is the owner's */
   const back = R.paid(inv) - R.refunded(inv);
-  const ap = await N.approve('void', 'إلغاء فاتورة #' + inv.no + ' · ' + N.mt(inv.tot) + (back > 0 ? ' · هيرجع ' + N.mt(back) : ''), back > 0 ? { force: true, filter: u => R.can('refund', u) } : { force: true }); if (!ap) return;
-  R.voidInv(inv, why, ap.ok || ap.by); N.toast('الفاتورة #' + inv.no + ' اتلغت', 'warn'); N.refresh(true);
+  const cash = N.sum(R.paysOf(inv).filter(p => p.mt === 'cash'), R.gymA); if (cash > 0 && !R.drawerHas(cash)) return N.toast('الدرج فيه ' + N.mt(R.inDrawer()) + ' بس، والإلغاء محتاج ' + N.mt(cash) + ' كاش', 'bad');
+  let by = N.me.id;
+  if (back > 0) { const ap = await N.approve('refund', 'إلغاء فاتورة #' + inv.no + ' · هيرجع ' + N.mt(back), { force: true }); if (!ap) return; by = ap.ok || ap.by; }
+  const now = R.ix().inv.get(inv.id); if (!now || !R.canFix(now) || stuck(now)) return N.toast('الفاتورة اتغيّرت. راجعها تاني', 'warn');
+  const t0 = N.now(); R.voidInv(now, why, by); N.coachBack(inv.id); const as = N.asideNote(R.paysOf(inv.id).filter(p => p.at >= t0));
+  N.toast('الفاتورة #' + inv.no + ' اتلغت' + (as ? '. ' + as.text : ''), 'warn'); N.refresh(true);
+};
+
+/* the class someone came for. One press per class, and it can be taken back */
+N.classIn = (anchor, m, pack) => {
+  const dk = N.today(), slots = R.slotsOn(dk).filter(x => !x.cx && x.sl.fl === R.floorOf(m)), had = (pack.cu || []).filter(c => !c.x && c.d === dk);
+  const door = R.insOf(m).find(x => !x.v && x.s === pack.id && N.today(x.t) === dk);
+  const go = async inst => {
+    if (door && !(await N.confirm({ title: 'Already counted', icon: 'zap', text: 'دخوله النهارده اتحسب كلاس من الباقة. ده كلاس تاني؟', ok: 'أيوه، كلاس تاني' }))) return;
+    const r = R.useClass(pack, inst); if (!r) return N.toast('ما اتحسبش. الكلاس ده اتسجل خلاص أو الباقة خلصت', 'bad');
+    N.toast((inst ? inst.cls.ar + ' اتسجل' : 'الكلاس اتسجل') + '. فاضل ' + (r.sub.n - r.sub.u), 'ok', { l: 'تراجع', fn: () => { R.undoClass(pack, r.c.id); N.refresh(true); } }); N.refresh(true);
+  };
+  N.menu(anchor, [...slots.map(x => ({ l: x.cls.ar + ' · ' + N.fmin(x.sl.tm), icon: 'zap', dis: had.some(c => c.sl === x.sl.id), fn: () => go(x) })), slots.length ? null : { l: 'كلاس من غير جدول', icon: 'zap', fn: () => go(null) }, had.length ? '-' : null,
+    ...had.map(c => ({ l: 'تراجع عن ' + ((R.cls(c.c) || {}).ar || 'كلاس') + ' ' + N.ft(c.at), icon: 'x', fn: () => { R.undoClass(pack, c.id); N.toast('الحصة رجعت', 'info'); N.refresh(true); } }))].filter(Boolean));
 };
 
 const subRow = s => {
   const p = R.plan(s.p) || {}; const dk = N.today();
-  const state = s.st === 'cxl' ? ['ملغي', 'bad'] : s.st === 'xfer' ? ['اتنقل', ''] : s.st === 'up' ? ['اترقّى', 'ac'] : s.s > dk ? ['جاي', 'ac'] : s.e < dk ? ['خلص', ''] : R.frozenOn(s, dk) ? ['متجمّد', 'vio'] : (s.n != null && s.u >= s.n) ? ['الحصص خلصت', 'bad'] : ['شغّال', 'ok'];
-  return h`<div class="li"><span class="av s sq" style="background:${p.color || '#888'}">${ic(p.k === 'pt' ? 'award' : p.k === 'cls' ? 'zap' : p.k === 'pass' ? 'ticket' : 'idcard', 's')}</span><div class="grow"><div class="t1">${p.ar}${s.coach ? ' · ' + R.uname(s.coach) : ''}${s.from ? h` <span class="tag">منقول</span>` : ''}</div><div class="t2">${N.fd(s.s)} ← ${N.fd(s.e)}${s.n != null ? ' · ' + s.u + ' من ' + s.n : ''}${s.fz && s.fz.length ? ' · اتجمّد ' + N.days(N.sum(s.fz, z => z.days)) : ''}${s.ext ? ' · اتمدد ' + N.days(s.ext) : ''}${s.cx ? ' · ' + s.cx.why : ''}</div></div><span class="num small">${N.fmt(s.price)}</span>${N.pill(state[1], state[0])}</div>`;
+  const state = s.st === 'cxl' ? ['ملغي', 'bad'] : s.st === 'xfer' ? ['اتنقل', ''] : s.st === 'up' ? ['اترقّى', 'ac'] : !R.begun(s, dk) ? ['جاي', 'ac'] : s.e < dk ? ['خلص', ''] : R.frozenOn(s, dk) ? ['متجمّد', 'vio'] : (s.n != null && s.u >= s.n) ? ['الحصص خلصت', 'bad'] : ['شغّال', 'ok'];
+  return h`<div class="li"><span class="av s sq" style="background:${p.color || '#888'}">${ic(p.k === 'pt' ? 'award' : p.k === 'cls' ? 'zap' : p.k === 'pass' ? 'ticket' : 'idcard', 's')}</span><div class="grow"><div class="t1">${p.ar}${s.coach ? ' · ' + R.uname(s.coach) : ''}${s.from ? h` <span class="tag">منقول</span>` : ''}</div><div class="t2">${N.fd(s.s)} ← ${N.fd(s.e)}${s.n != null ? ' · ' + s.u + ' من ' + s.n : ''}${N.sum(s.fz || [], z => z.days) ? ' · اتجمّد ' + N.days(N.sum(s.fz, z => z.days)) : ''}${s.ext ? ' · اتمدد ' + N.days(s.ext) : ''}${s.cx ? ' · ' + s.cx.why : ''}</div></div><span class="num small">${N.fmt(s.price)}</span>${N.pill(state[1], state[0])}</div>`;
 };
 
 N.views.member = {
@@ -121,7 +150,7 @@ N.views.member = {
       <div class="row w small mut2" style="margin-top:10px;gap:14px"><span class="row" style="gap:5px">${ic('phone', 's')}<span class="num">${N.phone(m)}</span></span>${m.dob ? h`<span>${N.age(m.dob)} سنة</span>` : ''}${m.job ? h`<span>${m.job}</span>` : ''}${m.addr ? h`<span>${m.addr}</span>` : ''}<span>${m.g === 'f' ? 'ست' : 'راجل'}</span><span>عضو من ${N.fd(m.joined, true)}</span><span>${R.branch(m.b).name}</span>${m.src ? h`<span>${N.SRC[m.src] || m.src}</span>` : ''}</div></div>
       <div class="acts row w" style="justify-content:flex-end">${coach ? '' : h`${R.can('checkin') ? h`<button class="btn ok" data-in>${ic('in', 's')} دخول</button>` : ''}<button class="btn pri" data-renew>${ic('renew', 's')} تجديد</button>${R.can('member_phone') ? h`<a class="btn icon" href="tel:${m.ph}" aria-label="اتصل">${ic('call', 's')}</a><button class="btn icon" data-wa aria-label="واتساب">${ic('wa', 's')}</button>` : ''}<button class="btn icon" data-more aria-label="المزيد">${ic('more')}</button>`}</div></div>
       <div class="stat-row"><div><b>${sub && st.left ? (st.left.sess != null ? Math.max(0, st.left.sess) : Math.max(0, st.left.days)) : 0}</b><small>${sub && sub.n != null ? 'حصص فاضلة' : 'أيام فاضلة'}</small></div><div><b>${d30}</b><small>زيارة في 30 يوم</small></div><div><b style="${bal.due ? 'color:var(--bad)' : ''}">${N.fmt(bal.due)}</b><small>عليه (ج.م)</small></div><div><b>${N.fmt(N.sum(R.invsOf(m).filter(i => i.st !== 'void'), i => R.paid(i) - R.refunded(i)))}</b><small>دفع إجمالي</small></div></div></div>
-    ${m.med && R.can('member_medical') ? h`<div class="banner warn" style="margin-top:14px">${ic('heart')}<span><b>ملاحظة طبية:</b> ${m.med}</span></div>` : ''}
+    ${m.med && R.can('member_medical') && !R.private(m) ? h`<div class="banner warn" style="margin-top:14px">${ic('heart')}<span><b>ملاحظة طبية:</b> ${m.med}</span></div>` : ''}
     
     <div class="tabs" id="tabs" style="margin-top:18px">${[['over', 'Overview', 'نظرة'], ['subs', 'Plans', 'الاشتراكات'], ['visits', 'Visits', 'الزيارات'], ...(coach ? [] : [['pay', 'Payments', 'الفلوس']]), ['train', 'Training', 'التمرين'], ['body', 'Body', 'القياسات'], ['notes', 'Notes', 'ملاحظات'], ...(R.can('security') ? [['log', 'Activity', 'السجل']] : [])].map(t => h`<button data-v="${t[0]}" class="${tab === t[0] ? 'on' : ''}">${t[1]} <span class="mut" style="font-weight:500">${t[2]}</span></button>`)}</div>
     <div id="tabc" style="margin-top:16px"></div>`);
@@ -130,12 +159,12 @@ N.views.member = {
       over: () => {
         const nxt = sub && R.nextSub(m, sub);
         const fi = sub ? R.freezeInfo(sub) : null;
-        const cps = R.subsOf(m).filter(x => x.k === 'cls' && x.st === 'ok' && x.s <= N.today() && x.e >= N.today() && x.u < x.n);
+        const cps = R.subsOf(m).filter(x => x.k === 'cls' && x.st === 'ok' && R.begun(x, N.today()) && x.e >= N.today() && x.u < x.n);
         const packs = R.ptPacks(m).filter(x => x.e >= N.today());
         const total = sub ? (sub.n != null ? sub.n : N.diffD(sub.s, sub.e) + 1) : 1;
         const left = st.left ? (sub.n != null ? Math.max(0, st.left.sess) : Math.max(0, st.left.days)) : 0;
         return h`<div class="grid g2"><div class="card pad-l"><div class="row top" style="gap:20px">${sub ? N.ring(left / total, { size: 128, sw: 11, color: st.tone === 'ok' ? 'var(--ok)' : st.tone === 'warn' ? '#E19200' : st.tone === 'vio' ? 'var(--vio)' : 'var(--bad)', center: h`<div style="font:800 32px CG">${left}</div><div class="tiny mut">${sub.n != null ? 'حصة' : 'يوم'}</div>` }) : ''}
-          <div class="grow col" style="gap:8px"><div class="lbl">Current plan <small>الاشتراك الحالي</small></div>${sub ? h`<b style="font-size:20px">${p.ar}</b><div class="small mut2">${N.fd(sub.s, true)} ← ${N.fd(sub.e, true)}</div><div class="small mut2">${R.branch(sub.b || m.b).name}${p.br === 'all' ? ' + كل الفروع' : ''}${p.cls ? ' · شامل الكلاسات' : ''}</div>${fi && fi.maxDays ? h`<div class="small mut2">تجميد: اتستخدم ${fi.used} من ${fi.maxDays} يوم</div>` : ''}${sub.g ? h`<div class="small mut2">زيارات ضيوف فاضلة: ${sub.g}</div>` : ''}${nxt ? h`<div class="pill ac">بعده: ${R.plan(nxt.p).ar} من ${N.fd(nxt.s)}</div>` : ''}` : h`<span class="mut">مفيش اشتراك</span>`}</div></div></div>
+          <div class="grow col" style="gap:8px"><div class="lbl">Current plan <small>الاشتراك الحالي</small></div>${sub ? h`<b style="font-size:20px">${p.ar}</b><div class="small mut2">${N.fd(sub.s, true)} ← ${N.fd(sub.e, true)}</div><div class="small mut2">${R.branch(sub.b || m.b).name}${p.br === 'all' ? ' + كل الفروع' : ''}${p.cls ? ' · شامل الكلاسات' : ''}</div>${fi && (fi.maxDays || fi.used) ? h`<div class="small mut2">تجميد: اتستخدم ${fi.used} من ${fi.maxDays} يوم</div>` : ''}${sub.g ? h`<div class="small mut2">زيارات ضيوف فاضلة: ${sub.g}</div>` : ''}${nxt ? h`<div class="pill ac">بعده: ${R.plan(nxt.p).ar} من ${N.fd(nxt.s)}</div>` : ''}` : h`<span class="mut">مفيش اشتراك</span>`}</div></div></div>
           <div class="col" style="gap:14px">
             <div class="card"><div class="card-h"><h3>Packs <small>البرايفت والكلاسات</small></h3></div>${cps.length || packs.length ? h`${cps.map(x => h`<div class="li"><span class="av s sq" style="background:var(--ac)">${ic('zap', 's')}</span><div class="grow"><div class="t1">${R.plan(x.p).ar}</div><div class="t2">فاضل ${x.n - x.u} من ${x.n} لحد ${N.fd(x.e)}</div></div>${R.can('checkin') ? h`<button class="btn sm" data-usecls="${x.id}">حضر كلاس</button>` : ''}</div>`)}${packs.map(pk => h`<div class="li"><span class="av s sq" style="background:var(--ink)">${ic('award', 's')}</span><div class="grow"><div class="t1">${R.plan(pk.p).ar} · ${R.uname(pk.coach)}</div><div class="t2">فاضل ${pk.n - pk.u} من ${pk.n} لحد ${N.fd(pk.e)}</div></div></div>`)}` : h`<div class="card-b mut small">مفيش باقات برايفت أو كلاسات</div>`}</div>
             <div class="card pad"><div class="lbl" style="margin-bottom:8px">Contact <small>الطوارئ والترشيح</small></div><div class="small col" style="gap:6px">${m.em && m.em.n ? h`<span>${ic('call', 's')} ${m.em.n} · <span class="num">${R.can('member_phone') ? N.fph(m.em.p) : N.mph(m.em.p)}</span></span>` : h`<span class="mut">مفيش رقم طوارئ (ضيفه من «تعديل البيانات»)</span>`}${m.ref ? h`<span>${ic('users', 's')} جه عن طريق <a href="#/member/${m.ref}" class="b">${(R.mem(m.ref) || {}).name}</a></span>` : ''}${S().members.filter(x => x.ref === m.id).length ? h`<span>${ic('star', 's')} رشّح ${N.ppl(S().members.filter(x => x.ref === m.id).length)}</span>` : ''}${m.goal ? h`<span>${ic('target', 's')} الهدف: ${m.goal}</span>` : ''}</div></div>
@@ -161,7 +190,7 @@ N.views.member = {
         const packs = R.ptPacks(m); const sess = (R.ix().pt.get(m.id) || []).slice().sort(N.by('at', -1));
         const prog = S().progs.filter(x => x.m === m.id).pop();
         return h`<div class="grid g2"><div class="col" style="gap:14px"><div class="card"><div class="card-h"><h3>Personal training <small>البرايفت</small></h3></div>${packs.length ? packs.map(pk => h`<div class="li"><div class="grow"><div class="t1">${R.plan(pk.p).ar} · ${R.uname(pk.coach)}</div><div class="bar" style="margin-top:6px"><i style="width:${pk.u / pk.n * 100}%"></i></div><div class="t2" style="margin-top:4px">${pk.u} من ${pk.n} · لحد ${N.fd(pk.e)}</div></div></div>`) : h`<div class="card-b mut small">مفيش باقات برايفت</div>`}
-          ${sess.slice(0, 8).map(x => h`<div class="li"><div class="grow"><div class="t1">${N.fdt(x.at)}</div><div class="t2">${R.uname(x.coach)}</div></div>${N.pill(x.st === 'done' ? 'ok' : x.st === 'plan' ? 'ac' : 'bad', x.st === 'done' ? 'اتعملت' : x.st === 'plan' ? 'جاية' : 'ماجاش')}</div>`)}</div></div>
+          ${sess.slice(0, 8).map(x => h`<div class="li"><div class="grow"><div class="t1">${N.fdt(x.at)}</div><div class="t2">${R.uname(x.coach)}</div></div>${N.pill(x.st === 'done' ? 'ok' : x.st === 'plan' ? 'ac' : 'bad', x.st === 'done' ? 'اتعملت' : x.st === 'plan' ? 'جاية' : x.st === 'cxl' ? 'اتلغت' : 'ماجاش')}</div>`)}</div></div>
           <div class="card"><div class="card-h"><h3>Program <small>البرنامج</small></h3>${prog ? h`<span class="sp"></span><span class="tag">${R.uname(prog.coach)}</span>` : ''}</div>${prog ? h`<div class="card-b col" style="gap:14px"><b>${prog.name}</b>${prog.days.map(d => h`<div><div class="lbl" style="margin-bottom:6px">${d.n}</div>${d.ex.map(x => h`<div class="row small" style="padding:5px 0;border-bottom:1px dashed var(--line)"><span class="grow">${x[0]}</span><span class="num mut2">${x[1]} × ${x[2]}</span></div>`)}</div>`)}</div>` : h`<div class="card-b mut small">الكابتن لسه ماعملش برنامج</div>`}</div></div>`;
       },
       body: () => {
@@ -182,7 +211,7 @@ N.views.member = {
       if (t.closest('[data-in]')) { N.go('#/desk'); setTimeout(() => N.deskOpen(m), 250); return; }
       if (t.closest('[data-renew]')) return N.renew(m);
       if (t.closest('[data-pay]')) return N.payDebt(m);
-      const uc = t.closest('[data-usecls]'); if (uc) { N.confirm({ title: 'Count a class', icon: 'zap', text: 'تتخصم حصة كلاس من ' + m.name.split(' ')[0] + '؟', ok: 'اخصم' }).then(y => { if (!y) return; const x = R.useClass({ id: uc.dataset.usecls }); N.toast(x ? 'اتخصمت. فاضل ' + (x.n - x.u) : 'الباقة خلصت', x ? 'ok' : 'bad'); N.render(); }); return; }
+      const uc = t.closest('[data-usecls]'); if (uc) return N.classIn(uc, m, S().subs.find(x => x.id === uc.dataset.usecls));
       if (t.closest('[data-appcode]')) {
         N.cloud.makeAppCode(m).then(code => N.modal({ body: h`<div class="pad-l" style="text-align:center"><div class="lbl">App code <small>كود تفعيل الأبلكيشن</small></div>
           <div class="en" style="font:800 44px/1.1 CG;letter-spacing:.18em;margin:14px 0 6px;direction:ltr">${code.slice(0, 3)} ${code.slice(3)}</div>

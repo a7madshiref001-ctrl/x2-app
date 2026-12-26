@@ -66,6 +66,8 @@ document.addEventListener('input', e => {
 
 /* ---------- overlays ---------- */
 const stack = [];
+/* another person signed in on this computer: the half-finished window of the first one is not theirs */
+N.closeOverlays = () => { [...stack].reverse().forEach(x => { try { x.close(); } catch (e) { } }); };
 N.overlayOpen = () => stack.length > 0;
 const scrim = (top) => { const s = N.el(`<div class="scrim ${top ? 'top' : ''}"></div>`); document.body.appendChild(s); requestAnimationFrame(() => s.classList.add('on')); return s; };
 N.sheet = (o) => {
@@ -445,16 +447,36 @@ N.lockScreen = (pre) => {
     <div class="art"><img src="assets/img/ph/desk.webp" alt=""><div class="cap"><img class="cap-mk" src="assets/img/x2-logo-white.webp" alt="${s.gym.name}"><span>${s.gym.ar} · ${s.branches.map(b => b.name).join(' و ')}</span></div></div>
     <div class="pane"><div class="row"><img src="assets/img/x2-logo.webp" alt="X2 GYM" style="height:40px;width:auto;flex:none"><div><div style="font:800 26px/1 CG">Sign in</div><div class="mut" style="margin-top:4px">${pre ? 'الشاشة اتقفلت. اكتب الـ PIN تاني' : 'اختار اسمك واكتب الـ PIN'}</div></div><span class="sp"></span>${N.isDemo() ? N.raw('<span class="demo-tag">DEMO</span>') : ''}</div>
     ${[['STAFF', users.filter(u => u.role !== 'coach')], ['COACHES', users.filter(u => u.role === 'coach')]].map(([g, us]) => h`<div class="wg">${g}</div><div class="who">${us.map(u => h`<button class="u ${pre && pre.id === u.id ? 'on' : ''}" data-u="${u.id}">${N.av(u, 's')}<span class="bi"><b>${R.uname(u.id)}</b><small>${R.ROLES[u.role].en} · ${u.role === 'coach' ? R.floor(R.myFl(u)).ar : u.role === 'reception' ? R.ROLES.reception.ar : (u.b ? R.branch(u.b).name : 'الفرعين')}</small></span></button>`)}</div>`)}
-    <div class="card pad-l" data-pinbox ${pre ? '' : N.raw('hidden')}><div class="row" style="justify-content:center;margin-bottom:6px" data-sel></div><div class="mut small" style="text-align:center;min-height:20px" data-msg></div><div data-pad></div></div>
+    <div class="card pad-l" data-pinbox ${pre ? '' : N.raw('hidden')}><div class="row" style="justify-content:center;margin-bottom:6px" data-sel></div><div class="mut small" style="text-align:center;min-height:20px" data-msg></div><div data-pad></div>${N.cloud && N.cloud.on && N.cloud.ownerCheck ? h`<button type="button" class="btn ghost sm" data-forgot hidden style="display:block;margin:10px auto 0">نسيت الـ PIN؟</button>` : ''}</div>
     ${N.isDemo() ? h`<div class="mut small">PIN التجربة: المالك 1234 · المدير 1111 · استقبال 2222 أو 3333 · كابتن 6001</div>` : ''}</div></div>`));
   document.body.appendChild(el);
   let sel = pre, pad;
-  const box = el.querySelector('[data-pinbox]'), msg = el.querySelector('[data-msg]');
+  const box = el.querySelector('[data-pinbox]'), msg = el.querySelector('[data-msg]'), fg = el.querySelector('[data-forgot]');
+  /* the owner proves it with the gym account's email and password, then picks a new PIN. Everyone else asks the owner */
+  if (fg) fg.onclick = async () => {
+    const u = sel; if (!u || u.role !== 'owner') return; pad.off();
+    const m = N.modal({ body: h`<form class="col" style="gap:14px"><div><h3>Forgot PIN</h3><p class="mut2" style="margin:6px 0 0">ادخل بإيميل وباسورد حساب المالك، واختار PIN جديد.</p></div>
+      <div class="field"><label>Email</label><input class="inp" name="e" type="email" dir="ltr" autocomplete="username" required></div><div class="field"><label>Password</label><input class="inp" name="p" type="password" dir="ltr" autocomplete="current-password" required></div>
+      <div class="field"><label>New PIN <small>4 أرقام</small></label><input class="inp num" name="n" type="password" inputmode="numeric" maxlength="4" autocomplete="off" required></div><div class="hint bad" data-er></div>
+      <div class="row" style="justify-content:flex-end"><button type="button" class="btn ghost" data-n>إلغاء</button><button class="btn pri" data-ok>حفظ</button></div></form>`, onClose: () => { if (document.body.contains(el)) N.lockScreen(u); } });
+    m.el.style.zIndex = 210; el.inert = true;   // above the lock, which stays closed behind it
+    const f = m.body.querySelector('form'), er = m.body.querySelector('[data-er]'); m.body.querySelector('[data-n]').onclick = () => m.close();
+    f.onsubmit = async e => {
+      e.preventDefault(); const pin = N.latin(f.n.value); er.textContent = '';
+      if (!/^\d{4}$/.test(pin) || N.weakPin(pin)) { er.textContent = 'اختار 4 أرقام مش سهلة'; return; }
+      const b = f.querySelector('[data-ok]'); b.disabled = true;
+      try {
+        if (!(await N.cloud.ownerCheck(f.e.value.trim(), f.p.value))) er.textContent = 'ده مش حساب المالك';
+        else { const rec = await N.crypto.hashPin(pin); N.tx(s => { s.users.find(y => y.id === u.id).pin = rec; N.audit.add(s, 'staff.pin', 'user', u.id, u.name + ' · PIN جديد بحساب المالك'); }); delete fails[u.id]; N.toast('الـ PIN اتغيّر. ادخل بيه', 'ok'); m.close(); }
+      } catch (x) { er.textContent = N.cloud.errText(x); }
+      b.disabled = false;
+    };
+  };
   const choose = u => {
     sel = u; box.hidden = false;
     N.$$('.u', el).forEach(b => b.classList.toggle('on', b.dataset.u === u.id));
     N.set(el.querySelector('[data-sel]'), h`${N.av(u, 's')}<b>${u.name}</b>`);
-    msg.textContent = ''; pad && pad.reset();
+    msg.textContent = ''; pad && pad.reset(); if (fg) { fg.hidden = u.role !== 'owner'; fg.style.display = fg.hidden ? 'none' : 'block'; }
     if (innerWidth < 900) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
   el.querySelector('.pane').onclick = e => { const b = e.target.closest('[data-u]'); if (b) choose(R.user(b.dataset.u)); };
@@ -465,6 +487,7 @@ N.lockScreen = (pre) => {
       if (!r.ok) { msg.textContent = r.err; msg.style.color = 'var(--bad)'; pad.fail(); return; }
       pad.ok();
       const prev = N.me;
+      if (!prev || prev.id !== sel.id) N.closeOverlays();
       N.me = sel; N.branchId = sel.b || (prev && prev.id === sel.id ? N.branchId : 'b1');
       N.locked = false; N.markLock(false); lastAct = Date.now(); N.saveSess(); N.cam.auto();
       N.tx(s2 => {
@@ -487,7 +510,7 @@ N.home = (u = N.me) => u.role === 'reception' ? '#/desk' : u.role === 'coach' ? 
 /* ---------- nav + shell ---------- */
 N.NAV = [
   ['Today', [['home', 'Overview', 'نظرة عامة', 'home', 'reports'], ['desk', 'Front desk', 'الاستقبال', 'desk', 'checkin'], ['coach', 'My day', 'يومي', 'calendar', '@coach']]],
-  ['People', [['members', 'Members', 'الأعضاء', 'users', null], ['requests', 'App requests', 'طلبات الأبلكيشن', 'phone', 'checkin']]],
+  ['People', [['members', 'Members', 'الأعضاء', 'users', null], ['requests', 'App requests', 'الطلبات', 'phone', 'checkin']]],
   ['Training', [['classes', 'Classes', 'الكلاسات', 'zap', null], ['pt', 'Personal training', 'البرايفت', 'award', null]]],
   ['Money', [['money', 'Payments', 'الفلوس والدرج', 'wallet', 'sell'], ['plans', 'Plans', 'الباقات والعروض', 'tag', null]]],
   ['Gym', [['messages', 'Messages', 'رسايل واتساب', 'wa', 'messages'], ['staff', 'Team', 'الفريق', 'idcard', null]]],
@@ -496,7 +519,7 @@ N.NAV = [
 N.navOk = perm => perm == null || (perm === '@coach' ? N.me.role === 'coach' : R.can(perm));
 N.navCount = k => {
   const s = ST.S;
-  if (k === 'requests') return s.reqs.filter(r => r.st === 'new').length;
+  if (k === 'requests') return R.reqOpen().length;
   if (k === 'messages') return R.queue().length;
   return 0;
 };
@@ -530,7 +553,7 @@ N.shell = () => {
     if (k === 'me') N.menu(a, [
       { l: 'اقفل الشاشة', icon: 'lock', fn: () => N.lock('manual') },
       { l: 'غيّر المستخدم', icon: 'users', fn: () => N.logout() },
-      { l: 'سجّل انصرافي', icon: 'out', fn: () => { N.tx(s2 => { const a2 = s2.att.find(x => x.u === N.me.id && !x.o); if (a2) a2.o = N.now(); N.audit.add(s2, 'clock.out', 'user', N.me.id, N.me.name); }); N.toast('اتسجل انصرافك', 'ok'); } },
+      { l: 'سجّل انصرافي', icon: 'out', fn: () => { N.tx(s2 => { const a2 = s2.att.find(x => x.u === N.me.id && !x.o && N.today(x.i) === N.today()); if (a2) a2.o = N.now(); N.audit.add(s2, 'clock.out', 'user', N.me.id, N.me.name); }); N.toast('اتسجل انصرافك', 'ok'); } },
       '-', { l: 'الشرح والجولات', icon: 'guide', fn: () => N.guide() },
       { l: 'اقفل كل الشاشات المفتوحة', icon: 'shield', tone: 'bad', fn: () => { ST.say({ t: 'lockall' }); N.tx(s2 => N.audit.add(s2, 'lock.all', 'user', N.me.id, 'قفل طوارئ لكل الشاشات')); N.lock('manual'); } },
     ]);
@@ -582,7 +605,16 @@ N.refresh = (force) => {
 };
 N.flushRefresh = () => { if (dirty) { dirty = false; N.refresh(); } };
 N.updateBadges = () => { N.$$('.side [data-nav]').forEach(a => { const c = N.navCount(a.dataset.nav); let b = a.querySelector('.badge'); if (c && !b) { b = N.el('<span class="badge"></span>'); a.appendChild(b); } if (b) { if (c) b.textContent = c; else b.remove(); } }); };
-ST.on('change', e => { if (e && e.remote) N.refresh(); });
+ST.on('change', e => {
+  if (!e || !e.remote) return;
+  /* stopped, or the role changed, on another device: this screen follows at once */
+  if (N.me && !N.locked && R.ROLES[N.me.role]) {
+    const u = R.user(N.me.id);
+    if (!u || !u.on) { N.closeOverlays(); N.me = null; try { sessionStorage.removeItem(SK); } catch (x) { } N.locked = true; N.markLock(true); N.lockScreen(null); N.toast('الحساب ده اتوقف. كلّم المالك', 'bad'); return; }
+    if (u !== N.me) { const r0 = N.me.role; N.me = u; if (r0 !== u.role && N.$('#app')) { N.closeOverlays(); N.shell(); N.go(N.home(), true); } }
+  }
+  N.refresh();
+});
 ST.on('msg', m => { if (m.t === 'lockall' && N.staffMe()) N.lock('remote'); });
 
 /* ---------- command palette ---------- */

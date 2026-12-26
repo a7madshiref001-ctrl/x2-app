@@ -32,7 +32,7 @@ N.seed = async (onProg = () => { }) => {
     classes: [], sched: [], bks: [], cxl: [], pt: [], meas: [], progs: [], leads: [], prods: [], stock: [], lockers: [], eq: [], maint: [],
     tpls: [], sent: [], reqs: [], tasks: [], att: [], adv: [], audit: [], logins: [],
     settings: {
-      rules: { expDays: 5, lowSess: 2, grace: 0, passback: 120, passbackMode: 'warn', debtDays: 7, debtMode: 'warn', genderMode: 'warn', hoursMode: 'warn', autoOut: 180, lockMin: 5, pinTries: 5, pinLock: 60, lateCancel: 2, freezeMin: 7, transferFee: 200, regFee: 200, autoScan: true, maskPhones: true, clearAfter: 9, ladiesPrivacy: true, floorGate: 'deny' },
+      rules: { expDays: 5, lowSess: 2, grace: 0, passback: 120, passbackMode: 'warn', debtDays: 7, debtMode: 'warn', genderMode: 'warn', hoursMode: 'warn', autoOut: 180, lockMin: 5, pinTries: 5, pinLock: 60, freezeMin: 7, autoScan: true, maskPhones: true, clearAfter: 9, ladiesPrivacy: true, floorGate: 'deny' },
       discs: [{ id: 'd20', ar: 'عرض الدراسة', v: 20, pct: true, on: true }, { id: 'd100', ar: 'خصم الأصحاب', v: 100, pct: false, on: true }],
       receipt: { footer: 'شكراً لزيارتك. الاشتراك شخصي.' },
       tax: { on: false, rate: 14 },
@@ -201,14 +201,13 @@ N.seed = async (onProg = () => { }) => {
     S.members.push(m);
 
     // subscription chain
-    let cur = jdk, first1 = true;
+    let cur = jdk;
     for (let guard = 0; guard < 40 && cur <= TODAY; guard++) {
       const pid = wpick(planW(g, age).filter(x => x[1] > 0));
       const p = S.plans.find(x => x.id === pid);
       const s = cur, e = N.addD(cur, p.days - 1);
       const ts = Math.min(at(s, ri(600, 1320)), s === TODAY ? NOW - ri(10, 300) * MIN : Infinity);
       const lines = [{ k: 'sub', ref: p.id, d: p.ar, q: 1, p: p.price, t: p.price }];
-      if (first1) lines.push({ k: 'fee', d: 'رسوم تسجيل', q: 1, p: 200, t: r() < .25 ? 0 : 200 });
       lines.forEach(l => l.p = l.t);
       let disc = 0, prAmt = 0, promo = null;
       if (r() < .12) disc = Math.round(p.price * pick([.05, .1]) / 10) * 10;
@@ -229,7 +228,6 @@ N.seed = async (onProg = () => { }) => {
         const fs = N.addD(s, ri(10, Math.max(11, p.days - 30))); const days = ri(7, Math.min(p.fz, 21));
         if (fs < TODAY) { const ft = N.addD(fs, days - 1); sub.fz.push({ f: fs, t: ft, days, why: pick(['سفر', 'امتحانات', 'إصابة', 'شغل']), by: recAt(b, at(fs, 700)), at: at(fs, 700) }); sub.e = N.addD(sub.e, days); }
       }
-      first1 = false;
       const after = sub.e;
       if (r() > m._loyal) { if (after >= TODAY) break; break; }
       const gap = r() < .58 ? 0 : ri(1, 24);
@@ -364,8 +362,8 @@ N.seed = async (onProg = () => { }) => {
 
   /* ---- portal requests, tasks, advances, staff attendance ---- */
   const act = actives();
-  S.reqs.push({ id: 'rq1', m: act[5].id, k: 'freeze', d: 'مسافر أسبوعين من السبت الجاي', at: NOW - 3 * H, st: 'new' });
-  S.reqs.push({ id: 'rq2', m: act[17].id, k: 'renew', d: 'عايز أجدد 3 شهور وأدفع إنستاباي', at: NOW - 70 * MIN, st: 'new' });
+  S.reqs.push({ id: 'rq1', m: act[5].id, k: 'pt', d: 'عايز يحجز برايفت', at: NOW - 3 * H, st: 'new', src: 'app' });
+  S.reqs.push({ id: 'rq2', m: act[17].id, k: 'program', d: 'عايز برنامج تمرين', at: NOW - 70 * MIN, st: 'new', src: 'app' });
   S.reqs.push({ id: 'rq3', m: act[29].id, k: 'pt', d: 'عايز أعرف أسعار البرايفت مع كابتن عمر', at: NOW - 26 * H, st: 'done', by: 'u3' });
   S.tasks.push({ id: 'tk1', t: 'كلّم الفني بخصوص تريدميل 3', due: TODAY, u: 'u2', done: false }, { id: 'tk2', t: 'اطلب 2 كرتونة مياه', due: N.addD(TODAY, 1), u: 'u3', done: false }, { id: 'tk3', t: 'جهّز عرض الشركات لشركة الاتصالات', due: N.addD(TODAY, 3), u: 'u1', done: false });
   const thisMo = N.dk(NOW).slice(0, 7);

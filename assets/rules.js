@@ -17,9 +17,7 @@ R.PERMS = [
   ['sell', 'Sell & renew', 'بيع وتجديد'],
   ['debt_allow', 'Sell on credit', 'بيع بالآجل'],
   ['freeze', 'Freeze', 'تجميد'],
-  ['freeze_over', 'Freeze beyond plan', 'تجميد فوق المسموح'],
   ['extend', 'Extend / move dates', 'تمديد وتعديل تواريخ'],
-  ['transfer', 'Transfer membership', 'نقل اشتراك'],
   ['refund', 'Refund & cancel', 'استرجاع وإلغاء'],
   ['void', 'Void invoice', 'إلغاء فاتورة'],
   ['cash_move', 'Cash in / out', 'إدخال وصرف من الدرج'],
@@ -40,11 +38,12 @@ R.PERMS = [
 R.ROLES = {
   owner: { en: 'Owner', ar: 'صاحب الجيم', perms: R.PERMS.map(p => p[0]) },
   manager: { en: 'Manager', ar: 'مدير فرع', perms: R.PERMS.map(p => p[0]).filter(p => !['roles', 'backup', 'refund'].includes(p)) },
-  reception: { en: 'Reception', ar: 'استقبال', perms: ['checkin', 'member_create', 'member_edit', 'member_phone', 'sell', 'freeze', 'messages', 'cash_move'] },
+  reception: { en: 'Reception', ar: 'استقبال', perms: ['checkin', 'member_create', 'member_edit', 'member_phone', 'sell', 'messages', 'cash_move'] },
   coach: { en: 'Coach', ar: 'كابتن', perms: ['member_medical'] },
 };
 /* some things stay with these roles whatever the permissions page or one person's extras say */
-R.ONLY = { refund: ['owner'], extend: ['owner', 'manager'] };
+R.ONLY = { refund: ['owner'], extend: ['owner', 'manager'], freeze: ['owner', 'manager'] };
+R.boss = (u = N.me) => !!u && ['owner', 'manager'].includes(u.role);
 R.can = (perm, u = N.me) => {
   if (!u) return false;
   if (R.ONLY[perm] && !R.ONLY[perm].includes(u.role)) return false;
@@ -129,6 +128,30 @@ R.balance = m => {
   const oldest = over.length ? over.map(i => i.dd).sort()[0] : null;
   return { due, open, over: N.sum(over, R.due), lateDays: oldest ? N.diffD(oldest, today) : 0, next: open.map(i => i.dd).filter(Boolean).sort()[0] || null };
 };
+/* a payment row may carry the coach's half of a private pack (cs, for the coach cu). Paid in cash, that half is put aside for
+   the coach and never enters the drawer. Paid any other way it reaches the gym's account, and reception takes the coach's half
+   out as an ordinary expense (R.coachOwed / R.coachPay). It is never part of a salary. */
+R.PT_SHARE = .5;
+R.aside = p => p.ca != null ? p.ca : p.mt === 'cash' ? p.cs || 0 : 0;
+R.gymA = p => p.a - R.aside(p);
+/* how much of this invoice is private packs, after its discount */
+const ptPart = (s, inv) => N.sum(inv.lines.filter(l => l.k === 'pt'), l => { const x = l.sub && s.subs.find(y => y.id === l.sub); return x ? x.price : inv.sub > 0 ? l.t * inv.tot / inv.sub : 0; });
+const invPays = (s, id) => s.pays.filter(p => p.inv === id);
+/* every row of money goes through here: it works out the coach's half (exactly half over the whole invoice, whatever way it
+   was paid) and remembers the seller's commission rate of that day */
+const pushPay = (s, inv, row) => {
+  const L = invPays(s, inv.id), before = N.sum(L, p => p.a), csBefore = N.sum(L, p => p.cs || 0), pt = ptPart(s, inv);
+  const p = Object.assign({ id: N.uid('p'), inv: inv.id, at: N.now(), by: N.me && N.me.id, b: N.branchId || 'b1' }, row, { a: Math.round(row.a) });
+  if (pt > 0 && inv.tot > 0 && (inv.sh || csBefore)) {
+    const line = inv.lines.find(l => l.k === 'pt'), sub = line && line.sub && s.subs.find(y => y.id === line.sub);
+    const want = Math.round(Math.max(0, before + p.a) * pt / inv.tot * R.PT_SHARE);
+    let cs = want - csBefore; if (p.a > 0) cs = N.clamp(cs, 0, p.a); else cs = N.clamp(cs, p.a, 0);
+    if (cs) { p.cs = cs; if (cs < 0 && p.mt === 'cash') p.ca = -Math.min(-cs, Math.max(0, N.sum(L, R.aside)));   // the coach gives back only what they were handed in cash
+      p.cu = (sub && sub.coach) || (line && line.coach) || null; }
+  }
+  const seller = s.users.find(u => u.id === inv.by); if (seller) p.sp = seller.salePct || 0;
+  s.pays.push(p); return p;
+};
 R.METHODS = { cash: ['Cash', 'كاش', 'cash'], card: ['Card', 'فيزا', 'card'], insta: ['InstaPay', 'إنستاباي', 'zap'], vf: ['Vodafone Cash', 'فودافون كاش', 'phone'], bank: ['Bank', 'تحويل بنكي', 'building'] };
 
 /* ---------- hours & gender periods ---------- */
@@ -153,18 +176,32 @@ R.periodText = p => p.g === 'f' ? 'فترة السيدات' : p.g === 'm' ? 'ف�
 R.ACCESS = ['time', 'sess', 'pass'];
 R.frozenOn = (sub, dk) => (sub.fz || []).find(z => z.f <= dk && dk <= z.t);
 R.left = (sub, dk = N.today()) => ({ days: N.diffD(dk, sub.e) + 1, sess: sub.n == null ? null : sub.n - (sub.u || 0) });
+/* the business day runs to 4 AM, but something sold after midnight starts on the date it was sold: both count as begun */
+const begun = (x, dk) => x.s <= dk || (dk === N.today() && x.s <= N.dk(N.now()));
+R.begun = begun;
+/* a class or private pack that opens the door by itself: running, and with sessions left */
+R.livePack = (m, dk = N.today()) => R.subsOf(m).filter(x => (x.k === 'cls' || x.k === 'pt') && x.st === 'ok' && begun(x, dk) && dk <= x.e && (x.u || 0) < (x.n == null ? 1e9 : x.n)).sort((a, b) => (a.k === 'cls' ? 0 : 1) - (b.k === 'cls' ? 0 : 1) || (a.e < b.e ? -1 : 1))[0] || null;
 R.mainSub = (m, dk = N.today()) => {
   const subs = R.subsOf(m).filter(x => R.ACCESS.includes(x.k) && x.st === 'ok');
-  const cur = subs.filter(x => x.s <= dk && dk <= x.e);
-  if (cur.length) {
-    const usable = cur.filter(x => x.n == null || x.u < x.n);
-    return (usable.length ? usable : cur).sort(N.by('e'))[0];
-  }
-  const fut = subs.filter(x => x.s > dk).sort(N.by('s'))[0];
+  const cur = subs.filter(x => begun(x, dk) && dk <= x.e);
+  /* an open plan is used before one that counts sessions */
+  const usable = cur.filter(x => x.n == null || (x.u || 0) < x.n);
+  if (usable.length) return usable.sort((a, b) => (a.n == null ? 0 : 1) - (b.n == null ? 0 : 1) || (a.e < b.e ? -1 : 1))[0];
+  const pack = R.livePack(m, dk), fut = subs.filter(x => !begun(x, dk)).sort(N.by('s'))[0];
+  /* the sessions are finished and the next plan is already paid for: it takes over at once */
+  if (cur.length && fut && !cur.some(x => x.k === 'pass')) return fut;
+  if (pack) return pack;
+  if (cur.length) return cur.sort(N.by('e'))[0];
   if (fut) return fut;
-  return subs.sort(N.by('e')).pop() || null;
+  const real = subs.filter(x => x.k !== 'pass');
+  return (real.length ? real : subs).sort(N.by('e')).pop() || null;
 };
-R.nextSub = (m, sub, dk = N.today()) => R.subsOf(m).find(x => x !== sub && R.ACCESS.includes(x.k) && x.st === 'ok' && x.s > dk);
+/* the paid plan that starts by itself on the next entry, because the one before it has no sessions left */
+R.takesOver = (m, sub, dk = N.today()) => !!sub && !begun(sub, dk) && R.subsOf(m).some(x => x !== sub && ['time', 'sess'].includes(x.k) && x.st === 'ok' && begun(x, dk) && dk <= x.e && x.n != null && (x.u || 0) >= x.n);
+R.nextSub = (m, sub, dk = N.today()) => R.subsOf(m).find(x => x !== sub && R.ACCESS.includes(x.k) && x.st === 'ok' && !begun(x, dk));
+/* the first free day after everything already paid for */
+R.liveSubs = m => R.subsOf(m).filter(x => R.ACCESS.includes(x.k) && x.k !== 'pass' && x.st === 'ok' && x.e >= N.today() && (x.n == null || (x.u || 0) < x.n));
+R.startFor = m => { const d0 = N.dk(N.now()), L = m ? R.liveSubs(m) : []; if (!L.length) return d0; const n = N.addD(L.map(x => x.e).sort().pop(), 1); return n > d0 ? n : d0; };
 R.status = (m, dk = N.today()) => {
   const ix = R.ix(); const key = m.id + '|' + dk;
   if (ix.st.has(key)) return ix.st.get(key);
@@ -174,7 +211,8 @@ R.status = (m, dk = N.today()) => {
   if (m.ban) r = { k: 'ban', tone: 'bad', en: 'Blocked', ar: 'موقوف' };
   else if (m.arch) r = { k: 'arch', tone: '', en: 'Archived', ar: 'أرشيف' };
   else if (!sub) r = { k: 'none', tone: '', en: 'No plan', ar: 'مفيش اشتراك' };
-  else if (sub.s > dk) r = { k: 'future', tone: 'ac', en: 'Starts soon', ar: 'بيبدأ ' + N.fd(sub.s) };
+  else if (R.takesOver(m, sub, dk)) r = { k: 'active', tone: 'ok', en: 'Ready', ar: 'الجديد جاهز', auto: true };
+  else if (!begun(sub, dk)) r = { k: 'future', tone: 'ac', en: 'Starts soon', ar: 'بيبدأ ' + N.fd(sub.s) };
   else if (sub.e < dk && sub.k === 'pass') r = { k: 'visitor', tone: '', en: 'Visitor', ar: 'زائر يوم' };
   else if (sub.k === 'pass' && (sub.u || 0) < (sub.n || 1)) r = { k: 'active', tone: 'ok', en: 'Day pass', ar: 'تذكرة يوم' };
   else if (sub.e < dk) r = { k: 'expired', tone: 'bad', en: 'Expired', ar: 'منتهي' };
@@ -184,6 +222,7 @@ R.status = (m, dk = N.today()) => {
     if (L.sess != null && L.sess <= 0) r = { k: 'used', tone: 'bad', en: 'No sessions', ar: 'الحصص خلصت' };
     else if (L.days <= rules.expDays || (L.sess != null && L.sess <= rules.lowSess)) r = { k: 'expiring', tone: 'warn', en: 'Expiring', ar: 'قرّب يخلص' };
     else r = { k: 'active', tone: 'ok', en: 'Active', ar: 'شغّال' };
+    if (['cls', 'pt'].includes(sub.k)) { r.pack = sub.k; if (r.k === 'active') { r.en = sub.k === 'cls' ? 'Class pack' : 'Private'; r.ar = sub.k === 'cls' ? 'باقة كلاسات' : 'برايفت'; } }
   }
   r.sub = sub;
   if (sub) r.left = R.left(sub, dk);
@@ -204,24 +243,29 @@ R.evaluate = (m, opt = {}) => {
   const at = opt.at || N.now(), dk = N.today(at), b = opt.b || N.branchId || 'b1';
   const s = S(), rules = s.settings.rules, out = [];
   const add = (lv, k, t, fix) => out.push({ lv, k, t, fix });
-  const st = R.status(m, dk), sub = st.sub;
+  const st = R.status(m, dk); let sub = st.sub, start = null;
+  /* a class or private pack opens the door by itself while it has sessions left, also when the gym plan is frozen */
+  if (sub && !['cls', 'pt'].includes(sub.k) && ['frozen', 'future', 'expired', 'used'].includes(st.k)) sub = R.livePack(m, dk) || sub;
   if (m.ban) add('deny', 'ban', 'العضو موقوف' + (m.ban.why ? ': ' + m.ban.why : ''), null);
   if (m.arch) add('deny', 'arch', 'العضوية في الأرشيف', { a: 'restore', l: 'رجّعه' });
   if (!sub) add('deny', 'none', 'مفيش اشتراك', { a: 'renew', l: 'اشترك' });
   else {
     const L = R.left(sub, dk), p = R.plan(sub.p) || {};
-    if (sub.s > dk) add('deny', 'future', 'الاشتراك بيبدأ ' + N.fd(sub.s), R.can('extend') ? { a: 'startnow', l: 'ابدأه النهارده' } : null);
+    if (st.auto && sub === st.sub) { start = sub.id; add('ok', 'auto', 'حصص الباقة اللي فاتت خلصت، و' + (p.ar || 'الجديدة') + ' هتبدأ دلوقتي', null); }
+    else if (!begun(sub, dk)) add('deny', 'future', 'الاشتراك بيبدأ ' + N.fd(sub.s), R.can('extend') ? { a: 'startnow', l: 'ابدأه النهارده' } : null);
     else if (sub.e < dk) {
       const ago = N.diffD(sub.e, dk);
       if (ago <= (rules.grace || 0)) add('warn', 'grace', 'خلص من ' + N.days(ago) + ' (فترة سماح)', { a: 'renew', l: 'جدّد' });
       else add('deny', 'expired', 'الاشتراك خلص ' + (ago === 1 ? 'إمبارح' : 'من ' + N.days(ago)), { a: 'renew', l: 'جدّد' });
-    } else if (R.frozenOn(sub, dk)) add('deny', 'frozen', 'الاشتراك متجمّد لحد ' + N.fd(R.frozenOn(sub, dk).t), { a: 'unfreeze', l: 'فك التجميد' });
+    } else if (R.frozenOn(sub, dk)) add('deny', 'frozen', 'الاشتراك متجمّد لحد ' + N.fd(R.frozenOn(sub, dk).t), R.can('freeze') ? { a: 'unfreeze', l: 'فك التجميد' } : null);
     else if (L.sess != null && L.sess <= 0) add('deny', 'used', 'الحصص خلصت (' + sub.n + ' من ' + sub.n + ')', { a: 'renew', l: 'جدّد' });
     else {
       if (p.br !== 'all' && sub.b && sub.b !== b) add('deny', 'branch', 'اشتراكه في فرع ' + (R.branch(sub.b) || {}).name + ' بس', { a: 'override', l: 'دخول استثنائي' });
       if (p.win) { const mn = N.minOfDay(at); if (mn < p.win[0] || mn >= p.win[1]) add('deny', 'window', 'باقته ' + p.ar + ' من ' + N.fmin(p.win[0]) + ' لـ ' + N.fmin(p.win[1]) + ' بس', { a: 'override', l: 'دخول استثنائي' }); }
       if (L.days <= rules.expDays && sub.k !== 'pass') add('warn', 'exp', L.days <= 1 ? 'آخر يوم في الاشتراك النهارده' : 'فاضل ' + N.days(L.days) + ' على الاشتراك', { a: 'renew', l: 'جدّد' });
       if (L.sess != null && L.sess <= rules.lowSess && sub.k !== 'pass') add('warn', 'lowsess', L.sess === 1 ? 'دي آخر حصة' : 'فاضل ' + N.sess(L.sess) + ' بس', { a: 'renew', l: 'جدّد' });
+      if (sub.k === 'cls') add('info', 'pack', 'داخل بباقة الكلاسات، والدخول بيتحسب كلاس', null);
+      if (sub.k === 'pt') add('info', 'pack', 'داخل بباقة البرايفت مع ' + R.uname(sub.coach) + '. الحصة بيسجلها الكابتن', null);
     }
   }
   if (!R.isOpen(b, at)) add(rules.hoursMode === 'deny' ? 'deny' : 'warn', 'closed', 'الفرع مقفول دلوقتي (' + R.hoursText(b, new Date(at).getDay()) + ')', null);
@@ -242,32 +286,53 @@ R.evaluate = (m, opt = {}) => {
   if (m.dob && m.dob.slice(5) === dk.slice(5)) add('ok', 'bday', 'النهارده عيد ميلاده', null);
   const ptToday = (R.ix().pt.get(m.id) || []).find(x => x.st === 'plan' && N.today(x.at) === dk);
   if (ptToday) add('info', 'pt', 'عنده برايفت مع ' + R.uname(ptToday.coach) + ' الساعة ' + N.ft(ptToday.at), null);
-  const rq = S().reqs.filter(r => r.m === m.id && r.st === 'new');
-  if (rq.length) add('info', 'req', 'عنده طلب من الأبلكيشن: ' + R.REQ[rq[0].k], { a: 'reqs', l: 'شوف الطلب' });
+  const rq = S().reqs.filter(r => r.m === m.id && r.st === 'new' && R.reqSee(r));
+  if (rq.length) add('info', 'req', 'عنده طلب: ' + R.REQ[rq[0].k], { a: 'reqs', l: 'شوف الطلب', id: rq[0].id });
   const v = out.some(x => x.lv === 'deny') ? 'deny' : out.some(x => x.lv === 'warn') ? 'warn' : 'ok';
   const order = { deny: 0, warn: 1, ok: 2, info: 3 };
   out.sort((a, b2) => order[a.lv] - order[b2.lv]);
-  return { v, reasons: out, st, sub, b };
+  return { v, reasons: out, st, sub, b, start };
 };
-R.REQ = { freeze: 'تجميد', renew: 'تجديد', pt: 'برايفت', info: 'استفسار', cancel: 'إلغاء', pay: 'دفع من الأبلكيشن', guest: 'ضيف', transfer: 'تحويل اشتراك', issue: 'بلاغ مشكلة', feedback: 'تقييم', program: 'برنامج تمرين', profile: 'تعديل بيانات', delete: 'حذف الحساب' };
+R.REQ = { freeze: 'تجميد', renew: 'تجديد', pt: 'برايفت', info: 'استفسار', cancel: 'إلغاء', pay: 'دفع من الأبلكيشن', guest: 'ضيف', transfer: 'طلب قديم', issue: 'بلاغ مشكلة', feedback: 'تقييم', program: 'برنامج تمرين', profile: 'تعديل بيانات', delete: 'حذف الحساب' };
 
 /* ---------- actions (each one is a transaction + audit) ---------- */
 const A = N.audit.add;
+/* sessions used = the entries, classes and private sessions really recorded on the plan (plus u0: what was used before this
+   counting began). Two devices that each record one entry then end with two, instead of one overwriting the other. */
+const counted = (s, x) => N.sum(s.ins, r => r.s === x.id && !r.v ? 1 : 0) + (x.cu || []).filter(c => !c.x).length + (x.k === 'pt' ? N.sum(s.pt, t => t.sub === x.id && (t.st === 'done' || t.st === 'no') ? 1 : 0) : 0);
+const use = (s, x, by) => { if (x.n == null) return; if (x.u0 == null) x.u0 = Math.max(0, (x.u || 0) - (counted(s, x) - by)); x.u = Math.max(0, x.u0 + counted(s, x)); };
+R.recount = s => { let n = 0; s.subs.forEach(x => { if (x.n == null || x.u0 == null) return; const u = Math.max(0, x.u0 + counted(s, x)); if (u !== x.u) { x.u = u; n++; } }); return n; };
+/* days added to a plan are kept one by one (exts), so two devices adding days at the same time both count */
+const addDays = (x, d, k, more) => { if (!d) return; (x.exts = x.exts || []).push(Object.assign({ id: N.uid('d'), k, d, at: N.now(), by: N.me && N.me.id }, more)); x.e = N.addD(x.e, d); };
+/* move a plan that has not begun to another day, keeping its length */
+const moveSub = (x, dk, why) => { const d = N.diffD(x.s, dk); if (!d) return; (x.exts = x.exts || []).push({ id: N.uid('d'), k: 'mv', d, mv: 1, why, at: N.now(), by: N.me && N.me.id }); x.s = N.addD(x.s, d); x.e = N.addD(x.e, d); };
+/* the running plan ended early (cancelled or voided): the paid one waiting behind it does not wait for the old date */
+const pullNext = (s, x, wasE) => {
+  if (!R.ACCESS.includes(x.k) || x.k === 'pass') return;
+  const dk = N.dk(N.now()), rest = s.subs.filter(y => y !== x && y.m === x.m && y.st === 'ok' && R.ACCESS.includes(y.k) && y.k !== 'pass');
+  if (rest.some(y => y.s <= dk && dk <= y.e)) return;
+  const q = rest.filter(y => y.s > dk).sort(N.by('s')); if (!q.length || q[0].s !== N.addD(wasE, 1)) return;
+  const d = N.diffD(q[0].s, dk); q.forEach(y => { const e = N.addD(y.s, d); moveSub(y, e, 'next'); });
+};
 R.checkin = (m, o = {}) => N.tx(s => {
   const ev = o.ev || R.evaluate(m, o);
-  const sub = ev.sub && ev.sub.s <= N.today() && N.today() <= ev.sub.e ? ev.sub : null;
+  const dk = N.today();
+  if (ev.start) { const x = s.subs.find(y => y.id === ev.start); if (x && !begun(x, dk)) moveSub(x, dk, 'auto'); }
+  const now = ev.sub && s.subs.find(y => y.id === ev.sub.id);
+  const sub = now && begun(now, dk) && dk <= now.e ? now : null;
   const rec = { id: N.uid('i'), m: m.id, t: o.at || N.now(), b: o.b || N.branchId || 'b1', fl: R.floorOf(m), by: o.by || (N.me && N.me.id) || 'sys' };
-  if (sub) { rec.s = sub.id; const live = s.subs.find(x => x.id === sub.id); if (live && live.n != null) live.u = (live.u || 0) + 1; }
   if (o.ov) rec.ov = o.ov;
   if (o.src) rec.src = o.src;
   s.ins.push(rec);
+  /* a private session is counted when the coach marks it done, not at the door */
+  if (sub) { if (sub.k !== 'pt') { rec.s = sub.id; use(s, sub, 1); } else rec.pk = sub.id; }
   A(s, o.ov ? 'checkin.override' : 'checkin', 'member', m.id, m.name + (o.ov ? ' · ' + o.ov.why : ''), o.ov ? { reasons: ev.reasons.filter(r => r.lv === 'deny').map(r => r.k) } : null, o.ov && o.ov.by);
   return rec;
 });
 R.undoCheckin = id => N.tx(s => {
   const r = s.ins.find(x => x.id === id); if (!r || r.v) return;
   r.v = { at: N.now(), by: N.me && N.me.id };
-  if (r.s) { const sub = s.subs.find(x => x.id === r.s); if (sub && sub.n != null && sub.u > 0) sub.u--; }
+  if (r.s) { const sub = s.subs.find(x => x.id === r.s); if (sub) use(s, sub, -1); }
   A(s, 'checkin.undo', 'member', r.m, (R.mem(r.m) || {}).name);
 });
 R.checkout = id => N.tx(s => { const r = s.ins.find(x => x.id === id); if (r && !r.o) { r.o = N.now(); A(s, 'checkout', 'member', r.m, (R.mem(r.m) || {}).name); } });
@@ -277,8 +342,20 @@ R.inside = (b = N.branchId, ts = N.now(), fl) => {
 };
 R.todayIns = (b = N.branchId, fl) => { const st = N.bdStart(); return S().ins.filter(x => !x.v && x.t >= st && (!b || x.b === b) && (!fl || fl === 'all' || R.recFl(x) === fl)); };
 
+/* ---------- requests ---------- */
+/* a complaint about the staff is for the owner and manager only, and so is a freeze to decide */
+R.reqBoss = r => r.k === 'issue' && ['staff', 'coach'].includes(r.cat);
+R.reqSee = (r, u = N.me) => !R.reqBoss(r) || R.boss(u);
+R.reqOpen = () => S().reqs.filter(r => r.st === 'new' && R.reqSee(r));
+/* st: done = finished, no = refused. why = what the member reads */
+R.reqEnd = (id, st, more = {}) => N.tx(s => { const r = s.reqs.find(x => x.id === id); if (!r || r.st !== 'new') return null; Object.assign(r, more, { st, by: N.me.id, at2: N.now() }); A(s, 'request.' + st, 'member', r.m, (R.mem(r.m) || {}).name + ' · ' + (R.REQ[r.k] || r.k) + (more.why || more.ans ? ' · ' + (more.why || more.ans) : '')); return r; });
+R.askFreeze = (m, sub, from, days, why) => N.tx(s => { const r = { id: N.uid('rq'), m: m.id, k: 'freeze', d: 'تجميد ' + N.days(days) + ' من ' + N.fd(from) + (why ? ' · ' + why : ''), fz: { sub: sub.id, from, days, why }, at: N.now(), st: 'new', src: 'desk', from: N.me.id }; s.reqs.push(r); A(s, 'request.new', 'member', m.id, m.name + ' · ' + r.d); return r; });
+
 /* pricing */
-R.isNew = m => !m || !R.subsOf(m).some(x => R.ACCESS.includes(x.k));
+const wasVoid = x => x.st === 'cxl' && x.cx && x.cx.why === 'فاتورة ملغية';
+/* only someone who has subscribed at the gym before can renew from the app */
+R.canRenewApp = m => !!m && !m.ban && !m.arch && R.subsOf(m).some(x => x.k !== 'pass' && !wasVoid(x));
+R.isStudent = m => !!m && (m.tags || []).includes('student');
 R.promo = (code, planId, dk = N.today()) => {
   if (!code) return null;
   const p = S().promos.find(x => x.code.toUpperCase() === String(code).trim().toUpperCase());
@@ -290,12 +367,10 @@ R.promo = (code, planId, dk = N.today()) => {
   if (p.plans && p.plans.length && planId && !p.plans.includes(planId)) return { err: 'الكود مش على الباقة دي' };
   return p;
 };
-R.quote = ({ plan, m, promo, disc = 0, discPct = false, regFee, extra = [] }) => {
+R.quote = ({ plan, m, promo, disc = 0, discPct = false, extra = [] }) => {
   const lines = [];
   const p = R.plan(plan);
   if (p) lines.push({ k: 'sub', ref: p.id, d: p.ar, q: 1, p: p.price, t: p.price });
-  const rf = S().settings.rules.regFee;
-  if (p && R.ACCESS.includes(p.k) && p.k !== 'pass' && R.isNew(m) && rf && regFee !== false) lines.push({ k: 'fee', d: 'رسوم تسجيل', q: 1, p: rf, t: rf });
   extra.forEach(x => lines.push(x));
   const sub = N.sum(lines, l => l.t);
   let pr = null, prAmt = 0;
@@ -308,12 +383,15 @@ R.quote = ({ plan, m, promo, disc = 0, discPct = false, regFee, extra = [] }) =>
 
 /* an order sent from the member app is checked against today's prices before reception confirms it:
    the phone builds the order, so a changed price, total, plan or discount must never reach R.sell */
-R.checkAppOrder = (o, m) => {
+/* the price the member saw when they paid stays good for two days after it changes */
+R.priceOk = (p, t, at = N.now()) => Math.round(t) === Math.round(p.price) || (p.was || []).some(w => Math.round(w.price) === Math.round(t) && at - w.till < 48 * N.HOUR);
+R.checkAppOrder = (o, m, at) => {
   const bad = why => ({ ok: false, why });
   const num = x => typeof x === 'number' && isFinite(x) && x >= 0;
   if (!o || !Array.isArray(o.lines) || !o.lines.length || o.lines.length > 3) return bad('الطلب ناقص');
   if (o.upgrade || o.promo || o.prAmt || o.disc) return bad('الطلب فيه خصم أو ترقية، ودول مش بيتعملوا من الأبلكيشن');
-  if (!['plan', 'pt', 'due'].includes(o.kind)) return bad('نوع الطلب مش معروف');
+  if (!['plan', 'due'].includes(o.kind)) return bad('نوع الطلب ده مش بيتدفع من الأبلكيشن');
+  if (o.kind === 'plan' && !R.canRenewApp(m)) return bad('الأبلكيشن للتجديد بس، والعضو ده ما اشتركش قبل كده');
   let tot = 0, main = 0;
   for (const l of o.lines) {
     if (!l || !num(l.t) || (l.q != null && l.q !== 1)) return bad('سطر في الطلب مش مظبوط');
@@ -325,10 +403,10 @@ R.checkAppOrder = (o, m) => {
       const p = R.plan(l.ref); main++;
       if (!p || p.on === false) return bad('الباقة اللي في الطلب مش موجودة أو متوقفة');
       if (l.k !== (p.k === 'pt' ? 'pt' : p.k === 'cls' ? 'cls' : 'sub')) return bad('نوع الباقة في الطلب مش مطابق');
-      if (Math.round(l.t) !== Math.round(p.price)) return bad('سعر ' + p.ar + ' في الطلب ' + N.mt(l.t) + '، والسعر الحالي ' + N.mt(p.price));
+      if (p.k === 'pt' || p.k === 'pass') return bad('الباقة دي مش بتتباع من الأبلكيشن');
+      if (p.tag === 'student' && !R.isStudent(m)) return bad('باقة الطلبة للي متعلّم عليه طالب بس');
+      if (!R.priceOk(p, l.t, at)) return bad('سعر ' + p.ar + ' في الطلب ' + N.mt(l.t) + '، والسعر الحالي ' + N.mt(p.price));
       if (l.coach) { const c = R.user(l.coach); if (!c || c.role !== 'coach') return bad('الكابتن اللي في الطلب مش موجود'); }
-    } else if (l.k === 'fee') {
-      if (Math.round(l.t) !== Math.round(S().settings.rules.regFee || 0)) return bad('رسوم التسجيل في الطلب مش مطابقة');
     } else return bad('الطلب فيه حاجة مش بتتباع من الأبلكيشن');
     tot += l.t;
   }
@@ -361,51 +439,64 @@ R.discs = all => (S().settings.discs || R.DISCS).filter(d => all || d.on);
 R.discText = d => d.pct ? d.v + '%' : N.mt(d.v);
 R.setDiscs = (L, what, ok) => { if (!N.me || N.me.role !== 'owner') return false; N.tx(s => { s.settings.discs = L; A(s, 'discount.set', 'settings', null, what, null, ok); }); return true; };
 
-/* the one place money comes in */
+/* the one place money comes in. o.key makes the ids: the same app request confirmed on two devices is one invoice, not two */
 R.sell = o => N.tx(s => {
-  const dk = N.today();
+  const dk = N.dk(N.now());
+  if (o.key) { const had = s.invs.find(x => x.id === 'v' + o.key); if (had) return { inv: had, subs: s.subs.filter(x => x.inv === had.id), dup: true }; }
   const invNo = N.nextNo(s, 'inv');
-  const inv = { id: N.uid('v'), no: invNo, at: N.now(), m: o.m ? o.m.id : null, name: o.name || null, lines: o.lines.map(l => Object.assign({}, l)), sub: N.sum(o.lines, l => l.t), disc: o.disc || 0, prAmt: o.prAmt || 0, promo: o.promo || null, tot: o.tot, dd: null, st: 'ok', by: N.me && N.me.id, b: N.branchId || 'b1', note: o.note || '' };
+  const inv = { id: o.key ? 'v' + o.key : N.uid('v'), no: invNo, at: N.now(), m: o.m ? o.m.id : null, name: o.name || null, lines: o.lines.map(l => Object.assign({}, l)), sub: N.sum(o.lines, l => l.t), disc: o.disc || 0, prAmt: o.prAmt || 0, promo: o.promo || null, tot: o.tot, dd: null, st: 'ok', by: N.me && N.me.id, b: N.branchId || 'b1', note: o.note || '' };
   if (inv.disc && o.dn) inv.dn = o.dn;   // which ready discount
   if (inv.disc && o.dw) inv.dw = o.dw;   // why, when it was typed by hand
   if (o.ok) inv.ok = o.ok;
+  if (o.req) inv.req = o.req;
+  if (inv.lines.some(l => l.k === 'pt')) inv.sh = 1;   // the coach's half is worked out payment by payment
   s.invs.push(inv);
   const paidNow = N.sum(o.pays || [], p => p.a);
   if (inv.tot - paidNow > 0.5) inv.dd = o.dd || N.addD(dk, 7);
-  (o.pays || []).filter(p => p.a > 0).forEach(p => s.pays.push({ id: N.uid('p'), inv: inv.id, at: inv.at, a: Math.round(p.a), mt: p.mt, by: inv.by, b: inv.b }));
   if (o.promo) { const pr = s.promos.find(x => x.code === o.promo); if (pr) pr.used = (pr.used || 0) + 1; }
   const created = [];
+  /* the discount is off the plan, not off what an upgrade gave back */
   const ratio = inv.sub > 0 ? inv.tot / inv.sub : 1;
   inv.lines.forEach(l => {
     if (l.k === 'sub' || l.k === 'day' || l.k === 'pt' || l.k === 'cls') {
       const p = R.plan(l.ref); if (!p || !o.m) return;
       const start = l.start || dk;
-      const sub = { id: N.uid('s'), m: o.m.id, p: p.id, k: p.k, s: start, e: N.addD(start, p.days - 1), n: p.n ?? null, u: 0, price: Math.round(l.t * ratio), list: p.price, inv: inv.id, st: 'ok', fz: [], b: p.br === 'all' ? null : (N.branchId || 'b1'), at: N.now(), by: inv.by, g: p.guests || 0 };
+      const sub = { id: o.key ? 's' + o.key : N.uid('s'), m: o.m.id, p: p.id, k: p.k, s: start, e: N.addD(start, p.days - 1), n: p.n ?? null, u: 0, u0: 0, price: Math.round(l.t * ratio), list: p.price, inv: inv.id, st: 'ok', fz: [], b: p.br === 'all' ? null : (N.branchId || 'b1'), at: N.now(), by: inv.by, g: p.guests || 0 };
       if (l.coach) sub.coach = l.coach;
       if (l.credit) sub.credit = l.credit;
       s.subs.push(sub); created.push(sub); l.sub = sub.id;
     }
   });
+  (o.pays || []).filter(p => p.a > 0).forEach((p, n) => pushPay(s, inv, Object.assign({ at: inv.at, a: p.a, mt: p.mt }, o.key ? { id: 'p' + o.key + n } : null)));
+  if (o.req) { const r = s.reqs.find(x => x.id === o.req); if (r) Object.assign(r, { st: 'done', by: N.me && N.me.id, at2: N.now(), inv: inv.id }); }
   const what = inv.lines.map(l => l.d).join(' + ');
-  A(s, 'sale', 'invoice', inv.id, '#' + inv.no + ' · ' + (o.m ? o.m.name : (o.name || 'عميل')) + ' · ' + what + ' · ' + N.mt(inv.tot) + (inv.disc ? ' · خصم ' + N.mt(inv.disc) + (inv.dn ? ' (' + inv.dn + ')' : inv.dw ? ' يدوي، السبب: ' + inv.dw : '') : '') + (o.waived ? ' · إعفاء من رسوم ' + N.mt(o.waived) : ''), (inv.disc || inv.prAmt) ? Object.assign({ disc: inv.disc, promo: inv.promo }, inv.dn ? { dn: inv.dn } : null, inv.dw ? { dw: inv.dw } : null) : null, o.ok);
+  A(s, 'sale', 'invoice', inv.id, '#' + inv.no + ' · ' + (o.m ? o.m.name : (o.name || 'عميل')) + ' · ' + what + ' · ' + N.mt(inv.tot) + (inv.disc ? ' · خصم ' + N.mt(inv.disc) + (inv.dn ? ' (' + inv.dn + ')' : inv.dw ? ' يدوي، السبب: ' + inv.dw : '') : ''), (inv.disc || inv.prAmt) ? Object.assign({ disc: inv.disc, promo: inv.promo }, inv.dn ? { dn: inv.dn } : null, inv.dw ? { dw: inv.dw } : null) : null, o.ok);
   return { inv, subs: created };
 });
-R.collect = (m, amount, mt) => N.tx(s => {
-  let left = Math.round(amount); const done = [];
-  const open = R.invsOf(m).filter(i => R.due(i) > 0).sort(N.by('at'));
-  for (const i of open) {
-    if (left <= 0) break;
-    const a = Math.min(left, R.due(i));
-    s.pays.push({ id: N.uid('p'), inv: i.id, at: N.now(), a, mt, by: N.me && N.me.id, b: N.branchId || 'b1', kind: 'debt' });
-    left -= a; done.push(i.no);
-  }
-  A(s, 'debt.collect', 'member', m.id, m.name + ' · ' + N.mt(amount) + ' · فواتير ' + done.map(x => '#' + x).join(' '));
-  return done;
+/* returns what was really recorded: another device may have collected the same money a moment ago */
+R.collect = (m, amount, mt, o = {}) => N.tx(s => {
+  let left = Math.round(amount), got = 0; const done = [];
+  if (o.key && s.pays.some(p => String(p.id).startsWith('p' + o.key))) return { a: 0, done, dup: true };
+  const open = s.invs.filter(i => i.m === m.id && i.st !== 'void').map(i => ({ i, due: Math.max(0, Math.round(i.tot - (i.adj || 0) - N.sum(invPays(s, i.id), p => p.a > 0 ? p.a : 0))) })).filter(x => x.due > 0).sort((a, b) => a.i.at - b.i.at);
+  open.forEach(({ i, due }, n) => {
+    if (left <= 0) return;
+    const a = Math.min(left, due);
+    pushPay(s, i, Object.assign({ a, mt, kind: 'debt' }, o.key ? { id: 'p' + o.key + n } : null));
+    left -= a; got += a; done.push(i.no);
+  });
+  if (o.req && got) { const r = s.reqs.find(x => x.id === o.req); if (r) Object.assign(r, { st: 'done', by: N.me && N.me.id, at2: N.now(), got }); }
+  if (got) A(s, 'debt.collect', 'member', m.id, m.name + ' · ' + N.mt(got) + ' · فواتير ' + done.map(x => '#' + x).join(' '));
+  return { a: got, done };
 });
+/* a plan bought on top of this invoice's plan (an upgrade) must be undone first, or the money goes back and the plan stays */
+R.builtOn = inv => { const s = S(); for (const l of inv.lines) { const x = l.sub && s.subs.find(y => y.id === l.sub); if (x && x.st === 'up') return s.subs.find(y => (y.up || []).some(o => o.id === x.id) && y.st === 'ok') || null; } return null; };
 R.refund = (inv, amount, mt, why, ok) => N.tx(s => {
-  s.pays.push({ id: N.uid('p'), inv: inv.id, at: N.now(), a: -Math.round(amount), mt, by: N.me && N.me.id, b: N.branchId || 'b1', kind: 'refund', why, ok });
-  A(s, 'refund', 'invoice', inv.id, '#' + inv.no + ' · ' + N.mt(amount) + ' · ' + why, { mt }, ok);
+  const net = N.sum(invPays(s, inv.id), p => p.a), a = Math.min(Math.round(amount), net); if (a <= 0) return 0;
+  pushPay(s, inv, { a: -a, mt, kind: 'refund', why, ok });
+  A(s, 'refund', 'invoice', inv.id, '#' + inv.no + ' · ' + N.mt(a) + ' · ' + why, { mt }, ok);
+  return a;
 });
+const dropPt = (s, id) => s.pt.forEach(t => { if (t.sub === id && t.st === 'plan') t.st = 'cxl'; });
 R.voidInv = (inv, why, ok) => N.tx(s => {
   const v = s.invs.find(x => x.id === inv.id); if (!v || v.st === 'void') return;
   v.st = 'void'; v.vd = { at: N.now(), by: N.me && N.me.id, why, ok };
@@ -413,27 +504,64 @@ R.voidInv = (inv, why, ok) => N.tx(s => {
     if (l.sub) {
       const sub = s.subs.find(x => x.id === l.sub);
       if (sub) {
-        sub.st = 'cxl'; sub.cx = { at: N.now(), why: 'فاتورة ملغية' };
+        const wasE = sub.e;
+        sub.st = 'cxl'; sub.cx = { at: N.now(), why: 'فاتورة ملغية', by: N.me && N.me.id }; dropPt(s, sub.id);
         /* a wrong upgrade gives the plan it replaced back */
-        (sub.up || []).forEach(o => { const old = s.subs.find(x => x.id === o.id); if (old && old.st === 'up') { old.st = 'ok'; old.e = o.e; old.cx = null; } });
+        (sub.up || []).forEach(o => { const old = s.subs.find(x => x.id === o.id); if (old && old.st === 'up') { old.st = 'ok'; old.e = o.e; old.cx = null; old.re = N.now(); } });
+        if (!(sub.up || []).length) pullNext(s, sub, wasE);
       }
     }
   });
   if (v.promo) { const pr = s.promos.find(x => x.code === v.promo); if (pr && pr.used > 0) pr.used--; }
   const net = {}; s.pays.filter(p => p.inv === v.id).forEach(p => { net[p.mt] = (net[p.mt] || 0) + p.a; });
   const paid = R.paid(v) - R.refunded(v);
-  Object.entries(net).forEach(([mt, a]) => { if (a > 0) s.pays.push({ id: N.uid('p'), inv: v.id, at: N.now(), a: -a, mt, by: N.me && N.me.id, b: N.branchId || 'b1', kind: 'refund', why: 'إلغاء فاتورة', ok }); });
+  Object.entries(net).forEach(([mt, a]) => { if (a > 0) pushPay(s, v, { a: -a, mt, kind: 'refund', why: 'إلغاء فاتورة', ok }); });
   A(s, 'invoice.void', 'invoice', v.id, '#' + v.no + ' · ' + why, { paid }, ok);
 });
 
+/* ---------- fixing a sale ----------
+   The person who made it can fix it on the same day, from their own account. After that, or for anyone else, the manager or owner. */
+R.canFix = (inv, u = N.me) => !!u && !!inv && inv.st !== 'void' && (['owner', 'manager'].includes(u.role) || (inv.by === u.id && R.can('sell', u) && N.dk(inv.at) === N.dk(N.now())));
+R.fixWhy = inv => { if (inv.st === 'void') return 'الفاتورة ملغية'; const b = R.builtOn(inv); if (b) return 'الاشتراك ده اتعمل عليه ترقية. ألغي الترقية الأول'; const ls = inv.lines.filter(l => l.sub); if (ls.length !== 1) return 'الفاتورة دي مفيهاش اشتراك واحد يتعدل'; const x = S().subs.find(y => y.id === ls[0].sub); if (!x || x.st !== 'ok') return 'الاشتراك ده مش شغال'; if (x.up || x.credit) return 'دي ترقية. ألغيها واعملها من الأول'; return ''; };
+/* what the invoice becomes with another plan: the same discount, and any other line stays */
+R.fixQuote = (inv, planId) => { const p = R.plan(planId), l = inv.lines.find(y => y.sub), rest = N.sum(inv.lines.filter(y => y !== l), y => y.t), t = l.ref === planId ? l.t : p.price, sub = rest + t, off = inv.disc && inv.sub ? Math.round(sub * inv.disc / inv.sub) : 0, pr = inv.prAmt && inv.sub ? Math.round(sub * inv.prAmt / inv.sub) : 0; return l.ref === planId ? { sub: inv.sub, disc: inv.disc || 0, prAmt: inv.prAmt || 0, t, tot: inv.tot } : { sub, disc: off, prAmt: pr, t, tot: Math.max(0, sub - off - pr) }; };
+/* d: { plan, start, coach, mt, pays, back:{a, mt}, why } */
+R.fixSale = (inv, d, ok) => N.tx(s => {
+  const v = s.invs.find(x => x.id === inv.id); if (!v || !R.canFix(v) || R.fixWhy(v)) return null;
+  const l = v.lines.find(y => y.sub), x = s.subs.find(y => y.id === l.sub), p = R.plan(d.plan), q = R.fixQuote(v, d.plan), was = [];
+  const old = R.plan(x.p) || {}, len = N.diffD(x.s, x.e);
+  if (d.plan !== x.p) {
+    was.push((old.ar || '') + ' بقت ' + p.ar);
+    Object.assign(l, { ref: p.id, d: p.ar, p: q.t, t: q.t, k: p.k === 'pt' ? 'pt' : p.k === 'cls' ? 'cls' : 'sub' });
+    Object.assign(v, { sub: q.sub, disc: q.disc, prAmt: q.prAmt, tot: q.tot });
+    Object.assign(x, { p: p.id, k: p.k, n: p.n ?? null, list: p.price, g: p.guests || 0, b: p.br === 'all' ? null : v.b, price: Math.round(q.t * (q.sub > 0 ? q.tot / q.sub : 1)) });
+    x.s = d.start; x.e = N.addD(d.start, p.days - 1); x.exts = []; x.fz = []; x.fix = N.now();
+    if (p.k !== 'pt') { delete x.coach; dropPt(s, x.id); }
+  } else if (d.start !== x.s) { was.push('البداية ' + N.fd(x.s) + ' بقت ' + N.fd(d.start)); moveSub(x, d.start, 'fix'); }
+  if (p.k === 'pt' && d.coach && d.coach !== x.coach) { was.push('الكابتن بقى ' + R.uname(d.coach)); x.coach = d.coach; s.pt.forEach(t => { if (t.sub === x.id && t.st === 'plan') t.coach = d.coach; }); }
+  if (v.lines.some(y => y.k === 'pt')) v.sh = 1; else delete v.sh;
+  /* the same money, on the right method and with the coach's half worked out again */
+  const L = invPays(s, v.id), rows = L.map(y => Object.assign({}, y));
+  if (d.mt || d.plan !== old.id || d.coach) {
+    s.pays = s.pays.filter(y => y.inv !== v.id);
+    rows.forEach(y => { const mt = d.mt && y.a > 0 ? d.mt : y.mt; if (mt !== y.mt) was.push(R.METHODS[y.mt][1] + ' بقى ' + R.METHODS[mt][1]); const keep = Object.assign({}, y, { mt }); ['cs', 'ca', 'cu'].forEach(k => delete keep[k]); pushPay(s, v, keep); });
+  }
+  (d.pays || []).filter(y => y.a > 0).forEach(y => pushPay(s, v, { a: y.a, mt: y.mt }));
+  if (d.back && d.back.a > 0) pushPay(s, v, { a: -d.back.a, mt: d.back.mt, kind: 'refund', why: 'فرق تعديل بيعة', ok });
+  v.dd = v.tot - (v.adj || 0) - N.sum(invPays(s, v.id), y => Math.max(0, y.a)) > .5 ? v.dd || N.addD(N.today(), 7) : null;
+  (v.fix = v.fix || []).push({ at: N.now(), by: N.me.id, t: was.join('، '), why: d.why });
+  A(s, 'sale.fix', 'invoice', v.id, '#' + v.no + ' · ' + (was.join('، ') || 'تعديل') + (d.why ? ' · ' + d.why : ''), null, ok);
+  return v;
+});
+
 /* plans already bought for later move with the running one, so a freeze or an extension never makes them overlap */
-const shiftQueued = (s, x, days) => { if (!days || !R.ACCESS.includes(x.k)) return; s.subs.forEach(y => { if (y !== x && y.m === x.m && y.st === 'ok' && R.ACCESS.includes(y.k) && y.s > x.e) { y.s = N.addD(y.s, days); y.e = N.addD(y.e, days); } }); };
+const shiftQueued = (s, x, days) => { if (!days || !R.ACCESS.includes(x.k)) return; s.subs.forEach(y => { if (y !== x && y.m === x.m && y.st === 'ok' && R.ACCESS.includes(y.k) && y.k !== 'pass' && y.s > x.e) moveSub(y, N.addD(y.s, days), 'shift'); }); };
 
 /* freeze */
 R.freeze = (sub, from, days, why, ok) => N.tx(s => {
   const x = s.subs.find(y => y.id === sub.id);
   const to = N.addD(from, days - 1);
-  x.fz = x.fz || []; x.fz.push({ f: from, t: to, days, why, by: N.me && N.me.id, at: N.now(), ok });
+  x.fz = x.fz || []; x.fz.push({ id: N.uid('z'), f: from, t: to, days, why, by: N.me && N.me.id, at: N.now(), ok });
   shiftQueued(s, x, days);
   x.e = N.addD(x.e, days);
   const m = R.mem(x.m);
@@ -448,46 +576,40 @@ R.unfreeze = sub => N.tx(s => {
   z.t = end; z.early = N.now(); z.days -= unused;
   shiftQueued(s, x, -unused);
   x.e = N.addD(x.e, -unused);
-  if (z.days <= 0) x.fz = x.fz.filter(q => q !== z);
+  if (z.days <= 0) { z.days = 0; z.off = true; }
   A(s, 'unfreeze', 'member', x.m, (R.mem(x.m) || {}).name + ' · رجعله ' + N.days(unused));
   return unused;
 });
-R.extend = (sub, days, why, ok) => N.tx(s => { const x = s.subs.find(y => y.id === sub.id); shiftQueued(s, x, days); x.e = N.addD(x.e, days); x.ext = (x.ext || 0) + days; A(s, 'extend', 'member', x.m, (R.mem(x.m) || {}).name + ' · ' + N.days(days) + ' · بقى بيخلص ' + N.fd(x.e) + ' · ' + why, null, ok); });
-R.startNow = sub => N.tx(s => { const x = s.subs.find(y => y.id === sub.id); const len = N.diffD(x.s, x.e); x.s = N.today(); x.e = N.addD(x.s, len); A(s, 'sub.start', 'member', x.m, 'بدأ ' + (R.plan(x.p) || {}).ar + ' النهارده'); });
+R.extend = (sub, days, why, ok) => N.tx(s => { const x = s.subs.find(y => y.id === sub.id); shiftQueued(s, x, days); addDays(x, days, 'ext', { why }); x.ext = (x.ext || 0) + days; A(s, 'extend', 'member', x.m, (R.mem(x.m) || {}).name + ' · ' + N.days(days) + ' · بقى بيخلص ' + N.fd(x.e) + ' · ' + why, null, ok); });
+R.startNow = sub => N.tx(s => { const x = s.subs.find(y => y.id === sub.id); if (!R.can('extend')) return; moveSub(x, N.dk(N.now()), 'now'); A(s, 'sub.start', 'member', x.m, 'بدأ ' + (R.plan(x.p) || {}).ar + ' النهارده'); });
 R.upgradeCredit = (sub, dk = N.today()) => {
   if (!sub || sub.e < dk || sub.st !== 'ok') return 0;
-  const total = N.diffD(sub.s, sub.e) + 1;
-  const left = R.left(sub, dk);
-  const ratio = sub.n != null ? Math.max(0, left.sess) / sub.n : Math.max(0, Math.min(total, left.days)) / total;
-  return Math.max(0, Math.round((sub.price || 0) * ratio / 10) * 10);
+  const q = R.refundQuote(sub, dk);   // the same sum as a refund: frozen days are not used days
+  return Math.max(0, Math.round((q.price - q.eaten) / 10) * 10);
 };
 R.closeForUpgrade = (sub, why, newId) => N.tx(s => { const x = s.subs.find(y => y.id === sub.id); const nw = newId && s.subs.find(y => y.id === newId); if (nw) (nw.up = nw.up || []).push({ id: x.id, e: x.e }); x.st = 'up'; x.e = N.addD(N.today(), -1); x.cx = { at: N.now(), why }; A(s, 'upgrade', 'member', x.m, why); });
-R.transfer = (sub, to, ok) => N.tx(s => {
-  const x = s.subs.find(y => y.id === sub.id); const dk = N.today(); const L = R.left(x, dk);
-  const nsub = Object.assign({}, x, { id: N.uid('s'), m: to.id, s: dk, n: x.n == null ? null : L.sess, u: 0, fz: [], at: N.now(), from: x.m, inv: null, price: 0 });
-  x.st = 'xfer'; x.e = N.addD(dk, -1); x.to = to.id;
-  s.subs.push(nsub);
-  A(s, 'transfer', 'member', x.m, (R.mem(x.m) || {}).name + ' ← ' + to.name + ' · ' + (L.sess != null ? N.sess(L.sess) : N.days(L.days)), null, ok);
-  return nsub;
-});
+const chain = (s, x) => { const out = [], seen = new Set(), go = y => { if (!y || seen.has(y.id)) return; seen.add(y.id); const i = y.inv && s.invs.find(v => v.id === y.inv); if (i && i.st !== 'void') out.push(i); (y.up || []).forEach(o => go(s.subs.find(z => z.id === o.id))); }; go(x); return out; };
 R.cancelSub = (sub, refund, mt, why, ok) => N.tx(s => {
-  const x = s.subs.find(y => y.id === sub.id); x.st = 'cxl'; x.cx = { at: N.now(), why, by: N.me && N.me.id, ok }; x.e = N.addD(N.today(), -1);
+  const x = s.subs.find(y => y.id === sub.id); const wasE = x.e; x.st = 'cxl'; x.cx = { at: N.now(), why, by: N.me && N.me.id, ok }; x.e = N.addD(N.today(), -1); dropPt(s, x.id); pullNext(s, x, wasE);
   const inv = x.inv && s.invs.find(i => i.id === x.inv);
   if (inv) { const due = R.due(inv); if (due > 0) inv.adj = (inv.adj || 0) + due; }
-  if (refund > 0 && inv) s.pays.push({ id: N.uid('p'), inv: inv.id, at: N.now(), a: -Math.round(refund), mt, by: N.me && N.me.id, b: N.branchId || 'b1', kind: 'refund', why, ok });
+  /* after an upgrade the money sits on more than one invoice: the newest gives back first */
+  let left = Math.round(refund) || 0;
+  chain(s, x).forEach(i => { const a = Math.min(left, Math.max(0, N.sum(invPays(s, i.id), p => p.a))); if (a > 0) { pushPay(s, i, { a: -a, mt, kind: 'refund', why, ok }); left -= a; } });
   A(s, 'sub.cancel', 'member', x.m, (R.mem(x.m) || {}).name + ' · ' + (R.plan(x.p) || {}).ar + ' · استرجاع ' + N.mt(refund) + ' · ' + why, null, ok);
 });
 /* what a cancelled plan should give back: what was paid for it less what was used, by sessions if it has them, by days if not */
 R.refundQuote = (sub, dk = N.today()) => {
-  const inv = sub.inv && R.ix().inv.get(sub.inv), price = sub.price || 0;
-  const net = inv && inv.st !== 'void' ? Math.max(0, R.paid(inv) - R.refunded(inv)) : 0;
+  const inv = sub.inv && R.ix().inv.get(sub.inv), ch = chain(S(), sub), back = N.sum(ch, i => R.refunded(i));
+  const price = (sub.price || 0) + (sub.credit || 0);
+  const net = Math.max(0, N.sum(ch, i => R.paid(i) - R.refunded(i)));
   /* frozen days are not used days */
   const fz = N.sum(sub.fz || [], z => z.days), fzPast = N.sum(sub.fz || [], z => z.f >= dk ? 0 : Math.min(z.days, N.diffD(z.f, dk)));
   const all = sub.n != null ? sub.n : Math.max(1, N.diffD(sub.s, sub.e) + 1 - fz);
   const used = sub.n != null ? Math.min(all, sub.u || 0) : N.clamp(N.diffD(sub.s, dk) - fzPast, 0, all);
   const eaten = all ? Math.round(price * used / all) : 0;
   const owed = inv ? R.due(inv) : 0;   // not paid yet, so it is not theirs to get back
-  return { net, price, all, used, left: all - used, by: sub.n != null ? 'sess' : 'days', eaten, owed, suggest: N.clamp(Math.round(price - eaten - owed), 0, net) };
+  return { net, price, all, used, left: all - used, by: sub.n != null ? 'sess' : 'days', eaten, owed, back, suggest: N.clamp(Math.round(price - eaten - owed - (R.refunded(inv || { id: '-' }) || 0)), 0, net) };
 };
 R.refundable = m => R.subsOf(m).filter(x => x.st === 'ok' && x.e >= N.today());
 
@@ -499,9 +621,9 @@ R.refundable = m => R.subsOf(m).filter(x => x.st === 'ok' && x.e >= N.today());
 R.cashFlow = (b, from, to, s = S()) => {
   const hit = x => (x.b || 'b1') === b && x.at >= from && x.at <= to, cash = x => x.mt === 'cash' && hit(x);
   const pays = s.pays.filter(cash), mv = s.moves.filter(hit);
-  const sales = N.sum(pays.filter(p => p.a > 0), p => p.a), refunds = -N.sum(pays.filter(p => p.a < 0), p => p.a);
+  const sales = N.sum(pays.filter(p => p.a > 0), R.gymA), refunds = -N.sum(pays.filter(p => p.a < 0), R.gymA), aside = N.sum(pays, R.aside);
   const cin = N.sum(mv.filter(x => x.k === 'in'), x => x.a), cout = N.sum(mv.filter(x => x.k === 'out'), x => x.a), exp = N.sum(s.exps.filter(cash), x => x.a);
-  return { sales, refunds, cin, cout, exp, net: sales - refunds + cin - cout - exp };
+  return { sales, refunds, cin, cout, exp, aside, net: sales - refunds + cin - cout - exp };
 };
 /* what should be in the drawer at a moment: what moved since midnight.
    Shifts are gone, but days that had them still start from what was counted then, so their closed totals do not change. */
@@ -519,8 +641,8 @@ R.moneyDay = (ts = N.now()) => N.dk(ts);
 R.dayClose = (b, dk) => {
   const a = N.parse(dk), z = N.parse(N.addD(dk, 1)) - 1, s = S();
   const pays = s.pays.filter(p => (p.b || 'b1') === b && p.at >= a && p.at <= z), by = {}; Object.keys(R.METHODS).forEach(k => by[k] = 0);
-  pays.forEach(p => { by[p.mt] = (by[p.mt] || 0) + p.a; });
-  return { dk, z, by, total: N.sum(pays, p => p.a), refunds: -N.sum(pays.filter(p => p.a < 0), p => p.a), exp: N.sum(s.exps.filter(e => (e.b || 'b1') === b && e.at >= a && e.at <= z), e => e.a), drawer: R.inDrawer(b, z), n: new Set(pays.map(p => p.inv)).size };
+  pays.forEach(p => { by[p.mt] = (by[p.mt] || 0) + R.gymA(p); });
+  return { dk, z, by, aside: N.sum(pays, R.aside), total: N.sum(pays, R.gymA), refunds: -N.sum(pays.filter(p => p.a < 0), R.gymA), exp: N.sum(s.exps.filter(e => (e.b || 'b1') === b && e.at >= a && e.at <= z), e => e.a), drawer: R.inDrawer(b, z), n: new Set(pays.map(p => p.inv)).size };
 };
 /* the day that has just closed stays within reach for two hours */
 R.DAY_PEEK = 2;
@@ -528,17 +650,42 @@ R.lastDay = (t = N.now()) => { const m0 = N.sod(t); return t - m0 < R.DAY_PEEK *
 /* who moved money between two moments, and how much. Sales, debts, refunds, drawer moves and expenses all count. */
 R.byPerson = (b, from, to = N.now()) => {
   const s = S(), P = new Map(), hit = x => (x.b || 'b1') === b && x.at >= from && x.at <= to;
-  const at = u => P.get(u) || P.set(u, { u, n: 0, cash: 0, other: 0, back: 0, out: 0, L: [] }).get(u);
-  s.pays.forEach(p => { if (!hit(p)) return; const x = at(p.by); x.n++; if (p.a < 0) x.back -= p.a; else if (p.mt === 'cash') x.cash += p.a; else x.other += p.a; x.L.push({ k: 'pay', at: p.at, a: p.a, x: p }); });
+  const at = u => P.get(u) || P.set(u, { u, n: 0, cash: 0, other: 0, back: 0, out: 0, aside: 0, L: [] }).get(u);
+  s.pays.forEach(p => { if (!hit(p)) return; const x = at(p.by); x.n++; const a = R.gymA(p); x.aside += R.aside(p); if (p.a < 0) x.back -= a; else if (p.mt === 'cash') x.cash += a; else x.other += a; x.L.push({ k: 'pay', at: p.at, a, cs: R.aside(p), x: p }); });
   s.moves.forEach(m => { if (!hit(m)) return; const x = at(m.by); x.n++; if (m.k === 'out') x.out += m.a; x.L.push({ k: 'move', at: m.at, a: m.k === 'out' ? -m.a : m.a, x: m }); });
   s.exps.forEach(e => { if (!hit(e)) return; const x = at(e.by); x.n++; x.out += e.a; x.L.push({ k: 'exp', at: e.at, a: -e.a, x: e }); });
   return [...P.values()].map(x => { x.L.sort(N.by('at', -1)); x.total = x.cash + x.other - x.back; return x; }).sort((x, y) => y.total - x.total || y.n - x.n);
 };
+/* the coach's half, set aside in cash: who it is for and how much */
+R.asideBy = (b, from, to = N.now()) => { const M = new Map(); S().pays.forEach(p => { if ((p.b || 'b1') !== b || p.at < from || p.at > to || !R.aside(p)) return; M.set(p.cu, (M.get(p.cu) || 0) + R.aside(p)); }); return [...M].map(([u, a]) => ({ u, a })).filter(x => x.a); };
+/* halves that came by InstaPay, card or transfer and are still to be taken out for the coach, one line per invoice.
+   A minus means the sale was refunded after the coach had the money, so it comes back from them. */
+R.coachOwed = b => {
+  const M = new Map(), add = (inv, u, a, at) => { const k = inv + '|' + u, x = M.get(k) || M.set(k, { inv, u, a: 0, n: 0, at: 0 }).get(k); x.a += a; if (at > x.at) x.at = at; return x; };
+  S().pays.forEach(p => { if (p.cs && p.cu && (!b || (p.b || 'b1') === b)) add(p.inv, p.cu, p.cs - R.aside(p), p.at); });
+  S().exps.forEach(e => { if (e.cat === 'coach' && !e.x && e.ci && (!b || (e.b || 'b1') === b)) add(e.ci, e.pu, -e.a, 0).n++; });
+  return [...M.values()].filter(x => Math.round(x.a)).sort((x, y) => x.at - y.at);
+};
+/* the id comes from the invoice, the coach and the turn, so two desks pressing together make one expense */
+R.coachPay = (inv, u, mt) => N.tx(s => {
+  const x = R.coachOwed().find(y => y.inv === inv && y.u === u); if (!x) return 0;
+  const id = 'ec' + inv + '-' + u + '-' + x.n, a = Math.round(x.a), i = s.invs.find(y => y.id === inv) || {}; if (s.exps.some(e => e.id === id)) return 0;
+  s.exps.push({ id, at: N.now(), cat: 'coach', a, mt, why: 'نصيب ' + R.uname(u) + ' من برايفت · فاتورة #' + i.no, by: N.me.id, b: i.b || N.branchId || 'b1', pu: u, ci: inv });
+  A(s, 'expense', 'expense', id, R.EXP.coach + ' · ' + R.uname(u) + ' · ' + N.mt(a) + ' · فاتورة #' + i.no); return a;
+});
+/* money that came in, split by what it was paid for. It always adds up to the money itself */
+R.TYPE = { sub: 'اشتراكات', fee: 'رسوم تسجيل', prod: 'منتجات', day: 'تذاكر يوم', pt: 'برايفت', cls: 'كلاسات', locker: 'لوكرات', xfer: 'رسوم نقل' };
+R.byType = pays => { const out = {}; pays.forEach(p => { const i = R.ix().inv.get(p.inv), L = i ? i.lines.filter(l => l.t > 0) : [], t = N.sum(L, l => l.t), a = R.gymA(p); if (!t) { out['أخرى'] = (out['أخرى'] || 0) + a; return; } const as = R.aside(p); L.forEach(l => { const k = R.TYPE[l.k] || 'أخرى'; out[k] = (out[k] || 0) + (a + as) * l.t / t - (l.k === 'pt' ? as : 0); }); }); Object.keys(out).forEach(k => { out[k] = Math.round(out[k]); if (!out[k]) delete out[k]; }); return out; };
+/* transfers and card payments of the last two weeks that the owner has not found in the bank yet */
+R.toCheck = b => { const from = N.now() - 14 * N.DAY; return S().pays.filter(p => p.a > 0 && p.mt !== 'cash' && !p.bk && p.at >= from && (p.b || 'b1') === b && (R.ix().inv.get(p.inv) || {}).st !== 'void').sort(N.by('at')); };
+R.bankOk = ids => N.me.role === 'owner' && N.tx(s => { const L = s.pays.filter(p => ids.includes(p.id) && !p.bk); L.forEach(p => { p.bk = { at: N.now(), by: N.me.id }; }); if (L.length) A(s, 'pay.bank', 'pay', L[0].id, 'وصلت البنك: ' + L.length + ' · ' + N.mt(N.sum(L, p => p.a))); return L.length; });
+/* what the drawer can give right now */
+R.drawerHas = a => Math.round(a) <= R.inDrawer();
 R.cashMove = (k, a, why, ok) => N.tx(s => { const mv = { id: N.uid('c'), k, a: Math.round(a), why, at: N.now(), by: N.me.id, b: N.branchId || 'b1', ok }; s.moves.push(mv); A(s, 'cash.' + k, 'drawer', mv.id, N.mt(a) + ' · ' + why, null, ok); });
 R.expense = (cat, a, mt, why, ok) => N.tx(s => { const e = { id: N.uid('e'), at: N.now(), cat, a: Math.round(a), mt, why, by: N.me.id, b: N.branchId || 'b1', ok }; s.exps.push(e); A(s, 'expense', 'expense', e.id, R.EXP[cat] + ' · ' + N.mt(a) + ' · ' + why, null, ok); });
 /* repairs and goods stay readable on old expenses, but are no longer offered */
-R.EXP_OFF = ['maint', 'stock'];
-R.EXP = { rent: 'إيجار', salary: 'مرتبات', power: 'كهربا ومياه', maint: 'صيانة', clean: 'نظافة', supply: 'مستلزمات', ads: 'إعلانات', stock: 'بضاعة', other: 'أخرى' };
+R.EXP_OFF = ['maint', 'stock', 'coach'];   // coach: written only from the private sale itself
+R.EXP = { rent: 'إيجار', salary: 'مرتبات', power: 'كهربا ومياه', maint: 'صيانة', clean: 'نظافة', supply: 'مستلزمات', ads: 'إعلانات', coach: 'نصيب الكباتن', stock: 'بضاعة', other: 'أخرى' };
 
 /* ---------- payroll ----------
    Bonuses, deductions and advances are lines in `adv` (k: bonus / ded / adv; the old ones have no k and are advances), each on
@@ -555,10 +702,15 @@ R.payRow = (u, mo) => {
   if (slip) return Object.assign({ u, mo, slip, items }, slip.slip);
   /* a month paid before it ended leaves the rest of its commissions to the next one */
   const prev = R.slipOf(u.id, R.addMo(mo, -1)), a = N.parse(mo + '-01'), from = prev && prev.at < a ? prev.at + 1 : a, to = N.parse(R.addMo(mo, 1) + '-01');
-  const pt = u.role === 'coach' ? Math.round(N.sum(S().pt.filter(x => x.coach === u.id && x.st === 'done' && x.at >= from && x.at < to), x => { const pk = R.ix().sub.get(x.sub); return pk && pk.n ? pk.price / pk.n : 0; }) * (u.ptPct || 0) / 100) : 0;
-  const sales = u.salePct ? Math.round(N.sum(S().invs.filter(i => i.by === u.id && i.at >= from && i.at < to && i.st !== 'void'), i => i.tot) * u.salePct / 100) : 0;
+  const mine = S().pays.filter(p => p.at >= from && p.at < to);
+  /* private: the coach gets half of every payment at reception (put aside from the cash, or taken out as an expense), so it is
+     never in the salary; ptCash only shows it. Packs sold before the halves began still pay by finished session. */
+  const old = u.role === 'coach' ? N.sum(S().pt.filter(x => { const t = x.done || x.at; return x.coach === u.id && x.st === 'done' && t >= from && t < to; }), x => { const pk = R.ix().sub.get(x.sub), i = pk && R.ix().inv.get(pk.inv); return pk && pk.n && !(i && i.sh) ? pk.price / pk.n : 0; }) * (u.ptPct || 0) / 100 : 0;
+  const pt = Math.round(old), ptCash = N.sum(mine.filter(p => p.cu === u.id), R.aside) + N.sum(S().exps.filter(e => e.cat === 'coach' && e.pu === u.id && !e.x && e.at >= from && e.at < to), e => e.a);
+  /* sales commission: on money that really came in (less what went back), at the rate of that day */
+  const sales = Math.round(N.sum(mine, p => { const i = R.ix().inv.get(p.inv); if (!i || i.by !== u.id) return 0; const r = p.sp ?? u.salePct ?? 0; return R.gymA(p) * r / 100; }));
   const of = k => N.sum(items.filter(x => (x.k || 'adv') === k), x => x.a), base = Math.round(u.sal || 0), bonus = of('bonus'), ded = of('ded'), adv = of('adv');
-  return { u, mo, slip: null, items, base, ptPct: u.ptPct || 0, salePct: u.salePct || 0, pt, sales, bonus, ded, adv, net: Math.round(base + pt + sales + bonus - ded - adv) };
+  return { u, mo, slip: null, items, base, ptPct: u.ptPct || 0, salePct: u.salePct || 0, pt, ptCash, sales, bonus, ded, adv, net: Math.round(base + pt + sales + bonus - ded - adv) };
 };
 /* everyone who is owed something that month: who works here, and who was stopped but still has a line in it */
 R.payroll = mo => S().users.filter(u => u.role !== 'owner' && (!u.since || String(u.since).slice(0, 7) <= mo) && (u.on || (u.offAt && u.offAt.slice(0, 7) >= mo) || R.slipOf(u.id, mo) || R.payItems(u.id, mo).length)).map(u => R.payRow(u, mo));
@@ -584,8 +736,8 @@ R.payOut = (u, mo, mt, ok) => {
   if (x.net < 0 && R.slipOf(u.id, nx)) return 'مرتب الشهر اللي بعده اتصرف، فمينفعش يترحّل عليه حاجة';
   N.tx(s => {
     const n = s.exps.filter(e => e.slip && e.pu === u.id && e.mo === mo).length, id = 'sl' + u.id + '-' + mo + (n ? '-' + n : ''), v = Math.max(0, x.net);
-    const { base, ptPct, salePct, pt, sales, bonus, ded, adv } = x;
-    payExp(s, u, v, mt, 'مرتب ' + R.uname(u.id) + ' · ' + mo, ok, { id, mo, slip: { base, ptPct, salePct, pt, sales, bonus, ded, adv, net: v } });
+    const { base, ptPct, salePct, pt, ptCash, sales, bonus, ded, adv } = x;
+    payExp(s, u, v, mt, 'مرتب ' + R.uname(u.id) + ' · ' + mo, ok, { id, mo, slip: { base, ptPct, salePct, pt, ptCash, sales, bonus, ded, adv, net: v } });
     if (x.net < 0) s.adv.push({ id: 'ad' + id, k: 'adv', u: u.id, at: N.now(), a: -x.net, why: 'مرحّل من شهر ' + mo, mo: nx, by: N.me.id, slip: id });
     A(s, 'payroll.pay', 'user', u.id, R.uname(u.id) + ' · مرتب ' + mo + ' · ' + N.mt(v) + ' · ' + R.PAY_FROM[mt], null, ok);
   });
@@ -609,15 +761,20 @@ R.slotsOn = (dk, b = N.branchId) => {
     return { sl, d: dk, start, end: start + sl.dur * N.MIN, cls: R.cls(sl.c), cx: S().cxl.find(c => c.sl === sl.id && c.d === dk) };
   }).sort(N.by('start'));
 };
+R.uncancelClass = inst => N.tx(s => { const n = s.cxl.length; s.cxl = s.cxl.filter(c => !(c.sl === inst.sl.id && c.d === inst.d)); if (s.cxl.length === n) return false; A(s, 'class.back', 'class', inst.sl.id, R.cls(inst.sl.c).ar + ' ' + N.fd(inst.d) + ' · رجع في ميعاده'); return true; });
 R.cancelClass = (inst, why) => N.tx(s => {
   s.cxl.push({ id: N.uid('x'), sl: inst.sl.id, d: inst.d, why, by: N.me.id, at: N.now() });
   A(s, 'class.cancelled', 'class', inst.sl.id, R.cls(inst.sl.c).ar + ' ' + N.fd(inst.d) + ' · ' + why);
 });
-/* there is no booking: a class from a pack is counted at the desk when the member comes */
-R.useClass = sub => N.tx(s => {
-  const x = s.subs.find(y => y.id === sub.id), dk = N.today(); if (!x || x.k !== 'cls' || x.st !== 'ok' || x.s > dk || x.e < dk || x.u >= x.n) return null;
-  x.u++; A(s, 'class.came', 'member', x.m, (R.mem(x.m) || {}).name + ' · فاضل ' + (x.n - x.u) + ' من ' + x.n); return x;
+/* there is no booking: a class from a pack is counted at the desk when the member comes. inst = the class of today, once each */
+R.useClass = (sub, inst) => N.tx(s => {
+  const x = s.subs.find(y => y.id === sub.id), dk = N.today(); if (!x || x.k !== 'cls' || x.st !== 'ok' || !begun(x, dk) || x.e < dk || x.u >= x.n) return null;
+  const c = { id: N.uid('cu'), at: N.now(), by: N.me && N.me.id, d: dk }; if (inst) { c.sl = inst.sl.id; c.c = inst.sl.c; }
+  if (inst && (x.cu || []).some(y => !y.x && y.d === dk && y.sl === c.sl)) return null;
+  (x.cu = x.cu || []).push(c); use(s, x, 1);
+  A(s, 'class.came', 'member', x.m, (R.mem(x.m) || {}).name + (inst ? ' · ' + R.cls(inst.sl.c).ar : '') + ' · فاضل ' + (x.n - x.u) + ' من ' + x.n); return { sub: x, c };
 });
+R.undoClass = (sub, id) => N.tx(s => { const x = s.subs.find(y => y.id === sub.id), c = x && (x.cu || []).find(y => y.id === id); if (!c || c.x) return; c.x = { at: N.now(), by: N.me && N.me.id }; use(s, x, -1); A(s, 'class.undo', 'member', x.m, (R.mem(x.m) || {}).name + ' · فاضل ' + (x.n - x.u) + ' من ' + x.n); });
 
 /* the weekly schedule: owner, manager, and anyone given 'classes'. New kinds of class are for the owner and manager */
 R.canTypes = (u = N.me) => R.can('classes', u) && !!u && ['owner', 'manager'].includes(u.role);
@@ -672,12 +829,47 @@ R.delType = id => R.canTypes() && !R.slotsNow().some(y => y.c === id) ? N.tx(s =
 
 /* PT */
 R.ptPacks = m => R.subsOf(m).filter(x => x.k === 'pt' && x.st === 'ok');
-R.ptDone = (sess, ok) => N.tx(s => {
-  const x = s.pt.find(y => y.id === sess.id); x.st = ok ? 'done' : 'no'; x.done = N.now(); x.by = N.me.id;
-  const pk = s.subs.find(y => y.id === x.sub); if (pk) pk.u = (pk.u || 0) + 1;
+/* who may touch a pack: its own coach, or whoever manages private at the desk */
+R.ptMine = coach => !!N.me && (N.me.id === coach || (N.me.role !== 'coach' && (R.can('pt_manage') || R.can('sell'))));
+/* '' = it can be marked. Otherwise why not */
+R.ptWhy = sess => {
+  const x = S().pt.find(y => y.id === sess.id), pk = x && S().subs.find(y => y.id === x.sub);
+  if (!x || x.st !== 'plan') return 'الحصة دي اتقفلت خلاص';
+  if (!R.ptMine(x.coach)) return 'الحصة دي مع كابتن تاني';
+  if (!pk || pk.st !== 'ok') return 'الباقة دي اتلغت';
+  if (pk.n != null && (pk.u || 0) >= pk.n) return 'حصص الباقة خلصت. العضو محتاج يجدّد';
+  if (N.today(x.at) > N.today()) return 'ميعاد الحصة لسه ما جاش';
+  return '';
+};
+R.ptDone = (sess, ok) => !R.ptWhy(sess) && N.tx(s => {
+  const x = s.pt.find(y => y.id === sess.id); if (!x || x.st !== 'plan') return false; x.st = ok ? 'done' : 'no'; x.done = N.now(); x.by = N.me.id;
+  const pk = s.subs.find(y => y.id === x.sub); if (pk) use(s, pk, 1);
   A(s, ok ? 'pt.done' : 'pt.noshow', 'member', x.m, (R.mem(x.m) || {}).name + ' · ' + R.uname(x.coach));
+  return true;
 });
+/* a wrong press: the coach can take it back the same day, the owner or manager any day */
+R.ptCanUndo = x => (x.st === 'done' || x.st === 'no') && (R.boss() || (R.ptMine(x.coach) && N.today(x.done || x.at) === N.today()));
+R.ptUndo = id => N.tx(s => { const x = s.pt.find(y => y.id === id); if (!x || !R.ptCanUndo(x)) return false; const pk = s.subs.find(y => y.id === x.sub); x.st = 'plan'; delete x.done; if (pk) use(s, pk, -1); A(s, 'pt.undo', 'member', x.m, (R.mem(x.m) || {}).name + ' · ' + R.uname(x.coach)); return true; });
+R.ptCancel = (id, why) => N.tx(s => { const x = s.pt.find(y => y.id === id); if (!x || x.st !== 'plan') return false; x.st = 'cxl'; x.cxl = { at: N.now(), by: N.me && N.me.id, why }; A(s, 'pt.cancel', 'member', x.m, (R.mem(x.m) || {}).name + ' · ' + N.fdt(x.at) + (why ? ' · ' + why : '')); return true; });
+/* '' = the time is free. Otherwise why it can not be booked */
+R.ptBookWhy = (pack, at, exceptId) => {
+  const pk = S().subs.find(y => y.id === pack.id), m = pk && R.mem(pk.m), c = pk && R.user(pk.coach), d = N.dk(at);
+  if (!pk || pk.st !== 'ok') return 'الباقة دي مش شغالة';
+  if (m && m.ban) return 'العضو موقوف';
+  if (!c || !c.on) return 'الكابتن ده مش شغال. غيّر الكابتن الأول';
+  if (!(at > N.now() - N.HOUR)) return 'اختار ميعاد لسه ما فاتش';
+  if (d < pk.s || d > pk.e) return 'الميعاد برّه مدة الباقة (لحد ' + N.fd(pk.e) + ')';
+  if (!R.isOpen(pk.b || N.branchId || 'b1', at)) return 'الجيم مقفول في الوقت ده';
+  const plan = S().pt.filter(x => x.st === 'plan' && x.id !== exceptId);
+  if (pk.n != null && plan.filter(x => x.sub === pk.id).length + (pk.u || 0) >= pk.n) return 'كل حصص الباقة متحجزة أو خلصت';
+  const hit = plan.find(x => x.coach === pk.coach && Math.abs(x.at - at) < N.HOUR); if (hit) return R.uname(pk.coach) + ' عنده ' + ((R.mem(hit.m) || {}).name || 'عميل') + ' الساعة ' + N.ft(hit.at);
+  return '';
+};
 R.ptBook = (pack, at) => N.tx(s => { const x = { id: N.uid('t'), sub: pack.id, m: pack.m, coach: pack.coach, at, st: 'plan', by: N.me.id }; s.pt.push(x); A(s, 'pt.book', 'member', pack.m, (R.mem(pack.m) || {}).name + ' · ' + N.fdt(at)); return x; });
+R.ptMove = (id, at) => N.tx(s => { const x = s.pt.find(y => y.id === id); if (!x || x.st !== 'plan') return false; const was = x.at; x.at = at; A(s, 'pt.move', 'member', x.m, (R.mem(x.m) || {}).name + ' · ' + N.fdt(was) + ' بقت ' + N.fdt(at)); return true; });
+R.ptCoach = (pack, uid) => N.tx(s => { const x = s.subs.find(y => y.id === pack.id); if (!x || x.coach === uid) return; const was = x.coach; x.coach = uid; s.pt.forEach(t => { if (t.sub === x.id && t.st === 'plan') t.coach = uid; }); A(s, 'pt.coach', 'member', x.m, (R.mem(x.m) || {}).name + ' · ' + R.uname(was) + ' بقى ' + R.uname(uid)); });
+/* coaches this member can train with: their own floor, and still working here */
+R.coachesFor = m => S().users.filter(u => u.role === 'coach' && u.on && R.myFl(u) === R.floorOf(m));
 
 /* members */
 R.addMember = d => N.tx(s => {
@@ -696,6 +888,9 @@ R.editMember = (m, patch, what) => N.tx(s => {
   A(s, what || 'member.edit', 'member', x.id, x.name, keys.length ? { before: pickOf(before), after: pickOf(x) } : null);
   return x;
 });
+/* every season the owner clears the student marks, and each student brings the proof again. Running plans are not touched */
+R.students = () => S().members.filter(R.isStudent);
+R.clearStudents = ok => { if (!N.me || N.me.role !== 'owner') return 0; return N.tx(s => { let n = 0; s.members.forEach(m => { if (R.isStudent(m)) { m.tags = m.tags.filter(t => t !== 'student'); m.stuOff = N.today(); n++; } }); A(s, 'students.clear', 'settings', null, 'اتشالت علامة طالب من ' + n + ' عضو', null, ok); return n; }); };
 R.note = (m, t) => N.tx(s => { const x = s.members.find(y => y.id === m.id); x.notes = x.notes || []; x.notes.push({ at: N.now(), u: N.me.id, t }); A(s, 'member.note', 'member', x.id, x.name + ' · ' + String(t).slice(0, 120)); });
 R.dupes = (phone, nid, exceptId) => {
   const ph = N.normPhone(phone);
@@ -724,8 +919,8 @@ R.search = (q, lim = 8) => {
 /* QR codes: card (static, signed, serial) + phone (rotating every 30 s) */
 R.cardCode = async m => { const sig = (await N.crypto.hmac(S().meta.gk, 'C|' + m.no + '|' + (m.card || 1))).slice(0, 10); return 'HD1.C.' + m.no + '.' + (m.card || 1) + '.' + sig; };
 R.WIN = 30;
-R.phoneCode = async (m, t = N.now()) => { const w = Math.floor(t / 1000 / R.WIN); const sig = (await N.crypto.hmac(m.qs, 'P|' + m.no + '|' + w)).slice(0, 10); return 'HD1.P.' + m.no + '.' + w + '.' + sig; };
-R.readCode = async (code, t = N.now()) => {
+R.phoneCode = async (m, t = N.now() + (N.skew || 0)) => { const w = Math.floor(t / 1000 / R.WIN); const sig = (await N.crypto.hmac(m.qs, 'P|' + m.no + '|' + w)).slice(0, 10); return 'HD1.P.' + m.no + '.' + w + '.' + sig; };
+R.readCode = async (code, t = N.now() + (N.skew || 0)) => {
   const raw = String(code || '').trim();
   const p = raw.split('.');
   if (p[0] !== 'HD1') {
@@ -741,7 +936,7 @@ R.readCode = async (code, t = N.now()) => {
   }
   if (p[1] === 'P') {
     const w = Math.floor(t / 1000 / R.WIN), cw = +p[3];
-    if (Math.abs(w - cw) > 1) return { err: 'الكود قديم. افتح الأبلكيشن تاني', m, bad: true };
+    if (Math.abs(w - cw) > 1) return { err: 'الكود قديم. افتح الأبلكيشن تاني، ولو اتكرر خلّي ساعة الموبايل أوتوماتيك', m, bad: true };
     const sig = (await N.crypto.hmac(m.qs, 'P|' + m.no + '|' + cw)).slice(0, 10);
     if (sig !== p[4]) return { err: 'كود مش سليم', m, bad: true };
     return { m, kind: 'phone' };
@@ -757,15 +952,18 @@ R.alerts = (b = N.branchId) => {
   const exp3 = [], expired = [], debts = [], bday = [], frozenEnd = [], away = [];
   for (const m of act) {
     const st = R.status(m, dk);
-    if (st.k === 'expiring' && st.left.days <= 3) exp3.push(m);
+    if (st.k === 'expiring' && st.left.days <= 3 && !R.nextSub(m, st.sub)) exp3.push(m);
     if (st.k === 'expired' && st.sub.k !== 'pass' && N.diffD(st.sub.e, dk) <= 7 && !R.nextSub(m, st.sub)) expired.push(m);
     const bal = R.balance(m); if (bal.over > 0) debts.push(m);
     if (m.dob && m.dob.slice(5) === dk.slice(5)) bday.push(m);
     if (st.sub) { const z = R.frozenOn(st.sub, dk); if (z && N.diffD(dk, z.t) <= 2) frozenEnd.push(m); }
     if (['active', 'expiring'].includes(st.k)) { const li = R.lastIn(m); if (!li || N.diffD(N.today(li.t), dk) >= 14) away.push(m); }
   }
-  const reqs = s.reqs.filter(r => r.st === 'new');
-  if (reqs.length) out.push({ k: 'reqs', tone: 'ac', n: reqs.length, t: 'طلبات من الأبلكيشن', go: '#/requests' });
+  const reqs = R.reqOpen();
+  /* two devices sold or collected the same thing while one of them was offline */
+  const twice = act.filter(m => { const L = R.subsOf(m).filter(x => ['time', 'sess'].includes(x.k) && x.st === 'ok' && x.e >= dk && (x.n == null || (x.u || 0) < x.n)).sort(N.by('s')); return L.some((x, i) => i && x.s <= L[i - 1].e) || R.invsOf(m).some(i => i.st !== 'void' && R.paid(i) - R.refunded(i) > i.tot + .5); });
+  if (twice.length) out.push({ k: 'twice', tone: 'bad', n: twice.length, t: 'ممكن يكونوا دفعوا مرتين. راجعهم', go: '#/member/' + twice[0].id, list: twice });
+  if (reqs.length) out.push({ k: 'reqs', tone: 'ac', n: reqs.length, t: 'طلبات مستنية رد', go: '#/requests' });
   if (exp3.length) out.push({ k: 'exp', tone: 'warn', n: exp3.length, t: 'اشتراكات بتخلص خلال 3 أيام', go: '#/members?f=expiring', list: exp3 });
   if (debts.length) out.push({ k: 'debt', tone: 'bad', n: debts.length, t: 'فلوس متأخرة', go: '#/money/debts', list: debts });
   if (expired.length) out.push({ k: 'expired', tone: 'bad', n: expired.length, t: 'خلصوا الأسبوع ده ومجدّدوش', go: '#/members?f=expired', list: expired });
@@ -791,7 +989,7 @@ R.queue = (b = N.branchId) => {
     if (m.arch || (b && m.b !== b)) continue;
     const st = R.status(m, dk);
     if (N.today(m.joined) === dk) push('welcome', m);
-    if (st.k === 'expiring' && st.left.days <= 3 && st.left.days >= 1) push('expiring', m);
+    if (st.k === 'expiring' && st.left.days <= 3 && st.left.days >= 1 && !R.nextSub(m, st.sub)) push('expiring', m);
     if (st.k === 'expired' && N.diffD(st.sub.e, dk) === 1 && !R.nextSub(m, st.sub)) push('expired', m);
     const bal = R.balance(m); if (bal.over > 0) push('debt', m, { amount: N.mt(bal.due), due: N.fd(bal.next) });
     if (m.dob && m.dob.slice(5) === dk.slice(5)) push('bday', m);

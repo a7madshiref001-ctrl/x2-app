@@ -122,15 +122,20 @@ create or replace function public.x2_img_ok(v jsonb, mx int) returns boolean lan
 $$;
 -- an order the member app sends with a payment: prices must be today's prices from the server, the total must add up,
 -- and it may hold only a plan (plus the sign-up fee) or a balance payment. Reception checks it again before it is confirmed.
-create or replace function public.x2_order_ok(o jsonb) returns boolean language plpgsql stable security definer set search_path = public as $$
-declare l jsonb; n int; tot numeric := 0; pl jsonb; main int := 0; fee numeric := 0; num text := '^\d{1,7}(\.\d+)?$';
+-- The app only renews: the member must have had a plan before, and student plans need reception's student mark.
+drop function if exists public.x2_order_ok(jsonb);
+create or replace function public.x2_order_ok(o jsonb, mm text) returns boolean language plpgsql stable security definer set search_path = public as $$
+declare l jsonb; n int; tot numeric := 0; pl jsonb; main int := 0; num text := '^\d{1,7}(\.\d+)?$'; mem jsonb;
 begin
+  select data into mem from x2_rows where coll = 'members' and id = mm and not del;
+  if mem is null then return false; end if;
   if jsonb_typeof(o) is distinct from 'object' or jsonb_typeof(o->'lines') is distinct from 'array' then return false; end if;
   if (o - 'kind' - 'lines' - 'tot' - 'sub' - 'mt' - 'proof') <> '{}'::jsonb then return false; end if;
-  if coalesce(o->>'kind', '') not in ('plan', 'pt', 'due') or coalesce(o->>'mt', '') not in ('insta', 'vf', 'desk') then return false; end if;
+  if coalesce(o->>'kind', '') not in ('plan', 'due') or coalesce(o->>'mt', '') not in ('insta', 'vf') then return false; end if;
+  if o->>'kind' = 'plan' and (jsonb_typeof(coalesce(mem->'ban', 'null'::jsonb)) <> 'null' or not exists (select 1 from x2_rows s where s.coll = 'subs' and s.m = mm and not s.del
+      and s.data->>'k' <> 'pass' and not (s.data->>'st' = 'cxl' and coalesce(s.data->'cx'->>'why', '') = 'فاتورة ملغية'))) then return false; end if;
   n := jsonb_array_length(o->'lines');
   if n < 1 or n > 3 then return false; end if;
-  if coalesce(x2_rules()->>'regFee', '0') ~ num then fee := (x2_rules()->>'regFee')::numeric; end if;
   for l in select value from jsonb_array_elements(o->'lines') loop
     if jsonb_typeof(l) is distinct from 'object' or coalesce(l->>'t', '') !~ num or length(coalesce(l->>'d', '')) > 120 then return false; end if;
     if l ? 'p' and l->>'p' is distinct from l->>'t' then return false; end if;
@@ -138,21 +143,25 @@ begin
     if l ? 'start' and coalesce(l->>'start', '') !~ '^\d{4}-\d{2}-\d{2}$' then return false; end if;
     if o->>'kind' = 'due' then
       if l->>'k' is distinct from 'due' or n <> 1 then return false; end if;
-    elsif l->>'k' in ('sub', 'pt', 'cls') then
+    elsif l->>'k' in ('sub', 'cls') then
       main := main + 1;
       select data into pl from x2_rows where coll = 'plans' and id = l->>'ref' and not del;
       if pl is null or coalesce(pl->>'on', 'true') = 'false' or coalesce(pl->>'price', '') !~ num then return false; end if;
-      if round((l->>'t')::numeric) <> round((pl->>'price')::numeric) then return false; end if;
-      if l->>'k' <> (case pl->>'k' when 'pt' then 'pt' when 'cls' then 'cls' else 'sub' end) then return false; end if;
+      if coalesce(pl->>'k', '') in ('pt', 'pass') then return false; end if;
+      if pl->>'tag' = 'student' and not coalesce(mem->'tags' ? 'student', false) then return false; end if;
+      -- the price they saw stays good for two days after it changes
+      if round((l->>'t')::numeric) <> round((pl->>'price')::numeric) and not exists (
+        select 1 from jsonb_array_elements(case when jsonb_typeof(pl->'was') = 'array' then pl->'was' else '[]'::jsonb end) w
+        where coalesce(w->>'price', '') ~ num and coalesce(w->>'till', '') ~ '^\d{1,15}$'
+          and round((w->>'price')::numeric) = round((l->>'t')::numeric) and x2_ms() - (w->>'till')::bigint < 172800000) then return false; end if;
+      if l->>'k' <> (case pl->>'k' when 'cls' then 'cls' else 'sub' end) then return false; end if;
       if l ? 'coach' and not exists (select 1 from x2_rows where coll = 'users' and id = l->>'coach' and not del and data->>'role' = 'coach') then return false; end if;
-    elsif l->>'k' = 'fee' then
-      if round((l->>'t')::numeric) <> round(fee) then return false; end if;
     else
       return false;
     end if;
     tot := tot + (l->>'t')::numeric;
   end loop;
-  if o->>'kind' in ('plan', 'pt') and main <> 1 then return false; end if;
+  if o->>'kind' = 'plan' and main <> 1 then return false; end if;
   if coalesce(o->>'tot', '') !~ num or round((o->>'tot')::numeric) <> round(tot) or tot <= 0 then return false; end if;
   if o ? 'sub' and (coalesce(o->>'sub', '') !~ num or round((o->>'sub')::numeric) <> round(tot)) then return false; end if;
   return x2_img_ok(o->'proof', 900000);
@@ -161,10 +170,12 @@ end $$;
 create or replace function public.x2_member_row_ok(c text, d jsonb) returns boolean language plpgsql stable security definer set search_path = public as $$
 begin
   if c = 'reqs' then
-    if coalesce(d->>'k', '') not in ('freeze', 'renew', 'pt', 'info', 'cancel', 'pay', 'guest', 'transfer', 'issue', 'feedback', 'program', 'profile', 'delete') then return false; end if;
+    if coalesce(d->>'k', '') not in ('pay', 'pt', 'program', 'issue', 'info') then return false; end if;
+    if (d - 'id' - 'm' - 'k' - 'd' - 'at' - 'st' - 'src' - 'o' - 'cat' - 'coach') <> '{}'::jsonb then return false; end if;
+    if length(coalesce(d->>'cat', '')) > 20 or length(coalesce(d->>'coach', '')) > 40 then return false; end if;
     if length(coalesce(d->>'d', '')) > 500 or length(coalesce(d->>'why', '')) > 300 then return false; end if;
     if d ? 'o' and d->'o' is not null and jsonb_typeof(d->'o') <> 'null' then
-      return d->>'k' = 'pay' and x2_order_ok(d->'o') and octet_length(d::text) <= 1000000;
+      return d->>'k' = 'pay' and x2_order_ok(d->'o', d->>'m') and octet_length(d::text) <= 1000000;
     end if;
     return d->>'k' <> 'pay' and octet_length(d::text) <= 20000;
   elsif c = 'members' then
@@ -187,7 +198,7 @@ grant select on public.x2_rows to authenticated;
 drop policy if exists x2_rows_staff on public.x2_rows;
 create policy x2_rows_staff on public.x2_rows for select to authenticated using ((select x2_private.is_staff()));
 drop policy if exists x2_rows_member on public.x2_rows;
-create policy x2_rows_member on public.x2_rows for select to authenticated using (m is not null and coll <> 'members' and m = (select x2_private.mid()));
+create policy x2_rows_member on public.x2_rows for select to authenticated using (m is not null and coll not in ('members', 'pays') and m = (select x2_private.mid()));
 drop policy if exists x2_rows_coach on public.x2_rows;
 create policy x2_rows_coach on public.x2_rows for select to authenticated using (coll in ('pt', 'subs', 'sched') and data->>'coach' = (select x2_private.cid()));
 
@@ -265,6 +276,20 @@ begin
   return 'ok';
 end $$;
 
+-- the owner sees which accounts open the gym's data, and closes one (a lost tablet, someone who left)
+create or replace function public.x2_staff_list() returns jsonb language plpgsql stable security definer set search_path = public, auth as $$
+begin
+  if x2_kind() <> 'admin' then raise exception 'owner only' using errcode = '42501'; end if;
+  return coalesce((select jsonb_agg(jsonb_build_object('uid', s.uid, 'kind', s.kind, 'email', u.email, 'at', (extract(epoch from s.at) * 1000)::bigint, 'me', s.uid = auth.uid()) order by s.at)
+    from x2_staff s left join auth.users u on u.id = s.uid), '[]'::jsonb);
+end $$;
+create or replace function public.x2_staff_off(p_uid uuid) returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  if x2_kind() <> 'admin' then raise exception 'owner only' using errcode = '42501'; end if;
+  delete from x2_staff where uid = p_uid and uid <> auth.uid() and kind = 'staff';
+  return found;
+end $$;
+
 -- ---------- reading ----------
 -- staff: every row. a member: the gym's public rows (other people's details removed) + their own rows.
 create or replace function public.x2_pull(p_since bigint default 0, p_lim int default 1000, p_keys jsonb default null) returns jsonb language plpgsql stable security definer set search_path = public as $$
@@ -284,10 +309,11 @@ begin
     select r.* from x2_rows r
     where (p_keys is null and r.rev > coalesce(p_since, 0)) or (p_keys is not null and (r.coll, r.id) in (select c, i from keys))
   ), vis as (
-    select b.coll, b.id, b.rev, b.del,
+    select b.coll, b.id, b.rev, b.del, case when k in ('admin', 'staff') then b.dv end as dv,
       case
         when k in ('admin', 'staff') then b.data
-        when b.coll = 'members' then (b.data - 'act') || '{"notes": [], "tags": []}'::jsonb
+        when b.coll = 'members' then (b.data - 'act' - 'nid') || jsonb_build_object('notes', '[]'::jsonb, 'tags', case when coalesce(b.data->'tags' ? 'student', false) then '["student"]'::jsonb else '[]'::jsonb end)
+        when b.coll = 'pays' then b.data - 'cs' - 'ca' - 'cu' - 'sp' - 'by' - 'bk'   -- how the gym splits the money is not theirs to see
         when b.coll = 'users' then jsonb_strip_nulls(jsonb_build_object('id', b.data->'id', 'name', b.data->'name', 'role', b.data->'role', 'g', b.data->'g', 'photo', b.data->'photo', 'sp', b.data->'sp', 'fl', b.data->'fl', 'b', b.data->'b', 'on', b.data->'on'))
         when b.coll = 'bks' and b.m is distinct from mid then jsonb_build_object('id', b.id, 'sl', b.data->'sl', 'd', b.data->'d', 'st', b.data->'st', 'at', b.data->'at', 'm', '-')
         when b.coll = 'ins' and b.m is distinct from mid then jsonb_strip_nulls(jsonb_build_object('id', b.id, 't', b.data->'t', 'o', b.data->'o', 'b', b.data->'b', 'fl', b.data->'fl', 'v', b.data->'v', 'm', '-'))
@@ -304,7 +330,7 @@ begin
     order by b.rev
     limit p_lim
   )
-  select coalesce(jsonb_agg(jsonb_build_object('c', coll, 'i', id, 'r', rev, 'x', del, 'd', data) order by rev), '[]'::jsonb), max(rev), count(*)
+  select coalesce(jsonb_agg(jsonb_build_object('c', coll, 'i', id, 'r', rev, 'x', del, 'd', data, 'v', dv) order by rev), '[]'::jsonb), max(rev), count(*)
     into res, mx, n from vis;
   return jsonb_build_object('rows', res, 'rev', case when p_keys is not null then null when n >= p_lim then mx else greatest(top, coalesce(p_since, 0)) end,
     'more', n >= p_lim, 'kind', k, 'mid', mid, 'now', x2_ms());
@@ -323,6 +349,9 @@ begin
   p_lim := least(greatest(coalesce(p_lim, 1000), 1), 2000);
   select coalesce(max(rev), 0) into top from x2_rows;
   select coalesce(array_agg(distinct m), '{}') into cl from x2_rows where coll = 'subs' and not del and data->>'k' = 'pt' and data->>'coach' = cid and m is not null;
+  -- a member whose program request reception gave to this coach is theirs too, for 45 days
+  select cl || coalesce(array_agg(distinct m), '{}') into cl from x2_rows where coll = 'reqs' and not del and data->>'k' = 'program' and data->>'to' = cid and m is not null
+    and coalesce(data->>'at2', '') ~ '^\d{1,15}$' and (data->>'at2')::bigint > x2_ms() - 45 * 86400000::bigint;
   select coalesce(array_agg(id), '{}') into sl from x2_rows where coll = 'sched' and not del and data->>'coach' = cid;
   select coalesce(array_agg(distinct m), '{}') into ro from x2_rows where coll = 'bks' and not del and data->>'sl' = any (sl) and data->>'d' >= mo and m is not null;
   priv := coalesce((x2_rules()->>'ladiesPrivacy')::boolean, false) and coalesce((select data->>'g' from x2_rows where coll = 'users' and id = cid), 'm') <> 'f';
@@ -339,11 +368,13 @@ begin
           || case when b.id = cid then jsonb_strip_nulls(jsonb_build_object('ptPct', b.data->'ptPct', 'ph', b.data->'ph', 'app', b.data->'app')) else '{}'::jsonb end)
         when b.coll = 'lockers' then jsonb_build_object('id', b.id, 'no', b.data->'no', 'z', b.data->'z', 'b', b.data->'b', 'st', case when b.data->>'st' in ('free', 'broken') then b.data->'st' else '"busy"'::jsonb end)
         when b.coll = 'members' and b.id = any (cl) then
-          (b.data - 'act' - 'qs' - case when priv and b.data->>'g' = 'f' then array['photo', 'med'] else array[]::text[] end)
+          (b.data - 'act' - 'qs' - 'nid' - 'ban' - case when priv and b.data->>'g' = 'f' then array['photo', 'med'] else array[]::text[] end)
           || jsonb_build_object('notes', coalesce((select jsonb_agg(e) from jsonb_array_elements(case when jsonb_typeof(b.data->'notes') = 'array' then b.data->'notes' else '[]'::jsonb end) e
                where exists (select 1 from x2_rows u where u.coll = 'users' and u.id = e->>'u' and u.data->>'role' = 'coach')), '[]'::jsonb))
         when b.coll = 'members' then jsonb_strip_nulls(jsonb_build_object('id', b.id, 'no', b.data->'no', 'name', b.data->'name', 'g', b.data->'g', 'b', b.data->'b',
           'photo', case when priv and b.data->>'g' = 'f' then null else b.data->'photo' end))
+        when b.coll = 'pays' then jsonb_strip_nulls(jsonb_build_object('id', b.id, 'at', b.data->'at', 'mt', b.data->'mt', 'b', b.data->'b', 'cu', b.data->'cu', 'cs', b.data->'cs', 'ca', b.data->'ca', 'a', 0, 'kind', b.data->'kind'))   -- their half only
+        when b.coll = 'reqs' then jsonb_strip_nulls(jsonb_build_object('id', b.id, 'm', b.data->'m', 'k', b.data->'k', 'd', b.data->'d', 'at', b.data->'at', 'at2', b.data->'at2', 'st', b.data->'st', 'to', b.data->'to'))
         when b.coll = 'subs' and b.data->>'coach' is distinct from cid then b.data - 'price' - 'list' - 'inv' - 'by' - 'credit'
         else b.data end as data
     from base b
@@ -352,6 +383,8 @@ begin
        or (b.coll = 'members' and (b.id = any (cl) or b.id = any (ro)))
        or (b.coll = 'subs' and (b.data->>'coach' = cid or b.m = any (cl)))
        or (b.coll = 'pt' and b.data->>'coach' = cid)
+       or (b.coll = 'pays' and b.data->>'cu' = cid)
+       or (b.coll = 'reqs' and b.data->>'k' = 'program' and b.data->>'to' = cid)
        or (b.coll in ('progs', 'meas', 'wlogs') and b.m = any (cl))
        or (b.coll = 'ins' and b.m = any (cl) and (b.data->>'t') ~ '^\d{1,15}$' and (b.data->>'t')::bigint > ins_from)
        or (b.coll = 'bks' and b.data->>'sl' = any (sl) and b.data->>'d' >= mo)
@@ -366,30 +399,9 @@ begin
     'more', n >= p_lim, 'kind', 'coach', 'cid', cid, 'now', x2_ms());
 end $$;
 
--- ---------- class bookings from the member app (the server decides the seat, the pack, the strike and the waitlist) ----------
-create or replace function public.x2_book_new(mid text, d jsonb) returns jsonb language plpgsql security definer set search_path = public as $$
-declare sl jsonb; n int; st text; pk text := d->>'pk'; sub record;
-begin
-  perform pg_advisory_xact_lock(hashtext('bk|' || (d->>'sl') || '|' || (d->>'d')));
-  select data into sl from x2_rows where coll = 'sched' and id = d->>'sl' and not del;
-  if sl is null then return null; end if;
-  if exists (select 1 from x2_rows where coll = 'cxl' and not del and data->>'sl' = d->>'sl' and data->>'d' = d->>'d') then return null; end if;
-  if x2_slot_start(d->>'d', (sl->>'tm')::int) < x2_ms() then return null; end if;
-  if exists (select 1 from x2_rows where coll = 'bks' and not del and m = mid and data->>'sl' = d->>'sl' and data->>'d' = d->>'d' and data->>'st' in ('in', 'wait')) then return null; end if;
-  select count(*) into n from x2_rows where coll = 'bks' and not del and data->>'sl' = d->>'sl' and data->>'d' = d->>'d' and data->>'st' = 'in';
-  st := case when n >= coalesce((sl->>'cap')::int, 0) then 'wait' else 'in' end;
-  d := (d - 'pk' - 'prom' - 'cxAt' - 'mk' - 'byGym') || jsonb_build_object('st', st, 'by', 'app', 'at', x2_ms());
-  if st = 'in' and pk is not null then
-    select * into sub from x2_rows where coll = 'subs' and id = pk and not del and m = mid and data->>'k' = 'cls' and data->>'st' = 'ok'
-      and data->>'s' <= d->>'d' and d->>'d' <= data->>'e' and coalesce((data->>'u')::int, 0) < coalesce((data->>'n')::int, 0);
-    if found then
-      perform x2_put('subs', pk, sub.data || jsonb_build_object('u', coalesce((sub.data->>'u')::int, 0) + 1), false, 'server');
-      d := d || jsonb_build_object('pk', pk);
-    end if;
-  end if;
-  return d;
-end $$;
-
+-- classes are a timetable only: nobody books a seat, so the old booking functions go
+drop function if exists public.x2_book_new(text, jsonb);
+drop function if exists public.x2_book_cancel(text, text);
 
 -- a strike for a late cancel or a no-show; enough strikes block booking for a while (settings rules)
 create or replace function public.x2_strike(mid text) returns void language plpgsql security definer set search_path = public as $$
@@ -405,47 +417,12 @@ begin
   perform x2_put('members', mid, mem.data || jsonb_build_object('strikes', s), false, 'server');
 end $$;
 
-create or replace function public.x2_book_cancel(mid text, cur_id text) returns jsonb language plpgsql security definer set search_path = public as $$
-declare d jsonb; was text; sl jsonb; r jsonb := x2_rules(); late boolean; sub record; mem record; s jsonb; w record;
-begin
-  select data into d from x2_rows where coll = 'bks' and id = cur_id;
-  perform pg_advisory_xact_lock(hashtext('bk|' || (d->>'sl') || '|' || (d->>'d')));
-  select data into d from x2_rows where coll = 'bks' and id = cur_id;   -- read again under the lock
-  was := d->>'st';
-  if was not in ('in', 'wait') then return null; end if;
-  select data into sl from x2_rows where coll = 'sched' and id = d->>'sl';
-  late := was = 'in' and sl is not null and x2_slot_start(d->>'d', (sl->>'tm')::int) - x2_ms() < coalesce((r->>'lateCancel')::numeric, 0) * 3600000;
-  d := d || jsonb_build_object('st', case when late then 'late' else 'cxl' end, 'cxAt', x2_ms());
-  if d ? 'pk' and not late then
-    select * into sub from x2_rows where coll = 'subs' and id = d->>'pk' and not del;
-    if found and coalesce((sub.data->>'u')::int, 0) > 0 then
-      perform x2_put('subs', sub.id, sub.data || jsonb_build_object('u', (sub.data->>'u')::int - 1), false, 'server');
-    end if;
-  end if;
-  if late then
-    select * into mem from x2_rows where coll = 'members' and id = mid and not del;
-    if found then
-      s := coalesce(mem.data->'strikes', '{"n": 0}'::jsonb);
-      s := s || jsonb_build_object('n', coalesce((s->>'n')::int, 0) + 1);
-      if (s->>'n')::int >= coalesce((r->>'strikes')::int, 3) then
-        s := s || jsonb_build_object('until', (x2_today()::date + coalesce((r->>'strikeDays')::int, 7))::text, 'n', 0);
-      end if;
-      perform x2_put('members', mid, mem.data || jsonb_build_object('strikes', s), false, 'server');
-    end if;
-  end if;
-  if was = 'in' then
-    select * into w from x2_rows where coll = 'bks' and not del and data->>'sl' = d->>'sl' and data->>'d' = d->>'d' and data->>'st' = 'wait' and id <> cur_id
-      order by (data->>'at')::bigint nulls last limit 1;
-    if found then perform x2_put('bks', w.id, w.data || jsonb_build_object('st', 'in', 'prom', x2_ms()), false, 'server'); end if;
-  end if;
-  return d;
-end $$;
-
 -- ---------- writing ----------
--- rows: [{c, i, d, x}] (x = deleted).
+-- rows: [{c, i, d, x, s}] (x = deleted, s = the last change this device had seen).
+-- a plan, an invoice or a request that another device changed after that is answered as 'stale': the device reads it, merges, and sends again.
 -- staff: may write anything, except that audit lines never change and money / check-in / member records are never deleted.
--- a member: may add requests, workout logs, weights, problem reports, PT sessions and audit lines about themself,
--- book and cancel classes, withdraw an open request, cancel a PT session, and change their photo, goal and health notes.
+-- a member: may add requests (a renewal payment, private training, a program, a problem), workout logs, weights and audit lines about themself,
+-- withdraw an open request, and change their photo, goal and health notes. Plans, sessions and check-ins are written at the gym only.
 create or replace function public.x2_push(p_rows jsonb, p_dv text default null) returns jsonb language plpgsql security definer set search_path = public as $$
 declare k text := x2_kind(); mid text := x2_mid(); it jsonb; c text; i text; d jsonb; x boolean; cur record; fnd boolean; has boolean; sub record;
   ok int := 0; bad jsonb := '[]'::jsonb; r bigint; mx bigint := 0; w jsonb; dv text := left(coalesce(p_dv, ''), 40);
@@ -453,6 +430,7 @@ begin
   if k not in ('admin', 'staff', 'member', 'coach') then raise exception 'not allowed' using errcode = '42501'; end if;
   if k = 'coach' then return x2_push_coach(p_rows); end if;
   if jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) > 500 then raise exception 'bad batch'; end if;
+  if k in ('admin', 'staff') then perform pg_advisory_xact_lock(42420); end if;   -- so nothing changes between looking and writing
   if k = 'member' then
     dv := 'app:' || mid;
     if not x2_hit('push:' || auth.uid(), 300, interval '1 hour') then raise exception 'too many tries' using errcode = '42501'; end if;
@@ -465,32 +443,22 @@ begin
       if c = 'audit' and fnd then ok := ok + 1; continue; end if;
       if x and c in ('audit', 'invs', 'pays', 'ins', 'members') then bad := bad || jsonb_build_object('c', c, 'i', i, 'why', 'keep'); continue; end if;
       if not x and c not in ('_', 'audit') and d->>'id' is distinct from i then bad := bad || jsonb_build_object('c', c, 'i', i, 'why', 'id'); continue; end if;
+      if has and not x and c in ('subs', 'invs', 'reqs') and coalesce(it->>'s', '') ~ '^\d{1,18}$' and cur.rev > (it->>'s')::bigint and cur.dv is distinct from dv and cur.data is distinct from d then
+        bad := bad || jsonb_build_object('c', c, 'i', i, 'why', 'stale'); continue;
+      end if;
       r := x2_put(c, i, d, x, dv); mx := greatest(mx, r); ok := ok + 1; continue;
     end if;
     -- member
     if mid is not null and not x then
       if c = 'reqs' then
-        if not fnd and d->>'m' = mid and d->>'st' = 'new' and coalesce(d->>'src', 'app') = 'app' and x2_member_row_ok('reqs', d) then w := d || jsonb_build_object('at', x2_ms());
+        if not fnd and d->>'m' = mid and d->>'st' = 'new' and coalesce(d->>'src', 'app') = 'app' and x2_member_row_ok('reqs', d)
+          and (select count(*) from x2_rows q where q.coll = 'reqs' and q.m = mid and not q.del and q.data->>'st' = 'new') < 8 then w := d || jsonb_build_object('at', x2_ms());
         elsif has and cur.m = mid and cur.data->>'st' = 'new' and d->>'st' = 'no' then
           w := cur.data || jsonb_build_object('st', 'no', 'why', left(coalesce(d->>'why', ''), 200), 'by', 'app', 'at2', x2_ms());
         elsif has and cur.m = mid then ok := ok + 1; continue;
         end if;
       elsif c in ('wlogs', 'meas') then
         if d->>'m' = mid and (not fnd or (has and cur.m = mid)) and x2_member_row_ok(c, d) then w := d; end if;
-      elsif c = 'maint' then
-        if not fnd and d->>'m' = mid and x2_member_row_ok(c, d) then w := d; end if;
-      elsif c = 'bks' then
-        if not fnd and d->>'m' = mid and d->>'sl' is not null and coalesce(d->>'d', '') ~ '^\d{4}-\d{2}-\d{2}$' then w := x2_book_new(mid, d);
-        elsif has and cur.m = mid and d->>'st' in ('cxl', 'late') and cur.data->>'st' in ('in', 'wait') then w := x2_book_cancel(mid, i);
-        elsif has and cur.m = mid then ok := ok + 1; continue;   -- nothing else the member may change
-        end if;
-      elsif c = 'pt' then
-        if not fnd and d->>'m' = mid and d->>'st' = 'plan' and coalesce(d->>'at', '') ~ '^\d{1,15}$' and (d->>'at')::bigint > x2_ms() and x2_member_row_ok(c, d) then
-          select * into sub from x2_rows where coll = 'subs' and id = d->>'sub' and not del and m = mid and data->>'st' = 'ok';
-          if found then w := d || jsonb_build_object('coach', sub.data->'coach', 'by', 'app'); end if;
-        elsif has and cur.m = mid and d->>'st' = 'cxl' and cur.data->>'st' = 'plan' then w := cur.data || jsonb_build_object('st', 'cxl', 'cxAt', x2_ms());
-        elsif has and cur.m = mid then ok := ok + 1; continue;
-        end if;
       elsif c = 'members' then
         if has and i = mid then   -- only what they changed of photo, goal, health notes and emergency contact
           select coalesce(jsonb_object_agg(key, value), '{}'::jsonb) into w from jsonb_each(d) where key in ('photo', 'goal', 'med', 'em') and value is distinct from cur.data->key;
@@ -505,7 +473,7 @@ begin
     if w is null or (c not in ('members', 'audit') and w->>'id' is distinct from i) then bad := bad || jsonb_build_object('c', c, 'i', i, 'why', 'member'); continue; end if;
     r := x2_put(c, i, w, false, dv); mx := greatest(mx, r); ok := ok + 1;
   end loop;
-  if jsonb_array_length(bad) > 0 then
+  if exists (select 1 from jsonb_array_elements(bad) e where e->>'why' not in ('stale', 'count')) then
     perform x2_note('push.refused', dv, jsonb_build_object('kind', k, 'mid', mid, 'n', jsonb_array_length(bad), 'rows', (select jsonb_agg(e) from (select e from jsonb_array_elements(bad) e limit 5) z)));
   end if;
   return jsonb_build_object('ok', ok, 'bad', bad, 'rev', mx);
@@ -517,13 +485,15 @@ end $$;
 -- and clock in / out. Nothing is ever deleted from the app.
 create or replace function public.x2_push_coach(p_rows jsonb) returns jsonb language plpgsql security definer set search_path = public as $$
 declare cid text := x2_cid(); it jsonb; c text; i text; d jsonb; x boolean; cur record; fnd boolean; has boolean; sub record;
-  ok int := 0; bad jsonb := '[]'::jsonb; r bigint; mx bigint := 0; w jsonb; adds jsonb; cl text[]; sl text[]; dv text;
+  ok int := 0; bad jsonb := '[]'::jsonb; r bigint; mx bigint := 0; w jsonb; adds jsonb; cl text[]; sl text[]; dv text; n int;
 begin
   if cid is null then raise exception 'not allowed' using errcode = '42501'; end if;
   if jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) > 500 then raise exception 'bad batch'; end if;
   dv := 'coach:' || cid;
   if not x2_hit('push:' || auth.uid(), 600, interval '1 hour') then raise exception 'too many tries' using errcode = '42501'; end if;
   select coalesce(array_agg(distinct m), '{}') into cl from x2_rows where coll = 'subs' and not del and data->>'k' = 'pt' and data->>'coach' = cid and m is not null;
+  select cl || coalesce(array_agg(distinct m), '{}') into cl from x2_rows where coll = 'reqs' and not del and data->>'k' = 'program' and data->>'to' = cid and m is not null
+    and coalesce(data->>'at2', '') ~ '^\d{1,15}$' and (data->>'at2')::bigint > x2_ms() - 45 * 86400000::bigint;
   select coalesce(array_agg(id), '{}') into sl from x2_rows where coll = 'sched' and not del and data->>'coach' = cid;
   for it in select value from jsonb_array_elements(p_rows) loop
     c := it->>'c'; i := it->>'i'; d := coalesce(it->'d', '{}'::jsonb); x := coalesce((it->>'x')::boolean, false); w := null;
@@ -537,13 +507,27 @@ begin
           select * into sub from x2_rows where coll = 'subs' and id = d->>'sub' and not del and data->>'k' = 'pt' and data->>'coach' = cid;
           if found then w := d || jsonb_build_object('m', sub.data->'m', 'coach', cid, 'by', cid); end if;
         elsif has and cur.data->>'coach' = cid and coalesce(d->>'st', cur.data->>'st') in ('plan', 'done', 'no', 'cxl') then
-          select cur.data || coalesce(jsonb_object_agg(key, value), '{}'::jsonb) into w from jsonb_each(d) where key in ('st', 'done', 'at', 'cxAt');
-          w := w || jsonb_build_object('by', cid);
+          -- a closed session may be opened again the same day only; after that the manager corrects it
+          if cur.data->>'st' in ('done', 'no') and coalesce(d->>'st', '') is distinct from cur.data->>'st'
+             and coalesce((cur.data->>'done')::numeric, (cur.data->>'at')::numeric) < x2_slot_start(x2_today(), 0) then w := null;
+          else
+            select (cur.data - 'done') || coalesce(jsonb_object_agg(key, value), '{}'::jsonb) into w from jsonb_each(d) where key in ('st', 'done', 'at', 'cxAt');
+            w := w || jsonb_build_object('by', cid);
+          end if;
         end if;
-      elsif c = 'subs' then   -- only the sessions used on their own PT packs, and only upwards
-        if has and cur.data->>'coach' = cid and cur.data->>'k' = 'pt' and coalesce(d->>'u', '') ~ '^\d{1,4}$'
-           and (d->>'u')::int >= coalesce((cur.data->>'u')::int, 0) and (d->>'u')::int <= greatest(coalesce((cur.data->>'n')::int, 0), coalesce((cur.data->>'u')::int, 0)) then
-          w := cur.data || jsonb_build_object('u', (d->>'u')::int);
+        -- the pack's count follows the session here, so two phones can never count it twice or skip it
+        if w is not null then
+          n := (case when w->>'st' in ('done', 'no') then 1 else 0 end) - (case when has and cur.data->>'st' in ('done', 'no') then 1 else 0 end);
+          if n <> 0 then
+            select * into sub from x2_rows where coll = 'subs' and id = w->>'sub' and not del and data->>'coach' = cid for update;
+            if not found or (n > 0 and coalesce((sub.data->>'u')::int, 0) >= coalesce((sub.data->>'n')::int, 0)) then w := null;
+            else perform x2_put('subs', sub.id, sub.data || jsonb_build_object('u', greatest(0, coalesce((sub.data->>'u')::int, 0) + n)), false, 'server'); end if;
+          end if;
+        end if;
+      elsif c = 'subs' then   -- counted above from the sessions themselves
+        if has and cur.data->>'coach' = cid then
+          if d->>'u' is distinct from cur.data->>'u' then bad := bad || jsonb_build_object('c', c, 'i', i, 'why', 'count'); else ok := ok + 1; end if;   -- 'count': the phone just reads the real number again
+          continue;
         end if;
       elsif c = 'bks' then
         if has and cur.data->>'sl' = any (sl) and d->>'st' in ('came', 'no') and cur.data->>'st' in ('in', 'came', 'no') then
@@ -601,84 +585,19 @@ end $$;
 -- reception gives the member a one-time 6-digit code; the staff app stores its hash on the member as act.h.
 -- A wrong code or password must count against the limits, so those answers come back as a normal result
 -- (null, or {err}) instead of an error: an error would undo the count along with everything else.
-create or replace function public.x2_member_claim(p_phone text, p_code text, p_pass text) returns text language plpgsql security definer set search_path = public, extensions as $$
-declare ph text := x2_norm_phone(p_phone); rw record;
-begin
-  if auth.uid() is null then raise exception 'sign in first' using errcode = '42501'; end if;
-  if x2_kind() in ('admin', 'staff') then raise exception 'staff account' using errcode = '42501'; end if;
-  if length(coalesce(p_pass, '')) < 6 then raise exception 'password too short'; end if;
-  if not x2_pass_ok(p_pass, ph) then raise exception 'weak password'; end if;
-  if not x2_hit('claim:' || auth.uid(), 8, interval '1 hour') or not x2_hit('claimph:' || ph, 8, interval '1 hour') then raise exception 'too many tries' using errcode = '42501'; end if;
-  select * into rw from x2_rows where coll = 'members' and not del and data->>'ph' = ph
-    and data->'act'->>'h' = encode(sha256(convert_to(id || '|' || regexp_replace(coalesce(p_code, ''), '\D', '', 'g'), 'UTF8')), 'hex')
-    and (data->'act'->>'exp') ~ '^\d{1,15}$' and (data->'act'->>'exp')::bigint > x2_ms()
-  limit 1;
-  if not found then perform x2_note('code.fail', ph, '{}'::jsonb); return null; end if;
-  insert into x2_pw (mid, h, at) values (rw.id, crypt(p_pass, gen_salt('bf', 10)), now()) on conflict (mid) do update set h = excluded.h, at = now();
-  delete from x2_links where uid = auth.uid();
-  insert into x2_links (uid, mid) values (auth.uid(), rw.id);
-  perform x2_put('members', rw.id, (rw.data - 'act') || jsonb_build_object('app', x2_ms()), false, 'server');
-  return rw.id;
-end $$;
-
-create or replace function public.x2_member_login(p_phone text, p_pass text) returns text language plpgsql security definer set search_path = public, extensions as $$
-declare ph text := x2_norm_phone(p_phone); rw record; pw text;
-begin
-  if auth.uid() is null then raise exception 'sign in first' using errcode = '42501'; end if;
-  if x2_kind() in ('admin', 'staff') then raise exception 'staff account' using errcode = '42501'; end if;
-  if not x2_hit('login:' || ph, 6, interval '15 minutes') or not x2_hit('loginday:' || ph, 30, interval '1 day') or not x2_hit('loginu:' || auth.uid(), 30, interval '1 hour') then
-    raise exception 'too many tries' using errcode = '42501';
-  end if;
-  for rw in select id from x2_rows where coll = 'members' and not del and data->>'ph' = ph and coalesce((data->>'arch')::boolean, false) = false loop
-    select h into pw from x2_pw where mid = rw.id;
-    if pw is not null and pw = crypt(coalesce(p_pass, ''), pw) then
-      if split_part(pw, '$', 3) <> '10' then update x2_pw set h = crypt(p_pass, gen_salt('bf', 10)), at = now() where mid = rw.id; end if;
-      delete from x2_links where uid = auth.uid();
-      insert into x2_links (uid, mid) values (auth.uid(), rw.id);
-      return rw.id;
-    end if;
-  end loop;
-  perform x2_note('login.fail', ph, '{}'::jsonb);
-  return null;
-end $$;
-
+drop function if exists public.x2_member_claim(text, text, text);
+drop function if exists public.x2_member_login(text, text);
 create or replace function public.x2_member_logout() returns void language sql security definer set search_path = public as $$
   delete from x2_links where uid = auth.uid()
 $$;
 
--- someone new joins from the app: makes their member record (no plan yet, they pay at reception or by receipt) and links it
-create or replace function public.x2_member_join(p jsonb, p_pass text) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
-declare ph text := x2_norm_phone(p->>'ph'); nm text := btrim(regexp_replace(regexp_replace(coalesce(p->>'name', ''), '[<>"`\x01-\x1f]', '', 'g'), '\s+', ' ', 'g')); g text := p->>'g';
-  nno bigint; v_id text; d jsonb;
-begin
-  if auth.uid() is null then raise exception 'sign in first' using errcode = '42501'; end if;
-  if x2_kind() <> 'none' then raise exception 'already linked' using errcode = '42501'; end if;
-  if ph !~ '^01[0125]\d{8}$' then raise exception 'bad phone'; end if;
-  if length(nm) < 3 or length(nm) > 60 or position(' ' in nm) = 0 then raise exception 'bad name'; end if;
-  if g not in ('m', 'f') then raise exception 'bad floor'; end if;
-  if length(coalesce(p_pass, '')) < 6 then raise exception 'password too short'; end if;
-  if not x2_pass_ok(p_pass, ph) then raise exception 'weak password'; end if;
-  if not x2_hit('join:' || auth.uid(), 3, interval '1 day') or not x2_hit('join', 60, interval '1 hour') then
-    perform x2_note('limit', ph, jsonb_build_object('what', 'join'));
-    return jsonb_build_object('err', 'too many tries');
-  end if;
-  -- answered as a result, so asking about many numbers still counts against the limits above
-  if exists (select 1 from x2_rows where coll = 'members' and not del and data->>'ph' = ph) then return jsonb_build_object('err', 'phone exists'); end if;
-  nno := x2_next('mem', 1);
-  v_id := 'm' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 10);
-  d := jsonb_build_object('id', v_id, 'no', nno, 'name', nm, 'ph', ph, 'g', g, 'dob', '', 'src', 'app', 'em', null, 'goal', left(coalesce(p->>'goal', ''), 40),
-    'photo', null, 'tags', '[]'::jsonb, 'notes', '[]'::jsonb, 'b', 'b1', 'joined', x2_ms(), 'card', 1, 'qs', replace(gen_random_uuid()::text, '-', ''), 'app', x2_ms());
-  perform x2_put('members', v_id, d, false, 'server');
-  insert into x2_pw (mid, h) values (v_id, crypt(p_pass, gen_salt('bf', 10))) on conflict (mid) do update set h = excluded.h;
-  insert into x2_links (uid, mid) values (auth.uid(), v_id);
-  return jsonb_build_object('id', v_id, 'no', nno);
-end $$;
-
+-- nobody makes a new membership from the app: the first plan is always sold at reception, and reception gives the app code
+drop function if exists public.x2_member_join(jsonb, text);
 
 -- ---------- one app for members and coaches: sign in with mobile + password, or activate with reception's code ----------
 -- reception gives a coach a one-time code from the Team page; the staff app stores its hash on the coach as act.h.
 -- A coach's password is kept under 'c:' + their user id, so it never mixes with a member's.
--- Wrong answers and the limits come back as {err}, so every try is counted and noted (see x2_member_claim).
+-- Wrong answers and the limits come back as {err}, so every try is counted and noted (an error would undo the count).
 create or replace function public.x2_app_claim(p_phone text, p_code text, p_pass text) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare ph text := x2_norm_phone(p_phone); cd text := regexp_replace(coalesce(p_code, ''), '\D', '', 'g'); rw record;
 begin
@@ -695,8 +614,12 @@ begin
     and (data->'act'->>'exp') ~ '^\d{1,15}$' and (data->'act'->>'exp')::bigint > x2_ms()
   limit 1;
   if found then
+    -- a family may share one mobile number: the password is what tells them apart
+    if exists (select 1 from x2_rows o join x2_pw w on w.mid = o.id where o.coll = 'members' and not o.del and o.id <> rw.id and o.data->>'ph' = ph and w.h = crypt(p_pass, w.h)) then
+      return jsonb_build_object('err', 'password used by family');
+    end if;
     insert into x2_pw (mid, h, at) values (rw.id, crypt(p_pass, gen_salt('bf', 10)), now()) on conflict (mid) do update set h = excluded.h, at = now();
-    delete from x2_links where uid = auth.uid();
+    delete from x2_links where uid = auth.uid() or (mid = rw.id and k = 'm');   -- a new code signs every other phone out
     insert into x2_links (uid, mid, k) values (auth.uid(), rw.id, 'm');
     perform x2_put('members', rw.id, (rw.data - 'act') || jsonb_build_object('app', x2_ms()), false, 'server');
     return jsonb_build_object('kind', 'member', 'id', rw.id);
@@ -708,7 +631,7 @@ begin
   limit 1;
   if found then
     insert into x2_pw (mid, h, at) values ('c:' || rw.id, crypt(p_pass, gen_salt('bf', 10)), now()) on conflict (mid) do update set h = excluded.h, at = now();
-    delete from x2_links where uid = auth.uid();
+    delete from x2_links where uid = auth.uid() or (mid = rw.id and k = 'c');
     insert into x2_links (uid, mid, k) values (auth.uid(), rw.id, 'c');
     perform x2_put('users', rw.id, (rw.data - 'act') || jsonb_build_object('app', x2_ms()), false, 'server');
     return jsonb_build_object('kind', 'coach', 'id', rw.id);
@@ -794,9 +717,9 @@ do $$ declare f record; begin
     execute format('revoke all on function %s from public, anon, authenticated', f.sig);
   end loop;
 end $$;
-grant execute on function public.x2_whoami(), public.x2_bootstrap(text), public.x2_staff_add(text, text), public.x2_pull(bigint, int, jsonb),
-  public.x2_push(jsonb, text), public.x2_take(text, int), public.x2_member_claim(text, text, text), public.x2_member_login(text, text),
-  public.x2_member_logout(), public.x2_member_join(jsonb, text), public.x2_app_claim(text, text, text), public.x2_app_login(text, text),
+grant execute on function public.x2_whoami(), public.x2_bootstrap(text), public.x2_staff_add(text, text), public.x2_staff_list(), public.x2_staff_off(uuid), public.x2_pull(bigint, int, jsonb),
+  public.x2_push(jsonb, text), public.x2_take(text, int),
+  public.x2_member_logout(), public.x2_app_claim(text, text, text), public.x2_app_login(text, text),
   public.x2_watch(int, int) to authenticated;
 grant execute on function public.x2_web_lead(jsonb) to anon, authenticated;
 -- (the select policies use the x2_private copies of x2_is_staff / x2_mid / x2_cid, so those stay closed here)

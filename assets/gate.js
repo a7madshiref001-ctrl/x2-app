@@ -35,7 +35,7 @@ const pairing = () => {
 };
 
 const tickHtml = () => {
-  const L = S().ins.filter(x => x.b === pair.b && x.by === 'gate' && x.m).slice(-8).reverse();
+  const L = S().ins.filter(x => x.b === pair.b && x.by === 'gate' && x.m && (!pair.fl || pair.fl === 'all' || R.floorOf(R.mem(x.m) || {}) === pair.fl)).slice(-8).reverse();
   return L.map(x => { const m = R.mem(x.m); return h`<div class="li">${N.av(m, 's')}<div><div class="t1">${m.name.split(' ')[0]}</div><div class="t2">${N.ft(x.t)}</div></div></div>`; });
 };
 const clock = () => { const el = N.$('#clk'); if (el) el.textContent = N.ft(N.now()); const p = N.$('#per'); if (p) p.textContent = (pair.fl && pair.fl !== 'all' ? R.floor(pair.fl).ar + ' · ' + R.floor(pair.fl).loc : 'الدورين') + ' · ' + (R.isOpen(pair.b) ? 'فاتح' : 'مقفول'); };
@@ -44,15 +44,15 @@ const main = () => {
   const br = R.branch(pair.b);
   N.set(root, h`<div class="gate"><div class="gate-top"><img class="mk" src="assets/img/x2-logo.webp" alt="${S().gym.name}"><div class="grow"><div style="font:800 24px CG">Gate</div><div class="mut">${br.name} · <span id="per"></span></div></div><div style="font:800 34px CG" id="clk"></div></div>
     <div class="gate-main"><div class="col" style="gap:18px"><div class="gate-big">Scan to enter</div><div style="font:700 clamp(20px,2.4vw,30px)/1.4 ES">امسح الكود من أبلكيشن الجيم أو الكارت</div><div class="mut">الكود بيتغيّر كل 30 ثانية. الصورة والسكرين شوت مش بيدخلوا.</div>
-      <div class="row w"><button class="btn pri lg" data-cam>${ic('camera')} شغّل الكاميرا</button><button class="btn lg" data-demo>${ic('play')} جرّب بأعضاء تجريبيين</button></div>
-      <input id="gin" class="inp" autocomplete="off" placeholder="أو اكتب رقم العضوية" style="max-width:320px" aria-label="رقم العضوية"></div>
+      <div class="row w"><button class="btn pri lg" data-cam>${ic('camera')} شغّل الكاميرا</button>${N.isDemo() ? h`<button class="btn lg" data-demo>${ic('play')} جرّب بأعضاء تجريبيين</button>` : ''}</div>
+      <input id="gin" class="inp" autocomplete="off" placeholder="أو امسح الكارت بالسكانر" style="max-width:320px" aria-label="السكانر"></div>
       <div class="gate-cam" id="cam"><img src="assets/img/ph/scan.webp" alt=""><div class="gate-frame"></div></div></div>
     <div class="gate-tick" id="tick">${tickHtml()}</div>
-    <div class="row small mut" style="padding:0 28px 18px"><span class="demo-tag">DEMO</span><span>X2 Gate · اتفعّلت بواسطة ${R.uname(pair.by)}</span><span class="sp"></span><button class="btn ghost sm" data-unpair>${ic('lock', 's')} إيقاف الشاشة</button></div></div>`);
+    <div class="row small mut" style="padding:0 28px 18px">${N.isDemo() ? h`<span class="demo-tag">DEMO</span>` : ''}<span>X2 Gate · اتفعّلت بواسطة ${R.uname(pair.by)}</span><span class="sp"></span><button class="btn ghost sm" data-unpair>${ic('lock', 's')} إيقاف الشاشة</button></div></div>`);
   clock(); clearInterval(main.t); main.t = setInterval(clock, 15000);
   const gin = N.$('#gin');
   const keep = () => { if (!N.overlayOpen() && document.activeElement !== gin) gin.focus(); };
-  gin.focus(); setInterval(keep, 2500);
+  gin.focus(); clearInterval(main.k); main.k = setInterval(keep, 2500);
   gin.onkeydown = e => { if (e.key === 'Enter') { const v = gin.value.trim(); gin.value = ''; if (v) handle(v); } };
   root.onclick = async e => {
     if (e.target.closest('[data-cam]')) return startCam();
@@ -79,25 +79,32 @@ const show = (tone, m, title, sub) => {
 
 /* someone still standing in front of the camera is one visit, not many. Each is ignored until they have been out of sight for a while. */
 const seenAt = new Map(), again = (k, ms) => { const at = seenAt.get(k), now = Date.now(); if (at && now - at.t < at.ms) { at.t = now; return true; } if (ms) seenAt.set(k, { t: now, ms }); if (seenAt.size > 300) seenAt.delete(seenAt.keys().next().value); return false; };
-const handle = async (code, byCam) => {
+const handle = async code => {
   if (busy) return; if (code === last.code && Date.now() - last.at < 1500) return;
   last = { code, at: Date.now() };
   if (again('c' + code)) return;
   busy = true;
   /* the camera takes only the gym's own signed codes: a plain number drawn as a QR is not a card */
-  const r = byCam && !/^HD1\./.test(code) ? { err: 'الكود ده مش بتاع الجيم' } : await R.readCode(code);
+  /* and nobody can type someone else's number at an unattended door */
+  const r = !/^HD1\./.test(code) ? { err: 'امسح الكود من الأبلكيشن أو الكارت. لو مش معاك، كلّم الاستقبال' } : await R.readCode(code);
   if (r.err) { again('c' + code, 20000); N.tx(s => N.audit.add(s, 'scan.reject', 'member', r.m ? r.m.id : null, 'البوابة: ' + r.err + (r.m ? ' · ' + r.m.name : ''), { code: String(code).slice(0, 24) })); return show('deny', null, 'الكود مرفوض', r.err); }
   if (again('m' + r.m.id)) { busy = false; return; }
-  if (r.kind === 'no' && !pair.typed) { /* typed member number is allowed but logged */ }
+  /* reception already let them in today and they are on their way up: the floor door opens once, without using another session */
+  const li = R.lastIn(r.m);
+  if (li && !li.v && !li.o && li.by !== 'gate' && !li.g && N.today(li.t) === N.today() && N.now() - li.t < 30 * N.MIN && (!pair.fl || pair.fl === 'all' || R.floorOf(r.m) === pair.fl)) {
+    again('m' + r.m.id, 60000);
+    N.tx(s => { const x = s.ins.find(y => y.id === li.id); if (x) x.g = N.now(); N.audit.add(s, 'gate.pass', 'member', r.m.id, r.m.name + ' · متسجل من الاستقبال'); });
+    return show('ok', r.m, 'اتفضل يا ' + r.m.name.split(' ')[0], '');
+  }
   const ev = R.evaluate(r.m, { b: pair.b, fl: pair.fl });
   const pb = ev.reasons.find(x => x.k === 'passback');
   const deny = ev.reasons.find(x => x.lv === 'deny') || pb;
   again('m' + r.m.id, deny ? 8000 : 60000);
-  if (deny) { N.tx(s => N.audit.add(s, 'gate.deny', 'member', r.m.id, r.m.name + ' · ' + deny.t)); return show('deny', r.m, 'مش هينفع تدخل', deny.t + '. كلّم الاستقبال'); }
+  if (deny) { N.tx(s => N.audit.add(s, 'gate.deny', 'member', r.m.id, r.m.name + ' · ' + deny.t)); return show('deny', r.m, 'كلّم الاستقبال', DESK ? deny.t : ['expired', 'none', 'floor', 'used', 'future', 'frozen', 'window', 'closed'].includes(deny.k) ? deny.t : ''); }   // debts and bans are not for the people standing behind them
   R.checkin(r.m, { ev, b: pair.b, by: 'gate', src: r.kind });
   const sub = ev.sub && R.ix().sub.get(ev.sub.id); const L = sub && R.left(sub);
   const warn = ev.reasons.find(x => x.lv === 'warn');
-  show(warn ? 'warn' : 'ok', r.m, 'اتفضل يا ' + r.m.name.split(' ')[0], [warn && !['exp', 'lowsess'].includes(warn.k) ? warn.t : '', L ? (L.sess != null ? 'فاضل ' + N.sess(Math.max(0, L.sess)) : 'فاضل ' + N.days(Math.max(0, L.days))) : ''].filter(Boolean).join(' · '));
+  show(warn ? 'warn' : 'ok', r.m, 'اتفضل يا ' + r.m.name.split(' ')[0], [warn && DESK && !['exp', 'lowsess'].includes(warn.k) ? warn.t : '', L ? (L.sess != null ? 'فاضل ' + N.sess(Math.max(0, L.sess)) : 'فاضل ' + N.days(Math.max(0, L.days))) : ''].filter(Boolean).join(' · '));
 };
 
 const CAMID = 'x2.camid' + N.NS;
@@ -131,7 +138,7 @@ const startCam = async () => {
         let code = null;
         if (det) { const r = await det.detect(src); if (r[0]) code = r[0].rawValue; }
         else if (w) { const k = Math.min(1, 800 / w); c.width = Math.round(w * k); c.height = Math.round(hh * k); cx.drawImage(src, 0, 0, c.width, c.height); const d = cx.getImageData(0, 0, c.width, c.height); const r = window.jsQR(d.data, c.width, c.height, { inversionAttempts: 'dontInvert' }); if (r && r.data) code = r.data; }
-        if (code) await handle(code, true);
+        if (code) await handle(code);
       } catch (e) { }
       if (bmp && bmp.close) bmp.close();
       me.work = false;

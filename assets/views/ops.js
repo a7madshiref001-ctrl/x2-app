@@ -101,9 +101,10 @@ const slotSheet = (inst) => {
     sh.set(h`<div class="row top" style="gap:16px"><div style="width:120px;height:120px;border-radius:18px;overflow:hidden;flex:none"><img src="assets/img/${inst.cls.img}" alt="" style="width:100%;height:100%;object-fit:cover"></div>
       <div class="grow col" style="gap:6px"><div class="row w" style="gap:6px">${N.pill('', N.fmin(inst.sl.tm) + ' · ' + inst.sl.dur + ' دقيقة')}${N.pill('', inst.sl.room)}${inst.sl.g !== 'any' ? N.pill('vio', inst.sl.g === 'f' ? 'سيدات' : 'رجالة') : ''}${inst.cx ? N.pill('bad', 'اتلغى: ' + inst.cx.why) : ''}</div><div class="row">${N.av(R.user(inst.sl.coach), 's')}<b>${R.uname(inst.sl.coach)}</b></div><div class="small mut2">بيكفي ${N.ppl(inst.sl.cap)}</div></div></div>
       <p class="small mut" style="margin:16px 0 0">الكلاس من غير حجز: العضو بييجي في الميعاد.</p>`,
-      h`${R.can('classes') && !inst.sl.off ? h`<button class="btn pri" data-edit>${ic('edit', 's')} عدّل الكلاس</button>` : ''}${R.can('classes') && !past && !inst.cx ? h`<button class="btn line-bad" data-cancel>${ic('ban', 's')} الغِ يوم ${N.fd(inst.d)} بس</button>` : ''}<span class="sp"></span><button class="btn" data-close2>تمام</button>`);
+      h`${R.can('classes') && !inst.sl.off ? h`<button class="btn pri" data-edit>${ic('edit', 's')} عدّل الكلاس</button>` : ''}${R.can('classes') && !past && !inst.cx ? h`<button class="btn line-bad" data-cancel>${ic('ban', 's')} الغِ يوم ${N.fd(inst.d)} بس</button>` : ''}${R.can('classes') && !past && inst.cx ? h`<button class="btn" data-back>${ic('renew', 's')} رجّع الكلاس</button>` : ''}<span class="sp"></span><button class="btn" data-close2>تمام</button>`);
     sh.foot.querySelector('[data-close2]').onclick = () => sh.close();
     const eb = sh.foot.querySelector('[data-edit]'); if (eb) eb.onclick = () => { sh.close(); slotEdit(R.slot(inst.sl.id)); };
+    const bk = sh.foot.querySelector('[data-back]'); if (bk) bk.onclick = () => { R.uncancelClass(inst); N.toast('الكلاس رجع في ميعاده', 'ok'); N.render(); draw(); };
     const cb = sh.foot.querySelector('[data-cancel]');
     if (cb) cb.onclick = async () => {
       const why = await N.ask({ title: 'Cancel class', text: 'الكلاس هيظهر ملغي في اليوم ده بس', label: 'السبب', options: ['الكابتن تعبان', 'مشكلة في الاستوديو', 'عدد قليل'] }); if (!why) return;
@@ -148,105 +149,244 @@ N.views.classes = {
 };
 
 /* ---------- personal training ---------- */
+/* pick a member by name, number or mobile */
+N.findMember = (title, cb) => {
+  const sh = N.sheet({ title: 'Member', ar: title, icon: 'users' });
+  sh.set(h`<div class="field"><label>Search <small>الاسم أو الموبايل أو رقم العضوية</small></label><input class="inp" data-q autofocus autocomplete="off"></div><div class="card" data-res style="margin-top:12px"></div>`, '');
+  const q = sh.body.querySelector('[data-q]'), res = sh.body.querySelector('[data-res]');
+  q.oninput = () => N.set(res, R.search(q.value, 6).map(m => h`<div class="li click" data-id="${m.id}">${N.av(m, 's')}<div class="grow"><div class="t1">${m.name}</div><div class="t2">#${m.no} · ${N.phone(m)}</div></div>${N.stp(R.status(m))}</div>`));
+  res.onclick = e => { const x = e.target.closest('[data-id]'); if (x) { sh.close(); cb(R.mem(x.dataset.id)); } };
+};
+const ptPlan = () => S().plans.find(p => p.k === 'pt' && p.on);
+const ptClick = e => {
+  const d = e.target.closest('[data-done], [data-nos]');
+  if (d) {
+    const id = d.dataset.done || d.dataset.nos, ok = !!d.dataset.done, why = R.ptWhy({ id });
+    if (why) { N.toast(why, 'bad'); return true; }
+    R.ptDone({ id }, ok); N.toast(ok ? 'الحصة اتسجلت' : 'اتسجل إنه ماجاش، والحصة اتحسبت', ok ? 'ok' : 'warn', { l: 'تراجع', fn: () => { R.ptUndo(id); N.render(); } }); N.render(); return true;
+  }
+  const u = e.target.closest('[data-ptundo]'); if (u) { N.toast(R.ptUndo(u.dataset.ptundo) ? 'رجعت زي ما كانت' : 'التصحيح بعد يومها للمدير بس', 'info'); N.render(); return true; }
+  return false;
+};
 N.views.pt = {
   title: 'Personal training', perm: null,
   render(el) {
     const b = N.branchId, dk = N.today();
     const coaches = S().users.filter(u => u.role === 'coach' && u.on && u.b === b);
     const packs = S().subs.filter(x => x.k === 'pt' && x.st === 'ok' && x.e >= dk && (R.mem(x.m) || {}).b === b);
-    const moStart = N.parse(dk.slice(0, 8) + '01');
-    const today = S().pt.filter(x => N.today(x.at) === dk && packs.some(p => p.id === x.sub)).sort(N.by('at'));
+    const moStart = N.parse(dk.slice(0, 8) + '01'), all = S().pt.filter(x => R.mem(x.m));
+    const today = all.filter(x => N.today(x.at) === dk && x.st !== 'cxl').sort(N.by('at'));
+    /* sessions from earlier days nobody closed: they wait here, they are not lost */
+    const late = all.filter(x => x.st === 'plan' && N.today(x.at) < dk).sort(N.by('at'));
+    const share = c => N.sum(S().pays.filter(p => p.cu === c.id && p.at >= moStart), p => p.cs || 0);
     N.set(el, h`${N.ph('Personal training', 'البرايفت والكباتن', R.can('sell') ? h`<button class="btn pri" data-sellpt>${ic('plus', 's')} باقة برايفت</button>` : '')}
-      <div class="grid g4">${coaches.map((c, i) => { const mine = packs.filter(p => p.coach === c.id); const done = S().pt.filter(x => x.coach === c.id && x.st === 'done' && x.at >= moStart); const val = N.sum(done, x => { const pk = R.ix().sub.get(x.sub); return pk ? pk.price / pk.n : 0; }) * c.ptPct / 100; return h`<div class="card pad rise" style="--i:${i}"><div class="row">${N.av(c, 'm')}<div class="grow" style="min-width:0"><b>${R.uname(c.id)}</b><div class="tiny mut ell">${c.sp}</div></div></div><div class="row" style="margin-top:14px;justify-content:space-between"><div><div class="num xb" style="font-size:22px">${mine.length}</div><div class="tiny mut">عميل</div></div><div><div class="num xb" style="font-size:22px">${done.length}</div><div class="tiny mut">حصة الشهر</div></div>${R.can('finance') ? h`<div><div class="num xb" style="font-size:22px">${N.fmt(val)}</div><div class="tiny mut">عمولة ${c.ptPct}%</div></div>` : ''}</div></div>`; })}</div>
+      <div class="grid g4">${coaches.map((c, i) => { const mine = packs.filter(p => p.coach === c.id); const done = all.filter(x => x.coach === c.id && x.st === 'done' && x.at >= moStart); return h`<div class="card pad rise" style="--i:${i}"><div class="row">${N.av(c, 'm')}<div class="grow" style="min-width:0"><b>${R.uname(c.id)}</b><div class="tiny mut ell">${c.sp}</div></div></div><div class="row" style="margin-top:14px;justify-content:space-between"><div><div class="num xb" style="font-size:22px">${mine.length}</div><div class="tiny mut">عميل</div></div><div><div class="num xb" style="font-size:22px">${done.length}</div><div class="tiny mut">حصة الشهر</div></div>${R.can('finance') ? h`<div><div class="num xb" style="font-size:22px">${N.fmt(share(c))}</div><div class="tiny mut">نصيبه الشهر ده</div></div>` : ''}</div></div>`; })}</div>
+      ${late.length ? h`<div class="card" style="margin-top:14px" data-late><div class="card-h"><h3>Waiting to be closed <small>حصص فاتت ومحدش سجّلها</small></h3><span class="sp"></span><span class="tag warn">${late.length}</span></div><div class="list">${late.map(x => ptRow(x, true))}</div></div>` : ''}
       <div class="grid g2" style="margin-top:14px"><div class="card"><div class="card-h"><h3>Today <small>حصص النهارده</small></h3></div>${today.length ? today.map(x => ptRow(x)) : h`<div class="card-b mut small">مفيش حصص النهارده</div>`}</div>
       <div class="card"><div class="card-h"><h3>Packages <small>الباقات الشغالة</small></h3><span class="sp"></span><span class="tag">${packs.length}</span></div><div class="list" style="max-height:480px;overflow:auto">${packs.sort((x, y) => (x.n - x.u) - (y.n - y.u)).map(p => { const m = R.mem(p.m); const left = p.n - p.u; return h`<div class="li click" data-pk="${p.id}">${N.av(m, 's')}<div class="grow"><div class="t1">${m.name}</div><div class="t2">${R.uname(p.coach)} · لحد ${N.fd(p.e)}</div><div class="bar ${left <= 2 ? 'warn' : ''}" style="margin-top:6px;height:6px"><i style="width:${p.u / p.n * 100}%"></i></div></div><b class="num">${left}</b><span class="tiny mut">فاضل</span></div>`; })}</div></div></div>`);
     el.onclick = e => {
-      if (e.target.closest('[data-sellpt]')) { N.ask({ title: 'Member', label: 'اسم العضو أو رقمه' }).then(v => { const m = v && R.search(v, 1)[0]; if (m) N.renew(m, 'pt8'); else if (v) N.toast('مش لاقيه', 'bad'); }); return; }
-      const d = e.target.closest('[data-done]'); if (d) { R.ptDone({ id: d.dataset.done }, true); N.toast('الحصة اتسجلت', 'ok'); N.render(); return; }
-      const n = e.target.closest('[data-nos]'); if (n) { R.ptDone({ id: n.dataset.nos }, false); N.render(); return; }
+      if (e.target.closest('[data-sellpt]')) { const p = ptPlan(); return p ? N.findMember('البرايفت لمين؟', m => N.renew(m, p.id)) : N.toast('مفيش باقة برايفت متاحة', 'warn'); }
+      if (ptClick(e)) return;
       const pk = e.target.closest('[data-pk]'); if (pk) return ptPack(R.ix().sub.get(pk.dataset.pk));
     };
   },
 };
-const ptRow = x => { const m = R.mem(x.m); return h`<div class="li">${N.av(m, 's')}<div class="grow"><div class="t1">${m.name}</div><div class="t2">${R.uname(x.coach)} · ${N.ft(x.at)}</div></div>${x.st === 'plan' ? h`<button class="btn sm ok" data-done="${x.id}">اتعملت</button><button class="btn sm" data-nos="${x.id}">ماجاش</button>` : N.pill(x.st === 'done' ? 'ok' : 'bad', x.st === 'done' ? 'اتعملت' : 'ماجاش')}</div>`; };
+const ptState = x => x.st === 'plan' ? N.pill('ac', 'جاية') : x.st === 'done' ? N.pill('ok', 'اتعملت') : x.st === 'cxl' ? N.pill('', 'اتلغت') : N.pill('bad', 'ماجاش');
+const ptRow = (x, day) => { const m = R.mem(x.m) || { name: '—' }; return h`<div class="li">${N.av(m, 's')}<div class="grow"><div class="t1">${m.name}</div><div class="t2">${R.uname(x.coach)} · ${day ? N.fdt(x.at) : N.ft(x.at)}</div></div>${x.st === 'plan' ? (R.ptWhy(x) ? ptState(x) : h`<button class="btn sm ok" data-done="${x.id}">اتعملت</button><button class="btn sm" data-nos="${x.id}">ماجاش</button>`) : h`${ptState(x)}${R.ptCanUndo(x) ? h`<button class="btn ghost sm" data-ptundo="${x.id}">تصحيح</button>` : ''}`}</div>`; };
 const ptPack = p => {
-  const m = R.mem(p.m); const ss = S().pt.filter(x => x.sub === p.id).sort(N.by('at'));
-  const sh = N.sheet({ title: R.plan(p.p).en, ar: m.name + ' · ' + R.uname(p.coach), icon: 'award' });
-  sh.set(h`<div class="row">${N.ring(p.u / p.n, { size: 96, sw: 9, color: 'var(--ink)', center: h`<b style="font:800 24px CG">${p.n - p.u}</b><div class="tiny mut">فاضل</div>` })}<div class="col" style="gap:4px"><b>${p.u} من ${p.n} حصة</b><span class="small mut">${N.fd(p.s)} ← ${N.fd(p.e)}</span></div></div>
-    <div class="card" style="margin-top:14px"><div class="list">${ss.map(x => h`<div class="li"><div class="grow"><div class="t1">${N.fdt(x.at)}</div></div>${x.st === 'plan' ? N.pill('ac', 'جاية') : N.pill(x.st === 'done' ? 'ok' : 'bad', x.st === 'done' ? 'اتعملت' : 'ماجاش')}</div>`)}</div></div>`, h`<span class="sp"></span><button class="btn pri" data-book>${ic('calendar', 's')} احجز حصة</button>`);
-  N.animRings(sh.body);
-  sh.foot.querySelector('[data-book]').onclick = async () => {
-    const v = await N.ask({ title: 'Book session', label: 'اليوم والساعة', type: 'datetime-local', value: N.dk(N.now() + N.DAY) + 'T19:00' }); if (!v) return;
-    const t = new Date(v).getTime(); if (!t || t < N.now()) return N.toast('الميعاد لازم يكون جاي', 'bad');
-    if (S().pt.some(x => x.coach === p.coach && x.st === 'plan' && Math.abs(x.at - t) < 55 * N.MIN)) return N.toast('الكابتن عنده حصة تانية في الوقت ده', 'bad');
-    R.ptBook(p, t); sh.close(); N.toast('اتحجزت ' + N.fdt(t), 'ok'); N.render();
+  const m = R.mem(p.m), mine = R.ptMine(p.coach), id = p.id;
+  const sh = N.sheet({ title: (R.plan(p.p) || {}).en, ar: m.name + ' · ' + R.uname(p.coach), icon: 'award' });
+  const askTime = async v0 => { const v = await N.ask({ title: 'Session time', label: 'اليوم والساعة', type: 'datetime-local', value: v0 || N.dk(N.now() + N.DAY) + 'T19:00' }); return v ? new Date(v).getTime() : 0; };
+  const draw = () => {
+    p = S().subs.find(x => x.id === id); if (!p) return sh.close();
+    const ss = S().pt.filter(x => x.sub === id).sort(N.by('at')), inv = R.ix().inv.get(p.inv), cs = inv ? N.sum(R.paysOf(inv), y => y.cs || 0) : 0;
+    sh.set(h`<div class="row">${N.ring(p.u / p.n, { size: 96, sw: 9, color: 'var(--ink)', center: h`<b style="font:800 24px CG">${p.n - p.u}</b><div class="tiny mut">فاضل</div>` })}<div class="col" style="gap:4px"><b>${p.u} من ${p.n} حصة</b><span class="small mut">${N.fd(p.s)} ← ${N.fd(p.e)}</span><span class="small mut">الكابتن: ${R.uname(p.coach)}${cs && R.can('sell') ? ' · نصيبه ' + N.mt(cs) : ''}</span></div></div>
+    <div class="card" style="margin-top:14px"><div class="list">${ss.map(x => h`<div class="li"><div class="grow"><div class="t1">${N.fdt(x.at)}</div></div>${ptState(x)}${mine && x.st === 'plan' ? h`<button class="btn ghost sm" data-mv="${x.id}">غيّر الميعاد</button><button class="btn ghost sm" data-cx="${x.id}">الغي</button>` : ''}${R.ptCanUndo(x) ? h`<button class="btn ghost sm" data-ptundo="${x.id}">تصحيح</button>` : ''}</div>`)}${!ss.length ? h`<div class="card-b mut small">لسه مفيش مواعيد</div>` : ''}</div></div>`, h`${R.boss() || R.can('sell') ? h`<button class="btn" data-coach>${ic('swap', 's')} غيّر الكابتن</button>` : ''}<span class="sp"></span>${mine ? h`<button class="btn pri" data-book>${ic('calendar', 's')} حدّد ميعاد</button>` : ''}`);
+    N.animRings(sh.body);
+    const bk = sh.foot.querySelector('[data-book]'), ch = sh.foot.querySelector('[data-coach]');
+    if (bk) bk.onclick = async () => { const t = await askTime(); if (!t) return; const why = R.ptBookWhy(p, t); if (why) return N.toast(why, 'bad'); R.ptBook(p, t); N.toast('اتحدد ' + N.fdt(t), 'ok'); draw(); N.refresh(true); };
+    if (ch) ch.onclick = () => N.menu(ch, R.coachesFor(m).filter(c => c.id !== p.coach).map(c => ({ l: R.uname(c.id), icon: 'award', fn: async () => { if (!(await N.confirm({ title: 'Change coach', icon: 'award', text: 'الحصص الفاضلة والمواعيد الجاية هتبقى مع ' + R.uname(c.id) + '. نصيب الكابتن اللي اتركن قبل كده بيفضل للكابتن القديم.', ok: 'غيّر' }))) return; R.ptCoach(p, c.id); N.toast('بقى مع ' + R.uname(c.id), 'ok'); draw(); N.refresh(true); } })));
   };
+  sh.body.onclick = async e => {
+    const mv = e.target.closest('[data-mv]'), cx = e.target.closest('[data-cx]'), un = e.target.closest('[data-ptundo]');
+    if (mv) { const x = S().pt.find(y => y.id === mv.dataset.mv), t = await askTime(N.dk(x.at) + 'T' + new Date(x.at).toTimeString().slice(0, 5)); if (!t) return; const why = R.ptBookWhy(p, t, x.id); if (why && !/كل حصص/.test(why)) return N.toast(why, 'bad'); R.ptMove(x.id, t); N.toast('الميعاد بقى ' + N.fdt(t), 'ok'); }
+    else if (cx) { if (!(await N.confirm({ title: 'Cancel session', icon: 'calendar', text: 'نلغي الميعاد؟ الحصة بتفضل في الباقة.', ok: 'الغي الميعاد' }))) return; R.ptCancel(cx.dataset.cx); N.toast('الميعاد اتلغى', 'info'); }
+    else if (un) R.ptUndo(un.dataset.ptundo);
+    else return;
+    draw(); N.refresh(true);
+  };
+  draw();
 };
 
 /* ---------- coach: my day ---------- */
 N.views.coach = {
   title: 'My day', perm: '@coach',
   render(el) {
-    const me = N.me, dk = N.today();
-    const sess = S().pt.filter(x => x.coach === me.id && N.today(x.at) === dk).sort(N.by('at'));
-    const cls = R.slotsOn(dk, me.b).filter(x => x.sl.coach === me.id);
-    const packs = S().subs.filter(x => x.k === 'pt' && x.coach === me.id && x.st === 'ok' && x.e >= dk);
+    const me = N.me, dk = N.today(), mem = x => R.mem(x.m);
+    const own = S().pt.filter(x => x.coach === me.id && mem(x));
+    const sess = own.filter(x => N.today(x.at) === dk && x.st !== 'cxl').sort(N.by('at')), late = own.filter(x => x.st === 'plan' && N.today(x.at) < dk).sort(N.by('at')), next = own.filter(x => x.st === 'plan' && N.today(x.at) > dk).sort(N.by('at')).slice(0, 12);
+    const cls = R.slotsOn(dk, me.b).filter(x => x.sl.coach === me.id && !x.cx);
+    const packs = S().subs.filter(x => x.k === 'pt' && x.coach === me.id && x.st === 'ok' && x.e >= dk && mem(x));
     const moStart = N.parse(dk.slice(0, 8) + '01');
-    const done = S().pt.filter(x => x.coach === me.id && x.st === 'done' && x.at >= moStart);
+    const done = own.filter(x => x.st === 'done' && x.at >= moStart);
     N.set(el, h`${N.ph('My day', 'يومك يا ' + R.uname(me.id))}
       <div class="grid g3">${N.kpi({ l: 'Sessions today · حصص النهارده', v: sess.length, i: 0 })}${N.kpi({ l: 'Clients · عملاءك', v: packs.length, i: 1 })}${N.kpi({ l: 'This month · حصص الشهر', v: done.length, i: 2 })}</div>
-      <div class="grid g2" style="margin-top:14px"><div class="card"><div class="card-h"><h3>Personal training <small>البرايفت</small></h3></div>${sess.length ? sess.map(ptRow) : h`<div class="card-b mut small">مفيش حصص النهارده</div>`}</div>
+      ${late.length ? h`<div class="card" style="margin-top:14px"><div class="card-h"><h3>Waiting to be closed <small>حصص فاتت ولسه ما سجّلتهاش</small></h3></div>${late.map(x => ptRow(x, true))}</div>` : ''}
+      <div class="grid g2" style="margin-top:14px"><div class="card"><div class="card-h"><h3>Personal training <small>البرايفت</small></h3></div>${sess.length ? sess.map(x => ptRow(x)) : h`<div class="card-b mut small">مفيش حصص النهارده</div>`}${next.length ? h`<div class="card-b lbl">Coming <small>الأيام الجاية</small></div>${next.map(x => ptRow(x, true))}` : ''}</div>
         <div class="card"><div class="card-h"><h3>My classes <small>كلاساتك</small></h3></div>${cls.length ? cls.map(x => h`<button class="li click" style="width:100%" data-d="${x.d}" data-s="${x.sl.id}"><span class="av s sq" style="background:${x.cls.color}">${ic('zap', 's')}</span><div class="grow" style="text-align:start"><div class="t1">${x.cls.ar} · ${N.fmin(x.sl.tm)}</div><div class="t2">${x.sl.room}</div></div>${ic('chev', 's')}</button>`) : h`<div class="card-b mut small">مفيش كلاسات النهارده</div>`}</div></div>
-      <div class="card" style="margin-top:14px"><div class="card-h"><h3>Clients <small>عملاءك</small></h3></div><div class="list">${packs.map(p => { const m = R.mem(p.m); return h`<a class="li click" href="#/member/${m.id}">${N.av(m, 's')}<div class="grow"><div class="t1">${m.name}</div><div class="t2">${m.goal || ''} · فاضل ${p.n - p.u} من ${p.n}${m.med ? ' · ' + m.med : ''}</div></div>${ic('chev', 's')}</a>`; })}</div></div>`);
+      <div class="card" style="margin-top:14px"><div class="card-h"><h3>Clients <small>عملاءك</small></h3></div><div class="list">${packs.map(p => { const m = R.mem(p.m); return h`<a class="li click" href="#/member/${m.id}">${N.av(m, 's')}<div class="grow"><div class="t1">${m.name}</div><div class="t2">${m.goal || ''} · فاضل ${p.n - p.u} من ${p.n}${m.med && !R.private(m) ? ' · ' + m.med : ''}</div></div>${ic('chev', 's')}</a>`; })}</div></div>`);
     el.onclick = e => {
-      const d = e.target.closest('[data-done]'); if (d) { R.ptDone({ id: d.dataset.done }, true); N.render(); return; }
-      const n = e.target.closest('[data-nos]'); if (n) { R.ptDone({ id: n.dataset.nos }, false); N.render(); return; }
+      if (ptClick(e)) return;
       const s = e.target.closest('[data-s]'); if (s) { const inst = R.slotsOn(s.dataset.d, me.b).find(x => x.sl.id === s.dataset.s); if (inst) slotSheet(inst); }
     };
   },
 };
 
-/* ---------- requests from the member app ---------- */
+/* ---------- requests ----------
+   One screen for every request: what they sent, where the member stands now, and what will happen when it is accepted. */
+const LATE = 2 * N.HOUR;
+const reqWhat = r => r.k === 'pay' && r.o ? (r.o.kind === 'due' ? 'سداد متأخر' : 'تجديد: ' + (r.o.lines || []).map(l => (R.plan(l.ref) || {}).ar || l.d).join(' + ')) : r.d;
+const PM = { insta: 'إنستاباي', vf: 'فودافون كاش', desk: 'هيدفع في الاستقبال' };
+let reqTab = 'open';
 N.views.requests = {
-  title: 'App requests', perm: 'checkin',
+  title: 'Requests', perm: 'checkin',
   render(el) {
-    const rq = S().reqs.slice().sort(N.by('at', -1));
-    N.set(el, h`${N.ph('App requests', 'طلبات جاية من أبلكيشن الأعضاء')}
-      <div class="card"><div class="list">${rq.map(r => { const m = R.mem(r.m); return h`<div class="li" style="align-items:flex-start">${N.av(m, 'm')}<div class="grow"><div class="t1">${m.name} <span class="tag ac">${R.REQ[r.k]}</span></div><div class="small" style="margin:4px 0">${r.d}</div><div class="t2">${N.ago(r.at)}${r.st !== 'new' ? ' · ' + (r.st === 'done' ? 'اتعمل' : 'اترفض') + ' بواسطة ' + R.uname(r.by) : ''}</div></div>
-        ${r.k === 'pay' && r.o ? h`<div class="row w" style="gap:8px;margin:2px 0 6px">${r.o.proof ? h`<button class="btn sm" data-act="proof" data-r="${r.id}" style="padding:0;overflow:hidden;width:44px;height:44px"><img src="${r.o.proof}" alt="الإيصال" style="width:100%;height:100%;object-fit:cover;object-position:top"></button>` : ''}<span class="tag">${({ insta: 'إنستاباي', vf: 'فودافون كاش', desk: 'هيدفع في الاستقبال' })[r.o.mt] || r.o.mt}</span><b class="num">${N.mt(r.o.tot)}</b>${r.st === 'new' && !R.checkAppOrder(r.o, m).ok ? N.pill('bad', 'مش مطابق للأسعار') : ''}</div>` : ''}
-        ${r.st === 'new' ? h`<div class="row w" style="gap:6px;justify-content:flex-end">${r.k === 'pay' && r.o ? h`<button class="btn sm pri" data-act="pay" data-r="${r.id}">استلم ${N.mt(r.o.tot)}</button>` : r.k === 'freeze' ? h`<button class="btn sm pri" data-act="freeze" data-r="${r.id}">جمّد</button>` : r.k === 'renew' ? h`<button class="btn sm pri" data-act="renew" data-r="${r.id}">جدّد</button>` : ''}<button class="btn sm" data-act="wa" data-r="${r.id}">${ic('wa', 's')}</button><button class="btn sm ok" data-act="done" data-r="${r.id}">${ic('check', 's')}</button><button class="btn sm ghost" data-act="no" data-r="${r.id}">${ic('x', 's')}</button></div>` : N.pill(r.st === 'done' ? 'ok' : '', r.st === 'done' ? 'اتعمل' : 'اترفض')}</div>`; })}${!rq.length ? N.empty('phone', 'مفيش طلبات') : ''}</div></div>`);
-    el.onclick = async e => {
-      const b = e.target.closest('[data-act]'); if (!b) return; const r = S().reqs.find(x => x.id === b.dataset.r); const m = R.mem(r.m);
-      const close = (st, why) => { N.tx(s => { const x = s.reqs.find(y => y.id === r.id); x.st = st; x.by = N.me.id; x.at2 = N.now(); if (why) x.why = why; N.audit.add(s, 'request.' + st, 'member', m.id, m.name + ' · ' + R.REQ[r.k] + (why ? ' · ' + why : '')); }); N.render(); };
-      if (b.dataset.act === 'proof') { const sh = N.sheet({ title: 'Transfer receipt', ar: 'إيصال التحويل · ' + m.name, icon: 'receipt' }); sh.set(h`<img src="${r.o.proof}" alt="الإيصال" style="width:100%;border-radius:12px">`); return; }
-      if (b.dataset.act === 'pay') {
-        const o = r.o; let mt = o.mt;
-        const chk = R.checkAppOrder(o, m);
-        if (!chk.ok) {   // never confirm an order whose prices came out wrong: sell from the desk or reject it
-          N.tx(s => N.audit.add(s, 'request.mismatch', 'member', m.id, m.name + ' · ' + chk.why));
-          await N.confirm({ title: 'Order does not match', icon: 'alert', tone: 'bad', no: 'رجوع', text: 'الطلب ده مش مطابق للأسعار الحالية: ' + chk.why + '. لو الفلوس وصلت فعلًا اعمل البيع من الديسك بالسعر الصح، أو ارفض الطلب.', ok: 'تمام' });
-          return;
-        }
-        if (mt === 'desk') { const pick = await N.ask({ title: 'Collect', text: m.name + ' · ' + N.mt(o.tot), label: 'دفع إزاي', options: ['كاش', 'فيزا', 'إنستاباي', 'فودافون كاش'], ok: 'استلمت' }); if (!pick) return; mt = { 'كاش': 'cash', 'فيزا': 'card', 'إنستاباي': 'insta', 'فودافون كاش': 'vf' }[pick]; if (!mt) return N.toast('اختار طريقة الدفع من الزراير', 'bad'); }
-        if (o.kind === 'due') R.collect(m, o.tot, mt);
-        else {
-          if (o.upgrade) { const sub = S().subs.find(x => x.id === o.upgrade); if (sub && sub.st === 'ok') R.closeForUpgrade(sub, 'ترقية من الأبلكيشن'); }
-          const lines = o.lines.map(l => Object.assign({}, l));
-          lines.forEach(l => {
-            if (l.start && l.start < N.today()) l.start = N.today();
-          });
-          R.sell({ m, lines, prAmt: o.prAmt || 0, promo: o.promo || null, tot: o.tot, pays: [{ a: o.tot, mt }], note: 'طلب من الأبلكيشن' });
-        }
-        close('done'); N.toast((o.kind === 'due' ? 'الفلوس اتسجلت. ' : 'الاشتراك بدأ. ') + m.name + ' هيشوفه في الأبلكيشن على طول', 'ok'); return;
-      }
-      if (b.dataset.act === 'freeze') N.freezeFlow(m, () => close('done'));
-      if (b.dataset.act === 'renew') N.renew(m, null, () => close('done'));
-      if (b.dataset.act === 'wa') N.sendWa(m, 'أهلاً يا ' + m.name.split(' ')[0] + '، بخصوص طلبك (' + R.REQ[r.k] + '): ', null);
-      if (b.dataset.act === 'done') close('done');
-      if (b.dataset.act === 'no') { const why = await N.ask({ title: 'Reject', label: 'السبب', options: ['مش مسموح في باقته', 'محتاج يجي الاستقبال'] }); if (why) close('no', why); }
-    };
+    const all = S().reqs.filter(r => R.reqSee(r) && R.mem(r.m)), open = all.filter(r => r.st === 'new').sort(N.by('at')), closed = all.filter(r => r.st !== 'new').sort((a, b) => (b.at2 || b.at) - (a.at2 || a.at)).slice(0, 150);
+    const L = reqTab === 'open' ? open : closed;
+    N.set(el, h`${N.ph('Requests', 'طلبات الأعضاء وطلبات الاستقبال')}
+      <div class="tabs" id="rqtabs">${[['open', 'Open', 'مستنية رد', open.length], ['closed', 'Closed', 'خلصت', '']].map(t => h`<button data-v="${t[0]}" class="${reqTab === t[0] ? 'on' : ''}">${t[1]} <span class="mut" style="font-weight:500">${t[2]}${t[3] !== '' ? ' · ' + t[3] : ''}</span></button>`)}</div>
+      <div class="card" style="margin-top:14px"><div class="list">${L.map(r => { const m = R.mem(r.m), old = r.st === 'new' && N.now() - r.at > LATE; return h`<div class="li click" data-req="${r.id}">${N.av(m, 'm')}<div class="grow" style="min-width:0"><div class="t1">${m.name} <span class="tag ac">${R.REQ[r.k] || r.k}</span></div><div class="small ell" style="margin:3px 0">${reqWhat(r)}</div><div class="t2">${r.st === 'new' ? h`<span style="${old ? 'color:var(--bad);font-weight:700' : ''}">${N.ago(r.at)}</span>${r.src === 'desk' ? ' · من ' + R.uname(r.from) : ''}` : h`${r.st === 'done' ? 'خلص' : r.by === 'app' ? 'العضو سحبه' : 'اترفض'}${r.by === 'app' ? '' : ' · ' + R.uname(r.by)} · ${N.fdt(r.at2 || r.at)}${r.why || r.ans ? ' · ' + (r.why || r.ans) : ''}`}</div></div>${r.k === 'pay' && r.o ? h`<b class="num">${N.mt(r.o.tot)}</b>` : ''}${ic('chev', 's')}</div>`; })}${!L.length ? N.empty('phone', reqTab === 'open' ? 'مفيش طلبات مستنية' : 'لسه مفيش حاجة') : ''}</div></div>`);
+    N.tabs(el.querySelector('#rqtabs'), v => { reqTab = v; N.render(); });
+    el.onclick = e => { const x = e.target.closest('[data-req]'); if (x) N.openReq(x.dataset.req); };
   },
 };
+const NO_PAY = ['التحويل ما وصلش', 'صورة الإيصال مش واضحة', 'الإيصال ده اتستخدم قبل كده', 'التحويل راح لرقم غلط'];
+/* refuse, always with a reason: the member reads it in the app */
+const refuse = async (r, sh, opts) => {
+  const why = await N.ask({ title: 'Decline', text: 'السبب هيظهر للعضو في الأبلكيشن', label: 'السبب', options: opts, ok: 'ارفض الطلب' }); if (!why) return;
+  if (!R.reqEnd(r.id, 'no', { why })) return N.toast('الطلب ده اتقفل من جهاز تاني', 'warn');
+  sh.close(); N.toast('الطلب اترفض، والسبب وصل للعضو', 'info'); N.refresh(true);
+};
+const reqHead = m => { const st = R.status(m); return h`<div class="row">${N.av(m, 'm')}<div class="grow"><div class="b">${m.name} <span class="mut">#${m.no}</span></div><div class="small mut">${N.phone(m)}${m.ban ? ' · موقوف: ' + m.ban.why : ''}</div></div>${N.stp(st)}</div>`; };
+const nowPlan = m => { const st = R.status(m), s = st.sub; return s ? (R.plan(s.p) || {}).ar + ' · ' + (s.n != null ? 'فاضل ' + N.sess(Math.max(0, s.n - s.u)) + ' · ' : '') + (s.e < N.today() ? 'خلص ' : 'لحد ') + N.fd(s.e) : 'مفيش اشتراك'; };
+N.openReq = id => {
+  const r = S().reqs.find(x => x.id === id), m = r && R.mem(r.m); if (!m || !R.reqSee(r)) return N.toast('الطلب ده مش موجود', 'warn');
+  if (r.st !== 'new') return N.sheet({ title: R.REQ[r.k], ar: m.name, icon: 'phone', body: h`${reqHead(m)}<div class="card pad" style="margin-top:14px"><b>${reqWhat(r)}</b><div class="small mut2" style="margin-top:8px">${r.st === 'done' ? 'خلص' : 'اتقفل'} · ${r.by === 'app' ? 'العضو سحبه' : R.uname(r.by)} · ${N.fdt(r.at2 || r.at)}</div>${r.why || r.ans ? h`<div style="margin-top:8px">${r.why || r.ans}</div>` : ''}${r.inv && R.ix().inv.get(r.inv) ? h`<div class="small mut2" style="margin-top:8px">فاتورة #${R.ix().inv.get(r.inv).no}</div>` : ''}</div>${r.o && r.o.proof ? h`<img src="${r.o.proof}" alt="الإيصال" style="width:100%;border-radius:12px;margin-top:14px">` : ''}`, foot: false });
+  if (r.k === 'pay' && r.o) return payReq(r, m);
+  if (r.k === 'freeze' && R.can('freeze')) {
+    const sh = N.sheet({ title: 'Freeze request', ar: 'طلب تجميد · ' + m.name, icon: 'snow' });
+    sh.set(h`${reqHead(m)}<div class="card pad" style="margin-top:14px"><b>${r.d}</b><div class="small mut2" style="margin-top:6px">${r.src === 'desk' ? 'طلبه ' + R.uname(r.from) : 'من الأبلكيشن'} · ${N.ago(r.at)}</div><div class="small mut2" style="margin-top:6px">اشتراكه: ${nowPlan(m)}</div></div>`, h`<button class="btn ghost" data-no>ارفض</button><span class="sp"></span><button class="btn pri" data-go>${ic('snow', 's')} راجع وجمّد</button>`);
+    sh.foot.querySelector('[data-no]').onclick = () => refuse(r, sh, ['المدة أكبر من المسموح', 'محتاج إثبات']);
+    sh.foot.querySelector('[data-go]').onclick = () => { sh.close(); N.freezeFlow(m, null, r); };
+    return;
+  }
+  const kind = r.k === 'pt' ? 'pt' : r.k === 'program' ? 'program' : r.k === 'renew' ? 'renew' : 'talk';
+  const sh = N.sheet({ title: R.REQ[r.k] === 'برايفت' ? 'Private request' : 'Request', ar: (R.REQ[r.k] || '') + ' · ' + m.name, icon: 'phone' });
+  const cs = R.coachesFor(m);
+  sh.set(h`${reqHead(m)}<div class="card pad" style="margin-top:14px"><b>${r.d}</b>${r.coach && R.user(r.coach) ? h`<div class="small mut2" style="margin-top:6px">الكابتن اللي عايزه: ${R.uname(r.coach)}</div>` : ''}<div class="small mut2" style="margin-top:6px">${N.ago(r.at)} · اشتراكه: ${nowPlan(m)}</div></div>
+    ${R.can('member_phone') ? h`<div class="row" style="gap:8px;margin-top:12px"><a class="btn" href="tel:${m.ph}">${ic('call', 's')} اتصل</a><button class="btn" data-wa>${ic('wa', 's')} واتساب</button></div>` : ''}
+    ${kind === 'pt' ? h`<div class="banner ac" style="margin-top:14px">${ic('info')}<span>كلّمه واتفقوا على الباقة والكابتن. لما يدفع، سجّل البيع من هنا والطلب بيتقفل لوحده</span></div>` : ''}
+    ${kind === 'program' ? h`<div class="field" style="margin-top:14px"><label>Coach <small>مين الكابتن اللي هيعمله البرنامج</small></label><select class="inp" data-coach><option value="">اختار الكابتن</option>${cs.map(c => h`<option value="${c.id}">${R.uname(c.id)}</option>`)}</select></div>` : ''}
+    ${kind === 'talk' ? h`<div class="field" style="margin-top:14px"><label>Your answer <small>الرد هيظهر للعضو في الأبلكيشن</small></label><textarea class="inp" data-ans maxlength="300" placeholder="${r.k === 'issue' ? 'مثلاً: شكراً إنك بلّغتنا، واتصلحت النهارده' : ''}"></textarea></div>` : ''}`,
+    h`<button class="btn ghost" data-no>${kind === 'pt' ? 'مش هيكمّل' : 'ارفض'}</button><span class="sp"></span><button class="btn pri" data-go>${kind === 'pt' ? 'سجّل باقة البرايفت' : kind === 'program' ? 'ابعته للكابتن' : kind === 'renew' ? 'افتح التجديد' : 'ابعت الرد واقفل'}</button>`);
+  const wa = sh.body.querySelector('[data-wa]'); if (wa) wa.onclick = () => N.sendWa(m, 'أهلاً يا ' + m.name.split(' ')[0] + '، بخصوص طلبك (' + (R.REQ[r.k] || '') + '): ', null);
+  sh.foot.querySelector('[data-no]').onclick = () => refuse(r, sh, kind === 'pt' ? ['اتكلمنا ومش هيكمّل دلوقتي', 'ما ردّش على التليفون'] : ['محتاج يجي الاستقبال']);
+  sh.foot.querySelector('[data-go]').onclick = () => {
+    if (kind === 'renew' || kind === 'pt') {
+      const p = kind === 'pt' ? ptPlan() : null; if (kind === 'pt' && !p) return N.toast('مفيش باقة برايفت متاحة', 'warn');
+      sh.close(); return N.renew(m, p && p.id, () => R.reqEnd(r.id, 'done'));
+    }
+    const c = kind === 'program' && sh.body.querySelector('[data-coach]').value, ans = kind === 'talk' && sh.body.querySelector('[data-ans]').value.trim();
+    if (kind === 'program' && !c) return N.toast('اختار الكابتن', 'bad');
+    if (kind === 'talk' && (!ans || ans.length < 2)) return N.toast('اكتب الرد', 'bad');
+    const okd = R.reqEnd(r.id, 'done', c ? { to: c, ans: R.uname(c) + ' هيجهزلك البرنامج' } : { ans });
+    sh.close(); N.toast(okd ? (c ? 'الطلب راح لـ' + R.uname(c) : 'الرد وصل للعضو') : 'الطلب ده اتقفل من جهاز تاني', okd ? 'ok' : 'warn'); N.refresh(true);
+  };
+};
+/* money sent from the app: the receipt, what it buys, and how much really arrived */
+const payReq = (r, m) => {
+  const o = r.o, due = o.kind === 'due', chk = R.checkAppOrder(o, m, r.at);
+  const l0 = (o.lines || []).find(l => ['sub', 'pt', 'cls'].includes(l.k)), pl = l0 && R.plan(l0.ref);
+  if (!due && !pl) return N.toast('الباقة اللي في الطلب مش موجودة', 'bad');
+  const build = () => {
+    if (due) { const b = R.balance(R.mem(m.id)); return { tot: Math.min(b.due, o.tot) || b.due, lines: null, bal: b }; }
+    const mm = R.mem(m.id), q = R.quote({ plan: pl.id, m: mm }), L = q.lines.map(l => Object.assign({}, l)), s = L.find(l => l.k === 'sub');
+    if (R.priceOk(pl, l0.t, r.at)) { s.p = l0.t; s.t = l0.t; }
+    s.start = ['time', 'sess'].includes(pl.k) ? R.startFor(mm) : N.dk(N.now()); if (pl.k === 'cls') s.k = 'cls';
+    return { lines: L, tot: N.sum(L, l => l.t), start: s.start, end: N.addD(s.start, pl.days - 1) };
+  };
+  let b = build(), got = '', mt = ['insta', 'vf'].includes(o.mt) ? o.mt : 'cash', dd = N.addD(N.today(), 7), saving = false; const who = N.me.id;
+  const warn = () => {
+    const w = [], proof = o.proof && S().reqs.find(x => x.id !== r.id && x.o && x.o.proof === o.proof);
+    if (m.ban) w.push(['bad', 'العضو موقوف: ' + m.ban.why]);
+    if (!chk.ok) w.push(['bad', chk.why]);
+    if (proof) w.push(['bad', 'نفس صورة الإيصال اتبعتت قبل كده في طلب ' + N.fd(proof.at)]);
+    if (!o.proof && o.mt !== 'desk') w.push(['warn', 'مفيش صورة إيصال']);
+    const since = R.invsOf(m).find(i => i.st !== 'void' && i.at > r.at); if (since && !due) w.push(['bad', 'اتعمله بيع بعد ما بعت الطلب: ' + since.lines.map(l => l.d).join(' + ') + ' (فاتورة #' + since.no + ')']);
+    const other = S().reqs.filter(x => x.id !== r.id && x.m === m.id && x.k === 'pay' && x.st === 'new').length; if (other) w.push(['warn', 'عنده ' + (other === 1 ? 'طلب دفع تاني مفتوح' : other + ' طلبات دفع تانية مفتوحة')]);
+    if (due && !R.balance(m).due) w.push(['bad', 'مفيش عليه فلوس دلوقتي. المتأخر اتحصّل خلاص']);
+    return w;
+  };
+  const sh = N.sheet({ title: 'Review payment', ar: 'راجع الطلب · ' + m.name, icon: 'receipt', wide: true });
+  const paint = () => {
+    const a = Math.round(+got || 0), left = Math.max(0, b.tot - a), over = Math.max(0, a - b.tot);
+    N.set(sh.body.querySelector('[data-diff]'), a && left ? h`<div class="banner warn" style="margin-top:12px">${ic('alert')}<span>ناقص ${N.mt(left)}. هيتسجل متأخر على العضو</span><input class="inp" type="date" data-dd value="${dd}" aria-label="ميعاد السداد" style="max-width:170px"></div>` : over ? h`<div class="banner warn" style="margin-top:12px">${ic('alert')}<span>زيادة ${N.mt(over)}. هيتسجل ${N.mt(b.tot)} بس، والزيادة ترجع للعضو</span></div>` : '');
+    const x = sh.body.querySelector('[data-dd]'); if (x) x.onchange = () => { dd = x.value >= N.today() ? x.value : dd; };
+    sh.foot.querySelector('[data-go] span').textContent = a ? 'سجّل ' + N.mt(Math.min(a, b.tot)) : 'اكتب المبلغ اللي وصل';
+  };
+  const draw = () => {
+    const W = warn();
+    sh.set(h`${reqHead(m)}
+      ${W.map(x => h`<div class="banner ${x[0]}" style="margin:12px 0 0">${ic('alert')}<span>${x[1]}</span></div>`)}
+      <div class="grid g2" style="margin-top:14px;gap:14px;align-items:start">
+        <div class="col" style="gap:12px"><div class="card"><div class="li"><div class="grow"><div class="t2">دلوقتي</div><div class="t1">${nowPlan(m)}</div></div></div>
+          ${due ? h`<div class="li"><div class="grow"><div class="t2">عليه</div><div class="t1">${b.bal.open.map(i => 'فاتورة #' + i.no + ' · ' + N.mt(R.due(i))).join('، ') || 'مفيش'}</div></div></div>` : h`<div class="li"><div class="grow"><div class="t2">بعد التسجيل</div><div class="t1">${pl.ar}</div><div class="small">من ${N.fd(b.start, true)} لحد ${N.fd(b.end, true)}</div></div></div>${b.lines.length > 1 ? b.lines.map(l => h`<div class="li"><div class="grow small">${l.d}</div><span class="num small">${N.fmt(l.t)}</span></div>`) : ''}`}
+          <div class="li"><div class="grow b">المطلوب</div><b class="num" style="font-size:20px">${N.mt(b.tot)}</b></div></div>
+          <div class="fgrid"><div class="field"><label>Received <small>المبلغ اللي وصل فعلًا</small></label><input class="inp num" data-got inputmode="numeric" value="${got}" placeholder="${b.tot}" data-live="1"><button type="button" class="btn sm" data-full style="margin-top:6px">وصل كامل ${N.mt(b.tot)}</button></div>
+          <div class="field"><label>Method <small>وصل إزاي</small></label><select class="inp" data-mt>${Object.entries(R.METHODS).map(([k, v]) => h`<option value="${k}" ${k === mt ? N.raw('selected') : ''}>${v[1]}</option>`)}</select></div></div>
+          <div data-diff></div></div>
+        <div class="card pad" style="text-align:center"><div class="lbl" style="margin-bottom:8px">Receipt <small>إيصال التحويل · ${PM[o.mt] || ''}</small></div>${o.proof ? h`<a href="${o.proof}" data-big><img src="${o.proof}" alt="الإيصال" style="width:100%;max-height:60vh;object-fit:contain;border-radius:10px;cursor:zoom-in"></a>` : h`<div class="mut" style="padding:30px 0">مفيش صورة</div>`}<div class="small mut2" style="margin-top:8px">اتبعت ${N.fdt(r.at)}</div></div></div>`,
+      h`<button class="btn ghost" data-no>ارفض</button><button class="btn" data-wa>${ic('wa', 's')} كلّمه</button><span class="sp"></span><button class="btn pri lg" data-go>${ic('check')}<span></span></button>`);
+    const $ = s => sh.body.querySelector(s), g = $('[data-got]');
+    g.oninput = () => { got = N.latin(g.value).replace(/\D/g, ''); paint(); };
+    $('[data-full]').onclick = () => { got = String(b.tot); g.value = got; paint(); };
+    $('[data-mt]').onchange = e => { mt = e.target.value; };
+    const big = $('[data-big]'); if (big) big.onclick = e => { e.preventDefault(); N.modal({ wide: true, body: h`<img src="${o.proof}" alt="الإيصال" style="width:100%;border-radius:12px">` }); };
+    sh.foot.querySelector('[data-wa]').onclick = () => N.sendWa(m, 'أهلاً يا ' + m.name.split(' ')[0] + '، بخصوص التحويل اللي بعته على الأبلكيشن: ', null);
+    sh.foot.querySelector('[data-no]').onclick = () => refuse(r, sh, NO_PAY);
+    sh.foot.querySelector('[data-go]').onclick = go;
+    paint();
+  };
+  const go = async () => {
+    if (saving) return;
+    if (N.me.id !== who || !R.can('sell')) return N.toast('تسجيل الفلوس محتاج صلاحية البيع', 'bad');
+    const fresh = S().reqs.find(x => x.id === r.id); if (!fresh || fresh.st !== 'new') { sh.close(); N.refresh(true); return N.toast('الطلب ده اتقفل ' + (fresh && fresh.by !== 'app' ? 'بواسطة ' + R.uname(fresh.by) : 'أو العضو سحبه'), 'warn'); }
+    const a = Math.round(+got || 0); if (!(a > 0)) { sh.body.querySelector('[data-got]').focus(); return N.toast('اكتب المبلغ اللي وصل فعلًا', 'bad'); }
+    if (m.ban) return N.toast('العضو موقوف. شيل الإيقاف الأول أو ارفض الطلب', 'bad');
+    if (!due && !pl.on) return N.toast('الباقة دي اتوقفت. ارفض الطلب أو بيعله باقة تانية', 'bad');
+    if (!due && pl.tag === 'student' && !R.isStudent(m)) return N.toast('باقة طلبة والعضو مش متعلّم عليه طالب. علّم عليه الأول أو ارفض', 'bad');
+    const nb = build(); if (nb.tot !== b.tot || nb.start !== b.start) { b = nb; draw(); return N.toast('حاجة اتغيّرت عند العضو. راجع الأرقام وسجّل تاني', 'info'); }
+    if (warn().some(x => x[0] === 'bad') && !(await N.confirm({ title: 'Check first', icon: 'alert', tone: 'bad', text: warn().filter(x => x[0] === 'bad').map(x => x[1]).join('. ') + '. متأكد إنك تسجّل؟', ok: 'سجّل برضه' }))) return;
+    saving = true;
+    const take = Math.min(a, b.tot), over = a - take;
+    if (due) {
+      const res = R.collect(R.mem(m.id), take, mt, { key: r.id, req: r.id }); sh.close(); N.refresh(true);
+      return N.toast(res.a ? 'اتحصّل ' + N.mt(res.a) + ' من ' + m.name + (over ? '. الزيادة ' + N.mt(over) + ' ترجعله' : '') : 'المتأخر ده اتحصّل خلاص. ما اتسجلش حاجة', res.a ? 'ok' : 'warn');
+    }
+    const res = R.sell({ m: R.mem(m.id), lines: b.lines, tot: b.tot, pays: [{ a: take, mt }], dd: take < b.tot ? dd : null, note: 'طلب من الأبلكيشن' + (over ? ' · وصل زيادة ' + N.mt(over) : ''), key: r.id, req: r.id });
+    sh.close(); N.refresh(true); const s = res.subs[0];
+    N.toast(res.dup ? 'الطلب ده اتسجل قبل كده' : pl.ar + ' اتسجل لـ' + m.name.split(' ')[0] + (s ? ' لحد ' + N.fd(s.e) : '') + (over ? '. الزيادة ' + N.mt(over) + ' ترجعله' : ''), res.dup ? 'warn' : 'ok', { l: 'واتساب', fn: () => N.sendWa(m, 'أهلاً يا ' + m.name.split(' ')[0] + '، اشتراكك (' + pl.ar + ') اتسجل' + (s ? ' من ' + N.fd(s.s) + ' لحد ' + N.fd(s.e) : '') + '. رقم الفاتورة ' + res.inv.no + '.', null) });
+  };
+  draw();
+};
+/* a new request makes a sound and says who sent it, whatever page is open */
+let known = null;
+N.store.on('change', () => {
+  if (!N.me || !S() || !S().reqs || !R.can('checkin')) { known = null; return; }
+  const now = R.reqOpen().filter(r => r.src !== 'desk' || R.can('freeze'));
+  if (known) { const fresh = now.filter(r => !known.has(r.id) && N.now() - r.at < N.DAY && r.from !== N.me.id); if (fresh.length) { const r = fresh[0], m = R.mem(r.m); if (m) { N.sound.play('ok'); N.toast('طلب ' + (R.REQ[r.k] || '') + ' من ' + m.name + (r.o ? ' · ' + N.mt(r.o.tot) : ''), 'info', { l: 'افتحه', fn: () => N.openReq(r.id) }); } } }
+  known = new Set(now.map(r => r.id));
+});
 
 /* ---------- messages ---------- */
 N.views.messages = {

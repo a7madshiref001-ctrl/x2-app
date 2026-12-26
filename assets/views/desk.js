@@ -12,6 +12,7 @@ const VH = {
   deny: ['Not allowed', 'مش هينفع يدخل دلوقتي', 'x'],
 };
 
+const clsPack = m => R.subsOf(m).find(x => x.k === 'cls' && x.st === 'ok' && R.begun(x, N.today()) && x.e >= N.today() && x.u < x.n);
 const verdictHtml = () => {
   if (!cur) return '';
   if (cur.bad) return h`<div class="verdict deny enter"><div class="vh"><span class="vi">${ic('x', 'l')}</span><div><b>Rejected code</b><small>${cur.bad}</small></div></div>${cur.m ? h`<div class="reasons" style="padding-top:16px"><div class="reason deny">${ic('shield', 's')}<span>الكود ده متسجل على ${cur.m.name} #${cur.m.no}. اتسجلت محاولة في السجل</span></div></div>` : ''}<div class="vf"><button class="btn" data-clear>اقفل</button></div></div>`;
@@ -24,6 +25,7 @@ const verdictHtml = () => {
   const visitsMo = R.visitsSince(m, N.bdStart() - 30 * N.DAY);
   const li = R.lastIn(m);
   const bal = R.balance(m);
+  const pk = clsPack(m);
   const primaryFix = ev.reasons.find(r => r.lv === 'deny' && r.fix);
   const head = done ? ['Checked in', 'اتسجّل ' + N.ft(done.t) + (done.ov ? ' · استثنائي' : '') + ' · ودّيه ' + R.door(m), 'check'] : VH[ev.v];
   return h`<div class="verdict ${v} enter" data-v>
@@ -38,6 +40,7 @@ const verdictHtml = () => {
         ev.v === 'deny' ? h`${primaryFix ? h`<button class="btn pri lg" data-fix="${ev.reasons.indexOf(primaryFix)}">${primaryFix.fix.l}</button>` : ''}<button class="btn line-bad" data-ov>${ic('shield', 's')} دخول استثنائي</button>` :
         h`<button class="btn ok lg go" data-in>${ic('in')} سجّل الدخول <span class="kbd">Enter</span></button>`}
       <button class="btn" data-a="renew">${ic('renew', 's')} تجديد</button>
+      ${pk ? h`<button class="btn" data-cls>${ic('zap', 's')} حضر كلاس</button>` : ''}
       ${bal.due ? h`<button class="btn" data-a="pay">${ic('cash', 's')} ادفع ${N.fmt(bal.due)}</button>` : ''}
       <button class="btn" data-a="profile">${ic('user', 's')} الملف</button>
       <button class="btn icon" data-more aria-label="المزيد">${ic('more')}</button>
@@ -51,7 +54,7 @@ N.deskOpen = (m, o = {}) => {
   const ev = R.evaluate(m, { b: N.branchId });
   cur = { m, ev, done: null };
   paintVerdict();
-  if (o.auto && (ev.v === 'ok' || (o.auto === 'force' && ev.v === 'warn'))) setTimeout(() => doCheckin(), 380);
+  if (o.auto && (ev.v === 'ok' || (ev.v === 'warn' && (o.auto === 'force' || !ev.reasons.some(r => r.lv === 'warn' && ['passback', 'floor', 'gender', 'closed'].includes(r.k)))))) setTimeout(() => doCheckin(), 380);
 };
 N.deskDone = (m, rec) => {
   cur = { m: R.mem(m.id), ev: R.evaluate(m, { b: N.branchId }), done: rec };
@@ -89,7 +92,7 @@ const handleCode = async raw => {
     return;
   }
   N.deskOpen(r.m, { auto: S().settings.rules.autoScan });
-  if (cur.ev.v === 'deny') N.sound.play('deny'); else if (cur.ev.v === 'ok' && S().settings.rules.autoScan) N.sound.play('ok');
+  if (cur.ev.v === 'deny') N.sound.play('deny'); else if (S().settings.rules.autoScan) N.sound.play('ok');
 };
 
 /* ---------- panels that refresh live ---------- */
@@ -113,9 +116,9 @@ const feed = () => {
   return h`<div class="card"><div class="card-h"><h3>Recent check-ins <small>آخر اللي دخلوا</small></h3><span class="sp"></span><span class="live"><span class="live-dot"></span>Live</span></div>
   <div class="list feed">${list.length ? list.map(x => {
     const m = x.m ? R.mem(x.m) : null; const isNew = !seen.has(x.id); seen.add(x.id);
-    if (!m) return h`<div class="li ${isNew ? '' : 'nofx'}" style="${isNew ? '' : 'animation:none'}"><span class="av s" style="background:var(--vio)">${N.ini(x.gn)}</span><div class="grow"><div class="t1">${x.gn} <span class="tag vio">ضيف</span></div><div class="t2">ضيف ${(R.mem(x.host) || {}).name || ''}</div></div><span class="small mut num">${N.ft(x.t)}</span></div>`;
+    if (!m) return h`<div class="li ${isNew ? '' : 'nofx'}" style="${isNew ? '' : 'animation:none'}"><span class="av s" style="background:var(--vio)">${N.ini(x.gn)}</span><div class="grow"><div class="t1">${x.gn} <span class="tag vio">ضيف</span></div><div class="t2">ضيف ${(R.mem(x.host) || {}).name || ''}</div></div><span class="small mut num">${N.ft(x.t)}</span>${x.v ? h`<span class="tag">اتلغى</span>` : h`<button class="btn ghost sm icon" data-unin="${x.id}" aria-label="الغي الدخول">${ic('x', 's')}</button>`}</div>`;
     const sub = x.s && R.ix().sub.get(x.s); const p = sub && R.plan(sub.p);
-    return h`<div class="li click" data-open="${m.id}" style="${isNew ? '' : 'animation:none'}">${N.av(m, 's')}<div class="grow" style="min-width:0"><div class="t1 ell">${m.name}${x.v ? h` <span class="tag">اتلغى</span>` : ''}${x.ov ? h` <span class="tag warn">استثنائي</span>` : ''}</div><div class="t2 ell">${p ? p.ar : ''} · ${x.by === 'gate' ? 'البوابة' + (x.src === 'phone' ? ' بالموبايل' : ' بالكارت') : R.uname(x.by)}</div></div>${fl === 'all' ? N.flp(R.recFl(x), true) : ''}<span class="small mut num">${N.ft(x.t)}</span>${x.o ? h`<span class="pill nodot">خرج</span>` : ''}</div>`;
+    return h`<div class="li click" data-open="${m.id}" style="${isNew ? '' : 'animation:none'}">${N.av(m, 's')}<div class="grow" style="min-width:0"><div class="t1 ell">${m.name}${x.v ? h` <span class="tag">اتلغى</span>` : ''}${x.ov ? h` <span class="tag warn">استثنائي</span>` : ''}</div><div class="t2 ell">${p ? p.ar : ''} · ${x.by === 'gate' ? 'البوابة' + (x.src === 'phone' ? ' بالموبايل' : ' بالكارت') : R.uname(x.by)}</div></div>${fl === 'all' ? N.flp(R.recFl(x), true) : ''}<span class="small mut num">${N.ft(x.t)}</span>${x.o ? h`<span class="pill nodot">خرج</span>` : ''}${x.v ? '' : h`<button class="btn ghost sm icon" data-unin="${x.id}" title="دخول غلط؟ الغيه" aria-label="الغي الدخول">${ic('x', 's')}</button>`}</div>`;
   }) : N.empty('in', 'لسه محدش دخل النهارده', 'أول ما حد يدخل هيظهر هنا')}</div></div>`;
 };
 const side = () => {
@@ -125,14 +128,14 @@ const side = () => {
   const curH = new Date().getHours(); const mx = Math.max(1, ...hrs);
   const order = [...Array(24).keys()].map(i => (i + N.dayStart) % 24);
   const slots = R.slotsOn(N.today(), b).filter(x => x.end > now && !x.cx && (fl === 'all' || x.sl.fl === fl)).slice(0, 3);
-  const pts = S().pt.filter(x => x.st === 'plan' && N.today(x.at) === N.today() && (fl === 'all' || R.floorOf(R.mem(x.m)) === fl)).sort(N.by('at'));
+  const pts = S().pt.filter(x => x.st === 'plan' && R.mem(x.m) && N.today(x.at) === N.today() && (fl === 'all' || R.floorOf(R.mem(x.m)) === fl)).sort(N.by('at'));
   const ins = R.inside(b, now, fl).sort(N.by('t', -1));
-  const reqs = S().reqs.filter(r => r.st === 'new').length;
+  const reqs = R.reqOpen().length;
   return h`<div class="col" style="gap:14px">${N.dayBox()}
     <div class="card pad"><div class="row"><span class="dot ${open ? 'ok' : 'bad'}"></span><b>${open ? 'الفرع فاتح' : 'الفرع مقفول'}</b><span class="mut small">${R.hoursText(b)}</span><span class="sp"></span>${fl === 'all' ? h`<span class="pill nodot">الدورين</span>` : N.flp(fl)}</div>
       <div class="occ" style="margin-top:14px" title="الدخول حسب الساعة">${order.map(hh => h`<i class="${hh === curH ? 'now' : ''}" style="height:${(hrs[hh] / mx * 100).toFixed(0)}%" title="${N.fmin(hh * 60)}: ${hrs[hh]}"></i>`)}</div>
       <div class="row tiny mut" style="justify-content:space-between;margin-top:4px;direction:ltr"><span>4am</span><span>noon</span><span>8pm</span><span>4am</span></div></div>
-    ${reqs ? h`<a class="al ac" href="#/requests" style="width:100%"><span class="n">${reqs}</span><span>طلبات جاية من أبلكيشن الأعضاء</span></a>` : ''}
+    ${reqs ? h`<a class="al ac" href="#/requests" style="width:100%"><span class="n">${reqs}</span><span>طلبات مستنية رد</span></a>` : ''}
     <div class="card"><div class="card-h"><h3>Next classes <small>الكلاسات الجاية</small></h3><span class="sp"></span><a class="btn ghost sm" href="#/classes">الجدول</a></div>
       ${slots.length ? slots.map(x => h`<a class="li click" href="#/classes?d=${x.d}&s=${x.sl.id}"><span class="av s sq" style="background:${x.cls.color}">${ic('zap', 's')}</span><div class="grow"><div class="t1">${x.cls.ar} <span class="mut num">${N.fmin(x.sl.tm)}</span></div><div class="t2">${R.uname(x.sl.coach)}${fl === 'all' ? ' · ' + (x.sl.fl === 'f' ? 'سيدات' : 'رجالة') : ''}</div></div></a>`) : h`<div class="card-b mut small">مفيش كلاسات تاني النهارده</div>`}</div>
     ${pts.length ? h`<div class="card"><div class="card-h"><h3>Personal training <small>برايفت النهارده</small></h3></div>${pts.slice(0, 4).map(x => { const m = R.mem(x.m); return h`<div class="li click" data-open="${m.id}">${N.av(m, 's')}<div class="grow"><div class="t1">${m.name}</div><div class="t2">${R.uname(x.coach)}</div></div><span class="small num b">${N.ft(x.at)}</span></div>`; })}</div>` : ''}
@@ -153,7 +156,7 @@ const live = () => {
   N.set(N.$('#side'), side());
   const al = R.alerts();
   N.set(N.$('#alerts'), al.map(a => h`<a class="al ${a.tone}" href="${a.go}"><span class="n">${a.n}</span><span>${a.t}</span></a>`));
-  if (cur && !cur.done && !cur.bad) { const m = R.mem(cur.m.id); if (m) { const ev = R.evaluate(m, { b: N.branchId }); if (ev.v !== cur.ev.v || ev.reasons.length !== cur.ev.reasons.length) { cur.ev = ev; cur.m = m; paintVerdict(); } } }
+  if (cur && !cur.done && !cur.bad) { const m = R.mem(cur.m.id); if (m) { const ev = R.evaluate(m, { b: N.branchId }); if (ev.v !== cur.ev.v || JSON.stringify(ev.reasons.map(r => r.t)) !== JSON.stringify(cur.ev.reasons.map(r => r.t))) { cur.ev = ev; cur.m = m; paintVerdict(); } } }
 };
 
 N.views.desk = {
@@ -213,11 +216,14 @@ N.views.desk = {
       if (t2.closest('[data-dayclose]')) return N.dayPeek();
       const q = t2.closest('[data-q]');
       if (q) { const k = q.dataset.q; if (k === 'join') N.join(); if (k === 'day') N.dayPass(); if (k === 'members') N.go('#/members?find=1'); return; }
+      const un = t2.closest('[data-unin]');
+      if (un) { const x = R.ix() && S().ins.find(i => i.id === un.dataset.unin), m = x && x.m && R.mem(x.m); if (x && await N.confirm({ title: 'Undo entry', icon: 'in', text: 'نلغي دخول ' + (m ? m.name : x.gn) + ' الساعة ' + N.ft(x.t) + '؟' + (x.s ? ' لو اتخصمت حصة هترجع.' : ''), ok: 'الغي الدخول' })) undo(x.id); return; }
       const op = t2.closest('[data-open]'); if (op) { N.deskOpen(R.mem(op.dataset.open)); scrollTo({ top: 0, behavior: 'smooth' }); return; }
       const ob = t2.closest('[data-out]'); if (ob) { R.checkout(ob.dataset.out); N.toast('اتسجّل خروجه', 'ok'); live(); return; }
       if (!cur) return;
       if (t2.closest('[data-in]')) return doCheckin();
       if (t2.closest('[data-clear]')) return clear();
+      const cb2 = t2.closest('[data-cls]'); if (cb2) { const m = R.mem(cur.m.id); return N.classIn(cb2, m, clsPack(m)); }
       if (t2.closest('[data-undo]')) return undo(cur.done.id);
       if (t2.closest('[data-ov]')) { const r = await N.override(cur.m, cur.ev); if (r) { N.toast(cur.m.name + ' دخل استثنائي', 'warn'); N.deskDone(cur.m, r); live(); } return; }
       const fx = t2.closest('[data-fix]'); if (fx) { await N.fix(cur.ev.reasons[+fx.dataset.fix].fix, cur.m, cur.ev); return; }
@@ -239,7 +245,7 @@ N.TOURS.push(
     { go: '#/desk', sel: '#scan', t: 'كل حاجة من هنا', d: 'اكتب أول حروف من الاسم، أو آخر أرقام الموبايل، أو رقم العضوية. ولو معاك سكانر امسح الكارت على طول.' },
     { sel: '#scan', before: () => { const m = N.store.S.members.find(x => R.status(x).k === 'active' && x.photo && !R.inside().some(i => i.m === x.id)); if (m) N.deskOpen(m); }, t: 'النتيجة بلون واحد', d: 'أخضر يدخل، أصفر يدخل بس فيه ملاحظة، أحمر ميدخلش. السبب مكتوب، وجنبه زرار بيحل المشكلة.' },
     { sel: '[data-v] .vring', t: 'الحصص والأيام', d: 'الدايرة بتقولك فاضله كام حصة أو كام يوم على طول من غير ما تفتح حاجة.' },
-    { sel: '[data-in]', t: 'Enter وخلاص', d: 'اضغط الزرار أو Enter. بيتسجل الدخول وتتخصم الحصة، ولو غلطت فيه «تراجع» بيرجّعها.' },
+    { sel: '[data-in]', t: 'Enter وخلاص', d: 'اضغط الزرار أو Enter. بيتسجل الدخول وتتخصم الحصة. دخول غلط؟ علامة × جنب اسمه في «آخر اللي دخلوا» بتلغيه وترجّع الحصة، في أي وقت من اليوم.' },
   ] },
   { en: 'Entry camera', ar: 'كاميرا الدخول', icon: 'camera', perm: 'checkin', steps: [
     { go: '#/desk', sel: '#camb', t: 'نافذة لوحدها', d: 'بتفتح جنب السيستم وتفضل شغّالة. كمّل شغلك عادي، وأي عضو يوري الكود للكاميرا دخوله بيتسجل لوحده. رنّة خفيفة يعني دخل واتحسبت، وصوت تقيل يعني ميدخلش.' },

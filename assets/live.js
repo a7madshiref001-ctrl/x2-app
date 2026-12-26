@@ -28,8 +28,8 @@ const ev = {
   },
   req() {
     const m = pick(S().members.filter(x => ['active', 'expiring'].includes(R.status(x).k))); if (!m) return;
-    const k = pick(['freeze', 'renew', 'pt']);
-    N.tx(s => s.reqs.push({ id: N.uid('rq'), m: m.id, k, d: { freeze: 'مسافر أسبوع من بكرة', renew: 'عايز أجدد نفس الباقة', pt: 'عايز أسعار البرايفت' }[k], at: N.now(), st: 'new' }));
+    const k = pick(['program', 'issue', 'pt']);
+    N.tx(s => s.reqs.push({ id: N.uid('rq'), m: m.id, k, d: { program: 'عايز برنامج تمرين', issue: 'مشكلة · نضافة · الدش التاني مش شغال', pt: 'عايز يحجز برايفت' }[k], at: N.now(), st: 'new', src: 'app' }));
     return { t: m.name.split(' ')[0] + ' بعت طلب ' + R.REQ[k] + ' من الأبلكيشن', tone: 'info' };
   },
 };

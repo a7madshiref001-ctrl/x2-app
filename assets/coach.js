@@ -18,6 +18,10 @@ N.render = () => { if (N.me && !N.locked && N.$('#cv')) draw(); };
 N.home = () => '#';
 
 const myPacks = (all) => S().subs.filter(x => x.k === 'pt' && x.coach === N.me.id && (all || (x.st === 'ok' && x.e >= N.addD(N.today(), -14))));
+/* a member whose program request reception gave to this coach: they may write the program, nothing else */
+const myProgs = () => S().reqs.filter(r => r.k === 'program' && r.to === N.me.id && r.at2 > N.now() - 45 * N.DAY && R.mem(r.m));
+const waitProg = () => myProgs().filter(r => !S().progs.some(g => g.m === r.m && g.at >= r.at2)).sort(N.by('at2'));
+const leftOf = p => Math.max(0, p.n - (p.u || 0));
 const myClients = () => { const seen = new Map(); myPacks().forEach(p => { const m = R.mem(p.m); if (m && !seen.has(m.id)) seen.set(m.id, { m, pack: p }); }); return [...seen.values()]; };
 const saveSess = () => { try { sessionStorage.setItem(SK, JSON.stringify({ u: N.me.id, t: Date.now() })); } catch (e) { } };
 
@@ -30,8 +34,8 @@ const login = pre => {
     <div class="mp-card col" style="gap:14px"><div><div style="font:400 32px var(--fd)">Sign in</div><div class="mut">اختار اسمك واكتب الـ PIN</div></div>
       ${['m', 'f'].map(fl => h`<div class="lbl">${N.flp(fl)}</div><div class="chips">${coaches.filter(c => c.fl === fl).map(c => h`<button class="chip ${sel && sel.id === c.id ? 'on' : ''}" data-u="${c.id}">${N.av(c, 's')}${c.name}</button>`)}</div>`)}
       <div data-box ${sel ? '' : N.raw('hidden')}><div class="mut small" style="text-align:center;min-height:20px" data-msg>${sel ? 'PIN ' + R.uname(sel.id) : ''}</div><div data-pad></div></div>
-      <div class="tiny mut">PIN التجربة: كابتن عمر 6001 · كابتنة سلمى 6006</div></div>
-    <div class="mp-foot"><span class="demo-tag">DEMO</span> Built by ATHR</div></div>`);
+      ${N.isDemo() ? h`<div class="tiny mut">PIN التجربة: كابتن عمر 6001 · كابتنة سلمى 6006</div>` : ''}</div>
+    <div class="mp-foot">${N.isDemo() ? h`<span class="demo-tag">DEMO</span> ` : ''}Built by ATHR</div></div>`);
   const box = root.querySelector('[data-box]'), msg = root.querySelector('[data-msg]');
   root.onclick = e => { const b = e.target.closest('[data-u]'); if (!b) return; sel = R.user(b.dataset.u); N.$$('[data-u]', root).forEach(x => x.classList.toggle('on', x === b)); box.hidden = false; msg.textContent = 'PIN ' + R.uname(sel.id); msg.style.color = ''; pad.reset(); box.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
   pad = N.pinPad(root.querySelector('[data-pad]'), {
@@ -70,31 +74,52 @@ const today = v => {
   const pts = S().pt.filter(x => x.coach === N.me.id && N.today(x.at) === dk).sort(N.by('at'));
   const cls = R.slotsOn(dk, N.me.b).filter(x => x.sl.coach === N.me.id && !x.cx);
   const items = [...pts.map(x => ({ t: x.at, k: 'pt', x })), ...cls.map(x => ({ t: x.start, k: 'cls', x }))].sort(N.by('t'));
+  const late = S().pt.filter(x => x.coach === N.me.id && x.st === 'plan' && N.today(x.at) < dk && R.mem(x.m)).sort(N.by('at'));
+  const wk = [...Array(6).keys()].map(i => N.addD(dk, i + 1)).map(d => ({ d, L: [...S().pt.filter(x => x.coach === N.me.id && x.st === 'plan' && N.today(x.at) === d && R.mem(x.m)).map(x => ({ t: x.at, k: 'pt', x })), ...R.slotsOn(d, N.me.b).filter(x => x.sl.coach === N.me.id && !x.cx).map(x => ({ t: x.start, k: 'cls', x }))].sort(N.by('t')) })).filter(x => x.L.length);
+  const asks = waitProg();
   const next = items.find(i => (i.k === 'pt' ? i.x.st === 'plan' : true) && i.t + 50 * N.MIN > now);
   const hr = new Date().getHours();
   N.set(v, h`<div class="mp-hi"><div><div class="mut small">${hr < 12 ? 'صباح الخير' : 'مسا الخير'}</div><h1>${R.uname(N.me.id)}</h1></div>${N.flp(R.myFl(), true)}</div>
     <div class="grid g3" style="gap:8px">${[[pts.length, 'برايفت النهارده'], [cls.length, 'كلاسات'], [myClients().length, 'عميل']].map(x => h`<div class="card pad" style="text-align:center"><div class="num xb" style="font-size:26px" data-count="${x[0]}">${x[0]}</div><div class="tiny mut">${x[1]}</div></div>`)}</div>
     ${next ? h`<section class="mp-pass rise" style="margin-top:12px"><div class="tiny" style="opacity:.7;font-family:CG;font-weight:700">UP NEXT</div><div class="row" style="margin-top:6px"><div class="grow"><b style="font-size:22px">${next.k === 'pt' ? R.mem(next.x.m).name : next.x.cls.ar}</b><div class="small" style="opacity:.8">${N.ft(next.t)} · ${next.t > now ? 'بعد ' + N.mins(Math.round((next.t - now) / N.MIN)) : 'دلوقتي'}</div></div>${next.k === 'pt' ? N.av(R.mem(next.x.m), 'm') : h`<span class="small" style="opacity:.8">${next.x.sl.room}</span>`}</div></section>` : ''}
+    ${asks.length ? h`<div class="sec-t">PROGRAMS TO WRITE · برامج مطلوبة منك</div><div class="card">${asks.map(r => h`<div class="li">${N.av(R.mem(r.m), 's')}<div class="grow"><div class="t1">${R.mem(r.m).name}</div><div class="t2">${N.ago(r.at2)}</div></div><button class="btn sm pri" data-prog="${r.m}">اعمله برنامج</button></div>`)}</div>` : ''}
+    ${late.length ? h`<div class="sec-t">NOT CLOSED · حصص فاتت ولسه ما اتقفلتش</div><div class="card">${late.map(x => ptRow(x, true))}</div>` : ''}
     <div class="sec-t">TODAY · جدولك</div>
-    <div class="card">${items.length ? items.map(i => i.k === 'pt' ? ptRow(i.x) : clsRow(i.x)) : N.empty('calendar', 'مفيش حاجة النهارده', 'استريح يا كابتن')}</div>`);
+    <div class="card">${items.length ? items.map(i => i.k === 'pt' ? ptRow(i.x) : clsRow(i.x)) : N.empty('calendar', 'مفيش حاجة النهارده', 'استريح يا كابتن')}</div>
+    ${wk.length ? h`<div class="sec-t">NEXT 6 DAYS · الأيام الجاية</div>${wk.map(w => h`<div class="lbl" style="margin:10px 0 6px">${N.WD[N.wd(w.d)]} <small>${N.fd(N.parse(w.d))}</small></div><div class="card">${w.L.map(i => i.k === 'pt' ? ptRow(i.x) : clsRow(i.x))}</div>`)}` : ''}`);
   v.onclick = async e => {
-    const d = e.target.closest('[data-done]'); if (d) { const x = S().pt.find(y => y.id === d.dataset.done); R.ptDone(x, true); N.toast('الحصة اتسجلت لـ ' + R.mem(x.m).name.split(' ')[0], 'ok'); draw(); offerNext(x); return; }
-    const n = e.target.closest('[data-nos]'); if (n) { R.ptDone({ id: n.dataset.nos }, false); N.toast('اتسجل غياب', 'warn'); draw(); return; }
+    const mark = async (id, ok) => {
+      const x = S().pt.find(y => y.id === id); if (!x) return; const why = R.ptWhy(x); if (why) { N.toast(why, 'bad'); return draw(); }
+      const nm = R.mem(x.m).name.split(' ')[0];
+      if (!ok && !await N.confirm({ title: 'No-show', text: nm + ' ما جاش؟ الحصة هتتخصم من الباقة.', ok: 'أيوة، ما جاش' })) return;
+      if (!R.ptDone(x, ok)) return draw();
+      N.toast(ok ? 'الحصة اتسجلت لـ ' + nm : 'اتسجل إن ' + nm + ' ما جاش', ok ? 'ok' : 'warn'); draw(); if (ok) offerNext(x);
+    };
+    const d = e.target.closest('[data-done]'); if (d) return mark(d.dataset.done, true);
+    const n = e.target.closest('[data-nos]'); if (n) return mark(n.dataset.nos, false);
+    const un = e.target.closest('[data-undo]'); if (un) { N.toast(R.ptUndo(un.dataset.undo) ? 'رجعت زي ما كانت' : 'مش هينفع ترجع دلوقتي. كلّم المدير', 'warn'); draw(); return; }
+    const mv = e.target.closest('[data-mv]'); if (mv) return moveSess(mv.dataset.mv);
+    const pg = e.target.closest('[data-prog]'); if (pg) return pickProgram(R.mem(pg.dataset.prog), () => draw());
     const o = e.target.closest('[data-client]'); if (o) clientSheet(R.mem(o.dataset.client));
   };
 };
-const ptRow = x => {
-  const m = R.mem(x.m), pk = R.ix().sub.get(x.sub); const soon = x.at - 20 * N.MIN < N.now();
-  return h`<div class="li">${N.av(m, 's')}<div class="grow" style="min-width:0"><div class="t1 ell click" data-client="${m.id}">${m.name}</div><div class="t2">${N.ft(x.at)} · برايفت${pk ? ' · فاضل ' + (pk.n - pk.u) : ''}${m.med ? ' · ' + m.med : ''}</div></div>
-    ${x.st === 'plan' ? (soon ? h`<button class="btn sm ok" data-done="${x.id}">اتعملت</button><button class="btn sm" data-nos="${x.id}">ماجاش</button>` : h`<span class="pill ac">${N.ft(x.at)}</span>`) : N.pill(x.st === 'done' ? 'ok' : 'bad', x.st === 'done' ? 'اتعملت' : 'ماجاش')}</div>`;
+const ptRow = (x, day) => {
+  const m = R.mem(x.m), pk = R.ix().sub.get(x.sub); if (!m) return ''; const soon = x.at - 20 * N.MIN < N.now();
+  return h`<div class="li">${N.av(m, 's')}<div class="grow" style="min-width:0"><div class="t1 ell click" data-client="${m.id}">${m.name}</div><div class="t2">${day ? N.fdt(x.at) : N.ft(x.at)} · برايفت${pk ? ' · فاضل ' + leftOf(pk) : ''}${m.med ? ' · ' + m.med : ''}</div></div>
+    ${x.st === 'plan' ? (soon ? h`<button class="btn sm ok" data-done="${x.id}">اتعملت</button><button class="btn sm" data-nos="${x.id}">ماجاش</button>` : h`<button class="btn sm" data-mv="${x.id}">غيّر الميعاد</button>`) : h`${N.pill(x.st === 'done' ? 'ok' : 'bad', x.st === 'done' ? 'اتعملت' : x.st === 'no' ? 'ماجاش' : 'اتلغت')}${R.ptCanUndo(x) ? h`<button class="btn sm ghost" data-undo="${x.id}">رجّع</button>` : ''}`}</div>`;
+};
+const moveSess = async id => {
+  const x = S().pt.find(y => y.id === id), pk = x && R.ix().sub.get(x.sub); if (!pk) return;
+  const d = new Date(x.at), v = await N.ask({ title: 'Move session', text: 'اتفق مع العضو الأول، وبعدين اكتب الميعاد الجديد.', label: 'الميعاد', type: 'datetime-local', value: N.dk(x.at) + 'T' + N.p2(d.getHours()) + ':' + N.p2(d.getMinutes()), ok: 'غيّر' });
+  if (!v) return; const t = new Date(v).getTime(), why = R.ptBookWhy(pk, t, x.id); if (why) return N.toast(why, 'bad');
+  R.ptMove(x.id, t); N.toast('الميعاد بقى ' + N.fdt(t), 'ok'); draw();
 };
 const clsRow = x => h`<div class="li"><span class="av s sq" style="background:${x.cls.color}">${ic('zap', 's')}</span><div class="grow"><div class="t1">${x.cls.ar} · ${N.fmin(x.sl.tm)}</div><div class="t2">${x.sl.room} · ${x.sl.dur} دقيقة</div></div></div>`;
 const offerNext = async x => {
-  const pk = R.ix().sub.get(x.sub); if (!pk || pk.n - pk.u <= 0) return;
+  const pk = R.ix().sub.get(x.sub); if (!pk || leftOf(pk) - S().pt.filter(y => y.sub === pk.id && y.st === 'plan').length <= 0) return;
   const def = new Date(x.at + 2 * N.DAY); const v0 = N.dk(def.getTime()) + 'T' + N.p2(def.getHours()) + ':' + N.p2(def.getMinutes());
   const v = await N.ask({ title: 'Next session', text: 'فاضل ' + N.sess(pk.n - pk.u) + '. تحجز الجاية دلوقتي؟', label: 'الميعاد', type: 'datetime-local', value: v0, ok: 'احجز', required: false });
-  if (!v) return; const t = new Date(v).getTime();
-  if (S().pt.some(y => y.coach === N.me.id && y.st === 'plan' && Math.abs(y.at - t) < 55 * N.MIN)) return N.toast('عندك حصة تانية في الوقت ده', 'bad');
+  if (!v) return; const t = new Date(v).getTime(), why = R.ptBookWhy(pk, t); if (why) return N.toast(why, 'bad');
   R.ptBook(pk, t); N.toast('اتحجزت ' + N.fdt(t), 'ok'); draw();
 };
 
@@ -103,7 +128,7 @@ const clients = v => {
   let q = '';
   const paint = () => {
     const list = myClients().filter(x => !q || x.m.name.includes(q) || String(x.m.no).includes(q));
-    N.set(v.querySelector('#cl'), list.length ? list.map(({ m, pack }) => { const left = pack.n - pack.u; const li = R.lastIn(m); return h`<button class="card li click" style="width:100%;text-align:start;margin-bottom:8px;border-radius:16px" data-client="${m.id}">${N.av(m, 'm')}<div class="grow" style="min-width:0"><div class="t1">${m.name}</div><div class="t2">${m.goal || ''} · ${li ? 'آخر مرة ' + N.ago(li.t) : 'مجاش لسه'}</div><div class="bar ${left <= 2 ? 'warn' : 'ac'}" style="margin-top:6px;height:6px"><i style="width:${pack.u / pack.n * 100}%"></i></div></div><div style="text-align:center"><b class="num" style="font-size:20px">${left}</b><div class="tiny mut">فاضل</div></div></button>`; }) : N.empty('users', 'مفيش عملاء', 'لما حد يشترك برايفت معاك هيظهر هنا'));
+    N.set(v.querySelector('#cl'), list.length ? list.map(({ m, pack }) => { const left = leftOf(pack); const li = R.lastIn(m); return h`<button class="card li click" style="width:100%;text-align:start;margin-bottom:8px;border-radius:16px" data-client="${m.id}">${N.av(m, 'm')}<div class="grow" style="min-width:0"><div class="t1">${m.name}</div><div class="t2">${m.goal || ''} · ${li ? 'آخر مرة ' + N.ago(li.t) : 'مجاش لسه'}</div><div class="bar ${left <= 2 ? 'warn' : 'ac'}" style="margin-top:6px;height:6px"><i style="width:${Math.min(100, pack.u / pack.n * 100)}%"></i></div></div><div style="text-align:center"><b class="num" style="font-size:20px">${left}</b><div class="tiny mut">فاضل</div></div></button>`; }) : N.empty('users', 'مفيش عملاء', 'لما حد يشترك برايفت معاك هيظهر هنا'));
   };
   N.set(v, h`<h2 class="mp-h">Clients <small>عملائي</small></h2><div class="inp-ic" style="margin-bottom:12px">${ic('search', 's')}<input class="inp" placeholder="دوّر باسم أو رقم" data-live="1"></div><div id="cl"></div>`);
   v.querySelector('input').oninput = e => { q = e.target.value.trim(); paint(); };
@@ -132,7 +157,7 @@ const clientSheet = m => {
       h`<button class="btn" data-book>${ic('calendar', 's')} احجز حصة</button><span class="sp"></span><button class="btn pri" data-x2>تمام</button>`);
     N.seg(sh.body.querySelector('[data-tab]'), x => { t = x; paint(); });
     sh.foot.querySelector('[data-x2]').onclick = () => sh.close();
-    sh.foot.querySelector('[data-book]').onclick = async () => { const v = await N.ask({ title: 'Book session', label: 'الميعاد', type: 'datetime-local', value: N.dk(N.now() + N.DAY) + 'T19:00' }); if (!v) return; const tt = new Date(v).getTime(); if (!tt || tt < N.now()) return N.toast('الميعاد لازم يكون جاي', 'bad'); if (pack.n - pack.u <= 0) return N.toast('الباقة خلصت. العضو محتاج يجدد', 'warn'); R.ptBook(pack, tt); N.toast('اتحجزت ' + N.fdt(tt), 'ok'); };
+    sh.foot.querySelector('[data-book]').onclick = async () => { const v = await N.ask({ title: 'Book session', label: 'الميعاد', type: 'datetime-local', value: N.dk(N.now() + N.DAY) + 'T19:00' }); if (!v) return; const tt = new Date(v).getTime(); const cur = R.ix().sub.get(pack.id) || pack, why = R.ptBookWhy(cur, tt); if (why) return N.toast(why, 'bad'); R.ptBook(cur, tt); N.toast('اتحجزت ' + N.fdt(tt), 'ok'); };
   };
   sh.body.onclick = async e => {
     if (e.target.closest('[data-chg]')) return pickProgram(m, () => paint());
@@ -207,7 +232,7 @@ const programs = v => {
     if (e.target.closest('[data-new]')) return builder(null, null, () => draw());
     const ed = e.target.closest('[data-edit]'); if (ed) return builder(S().ptpl.find(x => x.id === ed.dataset.edit), null, () => draw());
     const gv = e.target.closest('[data-give]'); if (gv) {
-      const cl = myClients(); if (!cl.length) return N.toast('مفيش عملاء', 'warn');
+      const cl = myClients(); myProgs().forEach(r => { if (!cl.some(x => x.m.id === r.m)) cl.push({ m: R.mem(r.m) }); }); if (!cl.length) return N.toast('مفيش عملاء', 'warn');
       const md = N.modal({ body: h`<h3>Send to</h3><div class="list" style="margin-top:10px">${cl.map(({ m }) => h`<button class="li click" style="width:100%" data-m="${m.id}">${N.av(m, 's')}<span class="grow t1" style="text-align:start">${m.name}</span></button>`)}</div>` });
       md.body.onclick = ev => { const b = ev.target.closest('[data-m]'); if (!b) return; assign(R.mem(b.dataset.m), S().ptpl.find(x => x.id === gv.dataset.give)); md.close(); N.toast('البرنامج وصل', 'ok'); };
     }
@@ -218,11 +243,11 @@ const programs = v => {
 const me = v => {
   const u = N.me, mo = N.parse(N.today().slice(0, 8) + '01');
   const done = S().pt.filter(x => x.coach === u.id && x.st === 'done' && x.at >= mo), nos = S().pt.filter(x => x.coach === u.id && x.st === 'no' && x.at >= mo);
-  const earn = Math.round(N.sum(done, x => { const pk = R.ix().sub.get(x.sub); return pk ? pk.price / pk.n : 0; }) * u.ptPct / 100);
-  const week = [...Array(7).keys()].map(i => N.addD(N.today(), i)).map(d => ({ d, cls: R.slotsOn(d, u.b).filter(x => x.sl.coach === u.id) }));
+  const mine = S().pays.filter(p => p.cu === u.id && p.at >= mo && p.at < N.parse(N.addD(N.dk(mo), 32).slice(0, 8) + '01')), earn = Math.round(N.sum(mine, p => p.cs || 0));
+  const week = [...Array(7).keys()].map(i => N.addD(N.today(), i)).map(d => ({ d, cls: R.slotsOn(d, u.b).filter(x => x.sl.coach === u.id && !x.cx) }));
   const att = S().att.find(a => a.u === u.id && !a.o && N.today(a.i) === N.today());
   N.set(v, h`<h2 class="mp-h">Me <small>${N.MON[new Date().getMonth()]}</small></h2>
-    <section class="mp-pass"><div class="tiny" style="opacity:.7;font-family:CG;font-weight:700">THIS MONTH</div><div class="row" style="margin-top:8px"><div class="grow"><div class="num" style="font:800 34px CG" data-count="${earn}">${N.fmt(earn)}</div><div class="small" style="opacity:.8">ج.م عمولة برايفت (${u.ptPct}%)</div></div><div style="text-align:center"><div class="num" style="font:800 26px CG">${done.length}</div><div class="tiny" style="opacity:.7">حصة</div></div></div></section>
+    <section class="mp-pass"><div class="tiny" style="opacity:.7;font-family:CG;font-weight:700">THIS MONTH</div><div class="row" style="margin-top:8px"><div class="grow"><div class="num" style="font:800 34px CG" data-count="${earn}">${N.fmt(earn)}</div><div class="small" style="opacity:.8">ج.م نصيبك من البرايفت (النص)</div><div class="tiny" style="opacity:.7;margin-top:4px">بتستلمه من الاستقبال</div></div><div style="text-align:center"><div class="num" style="font:800 26px CG">${done.length}</div><div class="tiny" style="opacity:.7">حصة</div></div></div></section>
     <div class="grid g3" style="gap:8px;margin-top:12px">${[[nos.length, 'غياب برايفت'], [N.sum(week, w => w.cls.length), 'كلاس في الأسبوع'], [myClients().length, 'عميل']].map(x => h`<div class="card pad" style="text-align:center"><div class="num xb" style="font-size:22px">${x[0]}</div><div class="tiny mut">${x[1]}</div></div>`)}</div>
     <div class="card pad" style="margin-top:12px"><div class="row"><div class="grow"><b>${att ? 'موجود من ' + N.ft(att.i) : 'مش مسجّل حضور'}</b><div class="tiny mut">حضور وانصراف الكباتن</div></div><button class="btn ${att ? '' : 'pri'}" data-clock>${att ? 'انصراف' : 'حضور'}</button></div></div>
     <div class="sec-t">THIS WEEK · كلاساتك</div><div class="card">${week.filter(w => w.cls.length).map(w => h`<div class="li"><b style="width:70px">${N.WD[N.wd(w.d)]}</b><div class="grow small">${w.cls.map(x => x.cls.ar + ' ' + N.fmin(x.sl.tm)).join(' · ')}</div></div>`)}${!week.some(w => w.cls.length) ? h`<div class="card-b mut small">مفيش كلاسات الأسبوع ده</div>` : ''}</div>
@@ -243,9 +268,9 @@ const bootApp = async () => {
   try { who = await N.cloud.bootCoach(); }
   catch (e) { console.error(e); N.set(root, h`<div class="mp-login"><div class="mp-card" style="margin-top:30vh;text-align:center"><b>Can't reach the gym</b><p class="mut">مش قادرين نوصل للجيم. اتأكد من النت وجرّب تاني.</p><a class="btn pri" href="coach.html?app=1">جرّب تاني</a></div></div>`); return; }
   const u = who && who.kind === 'coach' && R.user(who.cid);
-  if (!u) { location.replace('member.html'); return; }
+  if (!u || !u.on) { location.replace('member.html'); return; }
   N.me = u; N.branchId = u.b || 'b1'; N.locked = false; app();
-  ST.on('change', e => { if (!e || !e.remote || !N.me) return; N.me = R.user(N.me.id) || N.me; if (!N.overlayOpen()) draw(); });
+  ST.on('change', e => { if (!e || !e.remote || !N.me) return; const u2 = R.user(N.me.id); if (!u2 || !u2.on) { location.replace('member.html'); return; } N.me = u2; if (!N.overlayOpen()) draw(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && N.cloud.syncNow) N.cloud.syncNow(); });
 };
 (async () => {

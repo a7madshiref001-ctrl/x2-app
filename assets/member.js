@@ -1,5 +1,5 @@
 /* X2 member app — English or Arabic, dark or light, in X2's colors on Apple's interface guidelines. Kept to the essentials:
-   entry code, plan, renew and pay, classes, workout. Reads and writes the same encrypted store as
+   entry code, plan, renewal, classes, workout. The first plan is always sold at reception; the app only renews. Reads and writes the same encrypted store as
    the staff system, so bookings and payments show up at reception and with the coach. */
 (() => {
 'use strict';
@@ -24,15 +24,15 @@ const cloudErr = e => {
   if (/wrong phone or password/i.test(m)) return L("That mobile and password don't match.", 'الرقم أو الباسورد مش مظبوطين.');
   if (/wrong code/i.test(m)) return L('That code is wrong or expired. Ask reception for a new one.', 'الكود غلط أو خلص. اطلب كود جديد من الاستقبال.');
   if (/too many/i.test(m)) return L('Too many tries. Try again in a few minutes.', 'محاولات كتير. جرّب بعد شوية.');
-  if (/phone exists/i.test(m)) return L('This number already has an account. Sign in, or ask reception for an app code.', 'الرقم ده عليه حساب بالفعل. سجّل دخول، أو اطلب كود الأبلكيشن من الاستقبال.');
   if (/password too short/i.test(m)) return L('Use a password of at least 6 characters.', 'الباسورد 6 حروف أو أرقام على الأقل.');
+  if (/password used by family/i.test(m)) return L('Someone on the same number uses this password. Choose a different one.', 'حد تاني على نفس الرقم بيستخدم الباسورد ده. اختار باسورد مختلف.');
   if (/weak password/i.test(m)) return L('That password is too easy to guess (like 123456 or your mobile number). Choose another.', 'الباسورد ده سهل يتخمّن (زي 123456 أو رقم موبايلك). اختار غيره.');
   return L('Something went wrong. Try again.', 'حصلت مشكلة. جرّب تاني.');
 };
 const applyPrefs = () => {
   const de = document.documentElement;
   de.lang = LANG; de.dir = AR() ? 'rtl' : 'ltr'; de.dataset.theme = THEME;
-  const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = THEME === 'light' ? '#F2F2F7' : '#000000';
+  const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = '#C20505'; /* the red at the top of every screen */
   const cs = document.querySelector('meta[name="color-scheme"]'); if (cs) cs.content = THEME;
 };
 applyPrefs();
@@ -187,6 +187,7 @@ const openPage = (title, fn) => {
   pages.push(pg);
   pushLayer(() => { pages.splice(pages.indexOf(pg), 1); if (pg.bye) pg.bye(); el.remove(); if (!pages.length) document.body.style.overflow = ''; refresh(); });
   el.querySelector('[data-back]').onclick = () => back();
+  el.addEventListener('scroll', () => el.classList.toggle('sc', el.scrollTop > 24), { passive: true });
   pg.draw(); pg.b.classList.add('enter');
   return pg;
 };
@@ -212,9 +213,28 @@ const myReqs = () => S().reqs.filter(r => r.m === me.id);
 const pendingOrders = () => myReqs().filter(r => r.k === 'pay' && r.st === 'new');
 const orderTitle = o => o ? o.lines.map(lineN).join(' + ') : L('Order', 'طلب');
 const myProg = () => S().progs.filter(x => x.m === me.id).pop();
-const req = (k, d, o) => {
-  N.tx(s => { s.reqs.push(Object.assign({ id: N.uid('rq'), m: me.id, k, d, at: N.now(), st: 'new', src: 'app' }, o ? { o } : {})); N.audit.add(s, 'request.new', 'member', me.id, me.name + ' · ' + (R.REQ[k] || k) + ' · ' + d); });
+const openReq = k => myReqs().find(r => r.k === k && r.st === 'new');
+const canRenew = () => R.canRenewApp(me);
+/* a request is "sent" when the server has it; until then it is on its way */
+const sent = r => !LIVE || N.cloud.has('reqs', r.id);
+const req = (k, d, o, more) => {
+  const r = Object.assign({ id: N.uid('rq'), m: me.id, k, d, at: N.now(), st: 'new', src: 'app' }, o ? { o } : {}, more || {});
+  if (LIVE && k === 'pay') N.cloud.outbox.put(r);
+  N.tx(s => { if (!s.reqs.some(x => x.id === r.id)) s.reqs.push(JSON.parse(JSON.stringify(r))); N.audit.add(s, 'request.new', 'member', me.id, me.name + ' · ' + (R.REQ[k] || k) + ' · ' + d); });
+  return r;
 };
+/* a payment that never left the phone (the app was closed, the line dropped) goes up the next time the app opens */
+const resend = async () => {
+  const r = await N.cloud.outbox.get(); if (!r) return;
+  if (!me || r.m !== me.id || N.now() - r.at > 3 * N.DAY || S().reqs.some(x => x.id === r.id)) return N.cloud.outbox.del();
+  N.tx(s => { if (!s.reqs.some(x => x.id === r.id)) s.reqs.push(r); });
+  toast(L('Sending the payment you started earlier', 'بنبعت الدفع اللي بدأته قبل كده'));
+};
+const watchOutbox = () => {
+  ST.on('cloud', async () => { const r = await N.cloud.outbox.get(); if (r && N.cloud.has('reqs', r.id)) { await N.cloud.outbox.del(); refreshSoft(); } });
+  ST.on('refused', L0 => { if (L0.some(x => x.c === 'reqs')) { N.cloud.outbox.del(); toast(L('That was not accepted. Check the price and try again, or talk to reception.', 'الطلب ما اتقبلش. راجع السعر وجرّب تاني، أو كلّم الاستقبال.'), 'bad'); refreshSoft(); } });
+};
+const refreshSoft = () => { const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return; refresh(); };
 /* ================= welcome, sign in, join ================= */
 const welcome = () => {
   clearInterval(qrT); stopRest();
@@ -224,13 +244,13 @@ const welcome = () => {
   const demo = LIVE ? [] : [S().members.find(m => m.g === 'm' && m.photo && ok(m) && progs.has(m.id) && R.ptPacks(m).length), S().members.find(m => m.g === 'm' && ok(m) && progs.has(m.id)), S().members.find(m => m.g === 'f' && ok(m) && progs.has(m.id))].filter(Boolean).filter((m, i, a) => a.indexOf(m) === i);
   N.set(root, h`<div class="wel"><img class="wel-bg" src="${IMG}welcome.webp" alt=""><div class="wel-top">${langSw()}</div>
     <div class="wel-in"><img class="wel-mk" src="${IMG}mark.webp" alt="X2"><div class="wel-gym" dir="ltr">GYM</div><div class="wel-tag" dir="ltr"><i></i>Stronger everyday<i></i></div></div>
-    <div class="wel-cta"><button class="btn red xl block" data-w="signin">${L('Sign in', 'تسجيل الدخول')}</button><button class="btn line xl block" data-w="join">${L('Join X2', 'اشترك في X2')}</button>
+    <div class="wel-cta"><button class="btn red xl block" data-w="signin">${L('Sign in', 'تسجيل الدخول')}</button><button class="btn line xl block" data-w="join">${L('New to X2?', 'لسه مش مشترك؟')}</button>
       ${demo.length ? h`<div class="demo"><div class="row"><span class="badge">${L('Demo', 'ديمو')}</span><span class="tiny mute">${L('Try it as a member', 'جرّبه كعضو')}</span></div><div class="chips">${demo.map(m => h`<button class="chip" data-demo="${m.id}">${av(m, 's')}<span><bdi>${first(m.name)}</bdi> · ${m.g === 'f' ? L('Ladies', 'سيدات') : L('Men', 'رجالة')}</span></button>`)}</div></div>` : ''}
       <div class="foot">${L('Built by', 'تنفيذ')} <b>ATHR</b></div></div></div>`);
   root.onclick = e => {
     const d = e.target.closest('[data-demo]'); if (d) { signIn(R.mem(d.dataset.demo)); return; }
     const w = e.target.closest('[data-w]'); if (!w) return;
-    if (w.dataset.w === 'signin') (LIVE ? signInLive : signInSheet)(); else joinPage();
+    if (w.dataset.w === 'signin') (LIVE ? signInLive : signInSheet)(); else newHere();
   };
 };
 const signIn = m => { me = m; save(); tab = 'home'; root.onclick = null; backAll(() => shell()); };
@@ -239,7 +259,7 @@ const signInSheet = () => {
   const sh = sheet(L('Sign in', 'تسجيل الدخول'));
   sh.set(h`<form class="form" autocomplete="off" novalidate><div class="field"><label for="f-no">${L('Member number', 'رقم العضوية')}</label><input class="inp num" id="f-no" name="no" inputmode="numeric" placeholder="1042" autocomplete="off"></div>
     <div class="field"><label for="f-ph">${L('Mobile number', 'رقم الموبايل')}</label><input class="inp num" id="f-ph" name="ph" inputmode="tel" placeholder="01X XXXX XXXX" autocomplete="tel"></div>
-    <div class="err" data-err role="alert"></div><button class="btn red block xl">${L('Sign in', 'دخول')}</button><p class="tiny mute" style="text-align:center">${L('No member number yet? Ask reception, or join from the app.', 'لسه معندكش رقم عضوية؟ اسأل الاستقبال، أو اشترك من الأبلكيشن.')}</p></form>`);
+    <div class="err" data-err role="alert"></div><button class="btn red block xl">${L('Sign in', 'دخول')}</button><p class="tiny mute" style="text-align:center">${L('No member number yet? Ask reception.', 'لسه معندكش رقم عضوية؟ اسأل الاستقبال.')}</p></form>`);
   const f = sh.b.querySelector('form'), err = sh.b.querySelector('[data-err]');
   setTimeout(() => f.no.focus(), 350);
   f.onsubmit = e => {
@@ -263,8 +283,8 @@ const signInLive = () => {
   sh.set(h`<form class="form" novalidate><div class="field"><label for="f-ph">${L('Mobile number', 'رقم الموبايل')}</label><input class="inp num" id="f-ph" name="ph" inputmode="tel" placeholder="01X XXXX XXXX" autocomplete="tel"></div>
     ${pwField('f-pw', L('Password', 'الباسورد'), 'current-password')}
     <div class="err" data-err role="alert"></div><button class="btn red block xl">${L('Sign in', 'دخول')}</button>
-    <button type="button" class="btn line block" data-act-code>${L('First time? Use the code from reception', 'أول مرة؟ ادخل بالكود اللي من الاستقبال')}</button>
-    <p class="tiny mute" style="text-align:center">${L('Reception gives every member and coach a 6-digit code to set up the app.', 'الاستقبال بيدّي كل عضو وكل كابتن كود من 6 أرقام عشان يفعّل الأبلكيشن.')}</p></form>`);
+    <button type="button" class="btn line block" data-act-code>${L('First time, or forgot your password? Use a code', 'أول مرة أو نسيت الباسورد؟ ادخل بكود')}</button>
+    <p class="tiny mute" style="text-align:center">${L('Reception gives you a 6-digit code to set up the app or change your password.', 'الاستقبال بيدّيك كود من 6 أرقام تفعّل بيه الأبلكيشن أو تغيّر الباسورد.')}</p></form>`);
   const f = sh.b.querySelector('form'), err = sh.b.querySelector('[data-err]'), btn = f.querySelector('.btn.red');
   sh.b.querySelector('[data-act-code]').onclick = () => sh.close(() => activateLive());
   setTimeout(() => f.ph.focus(), 350);
@@ -297,60 +317,20 @@ const activateLive = () => {
     catch (x) { err.textContent = cloudErr(x); btn.disabled = false; }
   };
 };
-const joinPage = () => {
-  const d = { step: 1, name: '', ph: '', g: 'm', goal: 'لياقة', plan: 'm1' };
-  const redraw = () => { pg.draw(); pg.el.scrollTop = 0; };
-  const pg = openPage(L('Join X2', 'اشترك في X2'), (b) => {
-    const plans = S().plans.filter(p => p.on && ['time', 'sess'].includes(p.k));
-    if (d.step === 1) {
-      N.set(b, h`<div class="dots"><i class="on"></i><i></i><i></i></div><h1 class="h1" style="margin:16px 0 6px">${L('About you', 'عرّفنا بيك')}</h1><p class="soft small">${L('Two floors, one standard. Pick yours.', 'دورين بنفس المستوى. اختار دورك.')}</p>
-        <form class="form" style="margin-top:20px" novalidate autocomplete="off">
-          <div class="field"><label for="j-n">${L('Full name', 'الاسم بالكامل')}</label><input class="inp" id="j-n" name="name" value="${d.name}" autocomplete="name" dir="auto"></div>
-          <div class="field"><label for="j-p">${L('Mobile number', 'رقم الموبايل')}</label><input class="inp num" id="j-p" name="ph" value="${d.ph}" inputmode="tel" placeholder="01X XXXX XXXX" autocomplete="tel"></div>
-          ${LIVE ? pwField('j-pw', L('Choose a password', 'اختار باسورد'), 'new-password') : ''}
-          <div class="field"><label>${L('Your floor', 'دورك')}</label><div class="pick">${[['m', L("Men's floor", 'دور الرجالة')], ['f', L("Ladies' floor", 'دور السيدات')]].map(x => h`<button type="button" class="${d.g === x[0] ? 'on' : ''}" data-g="${x[0]}">${x[1]}</button>`)}</div></div>
-          <div class="field"><label>${L('Your goal', 'هدفك')}</label><div class="pick">${GOALS.slice(0, 4).map(x => h`<button type="button" class="${d.goal === x[0] ? 'on' : ''}" data-goal="${x[0]}">${goalT(x)}</button>`)}</div></div>
-          <div class="err" data-err role="alert"></div><button class="btn red block xl">${L('Continue', 'كمّل')}</button></form>`);
-      const f = b.querySelector('form'), err = b.querySelector('[data-err]');
-      b.onclick = e => { const g = e.target.closest('[data-g]'); if (g) { d.g = g.dataset.g; b.querySelectorAll('[data-g]').forEach(x => x.classList.toggle('on', x === g)); } const o = e.target.closest('[data-goal]'); if (o) { d.goal = o.dataset.goal; b.querySelectorAll('[data-goal]').forEach(x => x.classList.toggle('on', x === o)); } };
-      f.onsubmit = e => {
-        e.preventDefault(); d.name = f.name.value.trim().replace(/\s+/g, ' '); d.ph = N.normPhone(digits(f.ph.value));
-        if (d.name.length < 3 || !/\s/.test(d.name)) { err.textContent = L('Please write your first and last name.', 'اكتب اسمك الأول واسم العيلة.'); f.name.focus(); return; }
-        if (!N.okPhone(d.ph)) { err.textContent = L('Use an Egyptian mobile number, 11 digits.', 'اكتب رقم موبايل مصري، 11 رقم.'); f.ph.focus(); return; }
-        if (LIVE) { d.pw = f.pw.value; if (d.pw.length < 6) { err.textContent = L('Choose a password of at least 6 characters.', 'اختار باسورد 6 حروف أو أرقام على الأقل.'); f.pw.focus(); return; } }
-        if (!LIVE && R.dupes(d.ph).length) { err.textContent = L('This number already has an account. Sign in instead.', 'الرقم ده عليه حساب بالفعل. سجّل دخول بيه.'); return; }
-        d.step = 2; b.onclick = null; redraw();
-      };
-    } else {
-      N.set(b, h`<div class="dots"><i class="on"></i><i class="on"></i><i></i></div><div class="row" style="margin:16px 0 6px"><h1 class="h1 grow">${L('Pick a plan', 'اختار باقتك')}</h1>${plans.some(p => p.demo) ? h`<span class="badge">${L('Demo prices', 'أسعار تجريبية')}</span>` : ''}</div><p class="soft small">${L('You pay in the next step. Your plan starts once the payment is confirmed.', 'هتدفع في الخطوة الجاية. اشتراكك يبدأ أول ما الدفع يتأكد.')}</p>
-        <div style="margin-top:18px">${plans.map(p => planCard(p, d.plan === p.id))}</div>
-        <button class="btn red block xl" data-next style="margin-top:18px">${L('Continue to payment', 'كمّل للدفع')}</button><button class="btn ghost block" data-prev style="margin-top:6px">${L('Back', 'رجوع')}</button>`);
-      b.onclick = e => {
-        const p = e.target.closest('[data-plan]'); if (p) { d.plan = p.dataset.plan; b.querySelectorAll('[data-plan]').forEach(x => x.classList.toggle('on', x === p)); return; }
-        if (e.target.closest('[data-prev]')) { d.step = 1; redraw(); return; }
-        const nx = e.target.closest('[data-next]');
-        if (nx && LIVE) {
-          if (nx.disabled) return; nx.disabled = true;
-          const planId = d.plan;
-          N.cloud.memberJoin({ name: d.name, ph: d.ph, g: d.g, goal: d.goal }, d.pw)
-            .then(who => { const m = R.mem(who.mid); if (!m) throw new Error('no member'); me = m; save(); tab = 'home'; root.onclick = null; backAll(() => { shell(); checkoutPage({ kind: 'plan', plan: planId, welcome: true }); }); })
-            .catch(x => { nx.disabled = false; toast(cloudErr(x), 'warn'); if (/phone exists/.test(x.message)) { d.step = 1; redraw(); } });
-          return;
-        }
-        if (e.target.closest('[data-next]')) {
-          const m = R.addMember({ name: d.name, ph: d.ph, g: d.g, dob: '', src: 'app', em: null, goal: d.goal, photo: null, tags: [], b: 'b1' });
-          me = m; save(); tab = 'home'; root.onclick = null;
-          const planId = d.plan;
-          backAll(() => { shell(); checkoutPage({ kind: 'plan', plan: planId, welcome: true }); });
-        }
-      };
-    }
-  });
-};
-const planCard = (p, on) => h`<button class="plan ${on ? 'on' : ''}" data-plan="${p.id}">${p.pop ? h`<span class="tag red pop">${L('Most popular', 'الأكثر طلبًا')}</span>` : ''}<div class="plan-h"><b>${planN(p)}</b><span class="p num">${egp(p.price)}</span></div><div class="perks">${perks(p).map(x => h`<span>${x}</span>`)}</div></button>`;
+/* nobody becomes a member from the app: this shows the plans and says where to start */
+const newHere = () => openPage(L('New to X2', 'لسه مش مشترك'), b => {
+  const plans = S().plans.filter(p => p.on && ['time', 'sess'].includes(p.k) && p.tag !== 'student');
+  N.set(b, h`<h1 class="h1" style="margin:4px 0 8px">${L('Start at reception', 'أول اشتراك من الاستقبال')}</h1><p class="soft">${L('Reception sets up your first plan and gives you a code. After that you renew from the app.', 'الاستقبال بيعملك أول اشتراك ويدّيك كود الأبلكيشن. بعد كده بتجدّد من هنا.')}</p>
+    <div class="row" style="margin:22px 0 10px"><span class="lbl grow">${L('Plans', 'الباقات')}</span>${plans.some(p => p.demo) ? h`<span class="badge">${L('Demo prices', 'أسعار تجريبية')}</span>` : ''}</div>
+    ${plans.map(p => h`<div class="plan" style="cursor:default"><div class="plan-h"><b>${planN(p)}</b><span class="p num">${egp(p.price)}</span></div><div class="perks">${perks(p).map(x => h`<span>${x}</span>`)}</div></div>`)}
+    <a class="btn line block xl" href="https://m.me/x2gym.benisuef" target="_blank" rel="noopener" style="margin-top:18px">${ic('msg', 's')} ${L('Message us', 'ابعتلنا رسالة')}</a>`);
+});
+const planCard = (p, on) => h`<button class="plan ${p.pop ? 'hot' : ''} ${on ? 'on' : ''}" data-plan="${p.id}">${p.pop ? h`<span class="tag red pop">${L('Most popular', 'الأكثر طلبًا')}</span>` : ''}<div class="plan-h"><b>${planN(p)}</b><span class="p num">${egp(p.price)}</span></div><div class="perks">${perks(p).map(x => h`<span>${x}</span>`)}</div></button>`;
 
 /* ================= shell & tabs ================= */
 const TABS = [['home', 'home', 'Home', 'الرئيسية'], ['classes', 'calendar', 'Classes', 'الكلاسات'], ['train', 'dumbbell', 'Train', 'التمرين'], ['me', 'user', 'Account', 'حسابي']];
+/* the page starts on red; once it scrolls, the strip under the clock goes back to the page color */
+addEventListener('scroll', () => document.body.classList.toggle('sc', scrollY > 24), { passive: true });
 const shell = () => {
   N.set(root, h`<div class="app"><main class="view" id="view"></main><nav class="tabs" aria-label="${L('Main', 'القايمة')}">${TABS.map(t => h`<button data-tab="${t[0]}" class="${t[0] === tab ? 'on' : ''}" ${t[0] === tab ? raw('aria-current="page"') : ''}>${ic(t[1])}<span>${L(t[2], t[3])}</span></button>`)}</nav></div>`);
   root.querySelector('.tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) goTab(b.dataset.tab); };
@@ -358,7 +338,7 @@ const shell = () => {
 };
 const goTab = t => { tab = t; N.$$('.tabs button').forEach(b => { const on = b.dataset.tab === t; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); if (t !== 'train') stopRest(); draw(true); scrollTo(0, 0); };
 const draw = anim => {
-  clearInterval(qrT); const v = N.$('#view'); if (!v || !me) return;
+  clearInterval(qrT); const v = N.$('#view'); if (!v || !me) return; document.body.dataset.tab = tab;
   me = R.mem(me.id) || me;
   v.onclick = null; v.oninput = null;
   homeAnim = !!anim; VIEWS[tab](v); homeAnim = false;
@@ -369,7 +349,7 @@ const refresh = () => { if (!me) return; me = R.mem(me.id) || me; if (pages.leng
 /* ================= HOME ================= */
 const feed = () => {
   const out = [], st = R.status(me);
-  myReqs().filter(r => r.st !== 'new' && r.at2 && !(r.k === 'pay' && r.st === 'done')).forEach(r => out.push({ t: r.at2, i: r.st === 'done' ? 'check' : 'x', ti: reqN(r.k) + (r.st === 'done' ? L(': done', ': اتنفذ') : L(': declined', ': اترفض')), s: r.k === 'pay' ? orderTitle(r.o) : (r.why || '') }));
+  myReqs().filter(r => r.src === 'app' && r.st !== 'new' && r.at2 && r.by !== 'app' && !(r.k === 'pay' && r.st === 'done')).forEach(r => out.push({ t: r.at2, i: r.st === 'done' ? 'check' : 'x', ti: reqN(r.k) + (r.st === 'done' ? (r.ans ? L(': reception replied', ': الاستقبال رد') : L(': done', ': اتنفذ')) : L(': declined', ': اترفض')), s: [r.k === 'pay' ? orderTitle(r.o) : '', reqAnswer(r)].filter(Boolean).join(' · ') }));
   R.invsOf(me).filter(i => i.st !== 'void' && i.at > N.now() - 30 * N.DAY).forEach(i => out.push({ t: i.at, i: 'receipt', ti: L('Payment received', 'الدفع وصل'), s: egp(R.paid(i)) + ' · ' + i.lines.map(lineN).join(' + ') }));
   const pt = (R.ix().pt.get(me.id) || []).find(x => x.st === 'plan' && x.at > N.now() && x.at < N.now() + 26 * N.HOUR);
   if (pt) out.push({ t: pt.at - 24 * N.HOUR, i: 'award', ti: L('Personal training ' + relTs(pt.at).toLowerCase(), 'برايفت ' + relTs(pt.at)), s: fTs(pt.at) + L(' with ', ' مع ') + coachN(pt.coach) });
@@ -377,13 +357,20 @@ const feed = () => {
   const bal = R.balance(me); if (bal.due) out.push({ t: N.bdStart() + 1, i: 'wallet', ti: L(egp(bal.due) + ' due', 'عليك ' + egp(bal.due)), s: bal.next ? L('By ', 'قبل ') + fDate(bal.next) : '' });
   return out.filter(x => x.t <= N.now()).sort(N.by('t', -1)).slice(0, 30);
 };
+const reqAnswer = r => {
+  if (r.by === 'app') return L('You cancelled it', 'إنت اللي لغيته');
+  if (r.k === 'pay' && r.st === 'done') { const i = S().invs.find(x => x.req === r.id), due = i ? R.due(i) : 0; if (due > 0) return L('Received ' + egp(R.paid(i)) + '. Still to pay: ' + egp(due), 'وصل ' + egp(R.paid(i)) + '. باقي عليك ' + egp(due)); }
+  return r.ans || r.why || '';
+};
 const seenKey = () => 'x2.seen.' + me.id;
 const unread = () => { const s = +localStorage.getItem(seenKey()) || 0; return feed().filter(x => x.t > s).length; };
 
 const alerts = () => {
   const st = R.status(me), sub = st.sub, out = [], p = sub && R.plan(sub.p);
   const pend = pendingOrders(), nx = sub && R.nextSub(me, sub);
-  if (pend.length) out.push({ i: 'clock', tone: 'warn', t: L('Payment under review', 'الدفع بيتراجع'), s: pend.length > 1 ? L(pend.length + ' orders waiting', pl(pend.length, 'order') + ' مستنية') : orderTitle(pend[0].o), act: 'payments', a: L('View', 'عرض') });
+  const last = myReqs().filter(r => r.k === 'pay' && r.st === 'no' && r.by !== 'app' && N.now() - (r.at2 || 0) < 3 * N.DAY).pop();
+  if (last && !pend.length) out.push({ i: 'alert', tone: 'bad', t: L('Payment declined', 'الدفع اترفض'), s: last.why || L('Talk to reception', 'كلّم الاستقبال'), act: 'requests', a: L('View', 'عرض') });
+  if (pend.length) out.push({ i: 'clock', tone: 'warn', t: pend.every(sent) ? L('Payment under review', 'الدفع بيتراجع') : L('Sending your payment', 'الدفع بيتبعت'), s: pend.length > 1 ? L(pend.length + ' orders waiting', pl(pend.length, 'order') + ' مستنية') : orderTitle(pend[0].o), act: 'payments', a: L('View', 'عرض') });
   const bal = R.balance(me); if (bal.due) out.push({ i: 'wallet', t: L(egp(bal.due) + ' due', 'عليك ' + egp(bal.due)), s: bal.next ? L('By ', 'قبل ') + fDate(bal.next) : L('Pay any time', 'ادفع في أي وقت'), act: 'paydue', a: L('Pay', 'ادفع') });
   /* renewing lives on the entry card itself, so no renew alert here */
   if (nx) out.push({ i: 'calendar', tone: 'ok', t: L('Next plan starts ', 'اشتراكك الجاي بيبدأ ') + fDate(nx.s), s: planN(R.plan(nx.p)) });
@@ -483,7 +470,7 @@ const home = v => {
       <div class="pass-mid"><button class="qr" data-act="qr" aria-label="${L('Show my entry code', 'اعرض كود الدخول')}"><div id="qr"></div><div class="qr-bar"><i id="qrbar"></i></div></button>
         <div class="pass-info grow"><div class="lbl">${planN(p)}</div>${sub && !['none', 'expired', 'used'].includes(st.k) ? h`<b class="big num">${left}</b><div class="small soft">${unit}${total ? h` <span class="mute">${L('of', 'من')} ${total}</span>` : ''}</div><div class="tiny mute" style="margin-top:4px">${st.k === 'future' ? L('Starts ', 'بيبدأ ') + fDate(sub.s) : L('Until ', 'لحد ') + fDate(sub.e, true)}</div>` : h`<b class="big">—</b><div class="small soft">${stN(st)}</div>`}</div></div>
       ${planBar(st, homeAnim)}
-      <div class="pass-foot"><span class="num">#${me.no}</span><span>${floorN(me)}</span><button class="pass-renew" data-act="renew"><span>${st.k === 'none' ? L('Get a plan', 'اختار باقة') : L('Renew', 'جدّد')}</span>${chev}</button></div></section>
+      <div class="pass-foot"><span class="num">#${me.no}</span><span>${floorN(me)}</span>${canRenew() ? h`<button class="pass-renew" data-act="renew"><span>${L('Renew', 'جدّد')}</span>${chev}</button>` : ''}</div></section>
     ${al.length ? h`<div class="stack" style="margin-top:12px">${al.map(alertRow)}</div>` : ''}
     ${np ? h`<div class="sec"><div class="sec-h"><span class="lbl">${L('Up next', 'الجاي')}</span></div><div class="list">${np ? row({ i: 'award', t: L('Personal training', 'برايفت'), s: fWhen(np.at) + ' · ' + coachN(np.coach), act: 'coach' }) : ''}</div></div>` : ''}
     <div class="sec">${liveCard()}</div>
@@ -509,7 +496,8 @@ const qrSheet = () => {
 /* ================= CLASSES ================= */
 const clsCard = x => {
   const t = fMin(x.sl.tm).split(' ');
-  return h`<article class="cls ${x.cx ? 'off' : ''}"><div class="cls-t"><b>${t[0]}</b><small>${t[1]}</small></div><div class="cls-m grow"><b>${clsN(x.cls)}</b><span>${L(x.sl.dur + ' min', x.sl.dur + ' دقيقة')} · <bdi>${coachN(x.sl.coach)}</bdi></span>${x.cx ? h`<span class="full">${L('Cancelled by the gym', 'الجيم لغاه')}</span>` : ''}</div></article>`;
+  const im = x.cls && /^cls\/[\w-]+\.webp$/.test(x.cls.img || '') ? x.cls.img : '';
+  return h`<article class="cls ${x.cx ? 'off' : ''}">${im ? h`<img class="cls-p" src="assets/img/${im}" alt="" loading="lazy">` : ''}<div class="cls-t"><b>${t[0]}</b><small>${t[1]}</small></div><div class="cls-m grow"><b>${clsN(x.cls)}</b><span>${L(x.sl.dur + ' min', x.sl.dur + ' دقيقة')} · <bdi>${coachN(x.sl.coach)}</bdi></span>${x.cx ? h`<span class="full">${L('Cancelled by the gym', 'الجيم لغاه')}</span>` : ''}</div></article>`;
 };
 const dayChip = (d, i, on, attr) => h`<button class="chip ${on ? 'on' : ''}" ${raw(attr + '="' + i + '"')}>${i === 0 ? todayW() : wdN(dOf(d).getDay())}<small>${dOf(d).getDate()}</small></button>`;
 const classes = v => {
@@ -520,7 +508,7 @@ const classes = v => {
   N.set(v, h`<div class="top"><div class="grow"><h1 class="h1">${L('Classes', 'الكلاسات')}</h1><div class="eb">${floorN(me)}</div></div></div>
     <div class="chips">${days.map((d, i) => dayChip(d, i, i === cDay, 'data-day'))}</div>
     <div class="stack" style="margin-top:16px">${list.map(clsCard)}${!list.length ? h`<div class="card">${empty('calendar', L('No more classes this day', 'مفيش كلاسات تانية اليوم ده'), L('Try another day.', 'جرّب يوم تاني.'))}</div>` : ''}</div>
-    ${list.length ? inPlan ? h`<p class="tiny mute" data-clsnote style="margin-top:16px;text-align:center">${L('Classes are in your plan. No booking, just come on time.', 'الكلاسات ضمن باقتك. من غير حجز، تعالى في الميعاد.')}</p>` : h`<div class="card" data-clsnote style="margin-top:16px;text-align:center"><div class="h3">${L('Classes are not in your plan', 'الكلاسات مش في باقتك')}</div><button class="btn sm red" style="margin-top:12px" data-act="renew" data-arg="cls">${L('Get access', 'اشترك')}</button></div>` : ''}`);
+    ${list.length ? inPlan ? h`<p class="tiny mute" data-clsnote style="margin-top:16px;text-align:center">${L('Classes are in your plan. No booking, just come on time.', 'الكلاسات ضمن باقتك. من غير حجز، تعالى في الميعاد.')}</p>` : h`<div class="card" data-clsnote style="margin-top:16px;text-align:center"><div class="h3">${L('Classes are not in your plan', 'الكلاسات مش في باقتك')}</div>${canRenew() ? h`<button class="btn sm red" style="margin-top:12px" data-act="renew" data-arg="cls">${L('See plans with classes', 'شوف الباقات اللي فيها كلاسات')}</button>` : h`<p class="small soft" style="margin-top:8px">${L('Ask reception.', 'اسأل الاستقبال.')}</p>`}</div>` : ''}`);
   v.onclick = e => {
     const d = e.target.closest('[data-day]'); if (d) { cDay = +d.dataset.day; draw(); return; }
   };
@@ -541,7 +529,7 @@ const workout = el => {
   const prog = myProg();
   if (!prog) {
     const asked = myReqs().some(r => r.k === 'program' && r.st === 'new');
-    N.set(el, h`<div class="card">${empty('list', L('No program yet', 'لسه مفيش برنامج'), asked ? L('You asked for one. A coach will set it up and it shows up here.', 'إنت طلبت برنامج. الكوتش هيجهزه ويظهر هنا.') : L('Ask a coach. Your program shows up here, set by set.', 'اطلب من الكوتش. برنامجك هيظهر هنا مجموعة بمجموعة.'), asked ? '' : h`<button class="btn red" data-act="askprog">${L('Ask for a program', 'اطلب برنامج')}</button>`)}</div>`);
+    N.set(el, h`<div class="card">${empty('list', L('No program yet', 'لسه مفيش برنامج'), asked ? L('You asked for one. Reception assigns a coach, and it shows up here.', 'إنت طلبت برنامج. الاستقبال بيختار الكوتش والبرنامج هيظهر هنا.') : L('Ask for one. It shows up here, set by set.', 'اطلب برنامج، وهيظهر هنا مجموعة بمجموعة.'), asked ? '' : h`<button class="btn red" data-act="askprog">${L('Ask for a program', 'اطلب برنامج')}</button>`)}</div>`);
     return;
   }
   const logs = (S().wlogs || []).filter(x => x.m === me.id && x.prog === prog.id).sort(N.by('at'));
@@ -556,7 +544,7 @@ const workout = el => {
   N.set(el, h`<div class="row" style="margin-bottom:12px"><div class="grow"><div class="lbl">${progN(prog.name)}</div><div class="tiny mute" style="margin-top:6px">${L('By', 'من')} <bdi>${coachN(prog.coach)}</bdi> · ${L('numbers filled from last time', 'الأرقام من آخر مرة')}</div></div></div>
     <div class="chips" style="margin-bottom:12px">${prog.days.map((d, i) => h`<button class="chip ${i === di ? 'on' : ''}" data-wd="${i}">${dayN(d.n)}</button>`)}</div>
     ${todayLog ? h`<div class="alert ok" style="margin-bottom:12px">${ic('check')}<span class="grow"><b>${L('Logged today', 'اتسجل النهارده')}</b><span>${dayN(prog.days[todayLog.day].n)}. ${L('Nice work.', 'عاش!')}</span></span></div>` : ''}
-    <div class="card" style="margin-bottom:12px;padding:14px 16px"><div class="row"><b class="grow">${dayN(day.n)}</b><span class="small mute num">${doneN}/${allN} ${unitW(allN, 'set')}</span></div><div class="bar" style="margin-top:10px"><i style="width:${allN ? doneN / allN * 100 : 0}%"></i></div></div>
+    <div class="card hot" style="margin-bottom:12px"><div class="row"><b class="grow h2">${dayN(day.n)}</b><span class="small num">${doneN}/${allN} ${unitW(allN, 'set')}</span></div><div class="bar" style="margin-top:10px"><i style="width:${allN ? doneN / allN * 100 : 0}%"></i></div></div>
     ${day.ex.map((e, i) => { const lp = last(e[0]); const nl = noLoad(e[2]); return h`<div class="ex"><div class="ex-h"><b>${exN(e[0])}</b><span class="tag">${e[1]} × ${repsN(e[2])}</span></div>${lp ? h`<div class="ex-last">${L('Last time:', 'آخر مرة:')} ${lp.sets.filter(s => s.ok).map(s => setTxt(s, nl)).join(comma()) || '—'}</div>` : ''}
       <div class="sets">${D[i].map((s, j) => nl ? h`<div class="set timed ${s.ok ? 'on' : ''}"><span class="n">${j + 1}</span><span class="small soft">${repsN(e[2])}</span><button class="tick ${s.ok ? 'on' : ''}" data-ok="${i}|${j}" aria-label="${L('Done', 'خلصت')}: ${setL(j)}">${ic('check', 's')}</button></div>` : h`<div class="set ${s.ok ? 'on' : ''}"><span class="n">${j + 1}</span><input class="inp num" data-w="${i}|${j}" value="${s.w}" placeholder="${kg()}" inputmode="decimal" aria-label="${L('Weight', 'الوزن')}, ${setL(j)}"><span class="x">×</span><input class="inp num" data-r="${i}|${j}" value="${s.r}" placeholder="${L('reps', 'عدات')}" inputmode="numeric" aria-label="${L('Reps', 'العدات')}, ${setL(j)}"><button class="tick ${s.ok ? 'on' : ''}" data-ok="${i}|${j}" aria-label="${L('Done', 'خلصت')}: ${setL(j)}">${ic('check', 's')}</button></div>`)}</div></div>`; })}
     <button class="btn red block xl" data-save style="margin-top:16px" ${doneN ? '' : raw('disabled')}>${L('Finish workout', 'خلّصت التمرين')}</button>
@@ -574,63 +562,36 @@ const workout = el => {
   el.oninput = e => { const w = e.target.dataset.w, r = e.target.dataset.r; if (w) { const [i, j] = w.split('|').map(Number); D[i][j].w = e.target.value; } if (r) { const [i, j] = r.split('|').map(Number); D[i][j].r = e.target.value; } };
 };
 const ptPack = () => { const dk = N.today(); const ps = R.ptPacks(me).filter(x => x.s <= dk && x.e >= dk); return ps.find(x => x.n - (x.u || 0) > 0) || ps[0]; };
-const ptPlanned = pack => (R.ix().pt.get(me.id) || []).filter(x => x.st === 'plan' && x.sub === pack.id);
 const coachesHere = () => S().users.filter(u => u.role === 'coach' && u.on && u.b === me.b && R.myFl(u) === R.floorOf(me));
 const hour60 = () => L('60 min', '60 دقيقة');
+/* private training is never booked or paid here: the member asks, reception calls them */
+const ptAsk = coachId => {
+  const o = openReq('pt'); if (o) return toast(L('Your request is with reception. They will contact you.', 'طلبك عند الاستقبال وهيتواصلوا معاك.'), 'warn');
+  let c = coachId && R.user(coachId) ? coachId : ''; const cs = coachesHere();
+  const sh = sheet(L('Private training', 'برايفت'));
+  const paint = () => sh.set(h`<p class="soft">${L('Your request goes to reception, and they will contact you to agree on the coach, the times and the price.', 'طلبك هيتوجه للاستقبال، وهيتم التواصل معاك عشان تتفقوا على الكوتش والمواعيد والسعر.')}</p>
+    ${cs.length ? h`<div class="field" style="margin-top:14px"><label>${L('A coach you prefer (optional)', 'كوتش معيّن؟ (اختياري)')}</label><div class="pick">${[{ id: '', name: L('Anyone', 'أي حد') }, ...cs].map(u => h`<button type="button" class="${c === u.id ? 'on' : ''}" data-c="${u.id}"><bdi>${u.name}</bdi></button>`)}</div></div>` : ''}
+    <button class="btn red block xl" data-go style="margin-top:16px">${L('Confirm the request', 'أكّد الطلب')}</button>`);
+  paint(); let busy = false;
+  sh.b.onclick = e => {
+    const x = e.target.closest('[data-c]'); if (x) { c = x.dataset.c; paint(); return; }
+    if (e.target.closest('[data-go]') && !busy) { busy = true; if (!openReq('pt')) req('pt', 'عايز يحجز برايفت' + (c ? ' مع ' + R.uname(c) : ''), null, c ? { coach: c } : null); buzz(15); sh.close(() => { toast(L('Sent. Reception will contact you.', 'اتبعت. الاستقبال هيتواصل معاك.')); refresh(); }); }
+  };
+};
+const ptWait = () => openReq('pt') ? h`<div class="alert warn" style="margin-bottom:12px">${ic('clock')}<span class="grow"><b>${L('Request with reception', 'طلبك عند الاستقبال')}</b><span>${L('They will contact you.', 'هيتواصلوا معاك.')}</span></span></div>` : '';
 const coach = el => {
   const pack = ptPack();
   const sess = (R.ix().pt.get(me.id) || []).filter(x => x.st === 'plan' && x.at > N.now() - N.HOUR).sort(N.by('at'));
   if (!pack) {
     const cs = coachesHere();
-    N.set(el, h`<div class="card tight"><img src="${IMG}coach.webp" alt="" style="width:100%;aspect-ratio:16/9;object-fit:cover"><div style="padding:16px"><div class="eb">${L('Personal training', 'برايفت')}</div><div class="h2" style="margin-top:8px">${L('One coach. Your plan.', 'كوتش واحد. خطة ليك إنت.')}</div><p class="small soft" style="margin-top:8px">${L('A program built for you, sessions booked here, every set tracked.', 'برنامج معمول ليك، الحصص بتتحجز من هنا، وكل مجموعة متسجلة.')}</p><button class="btn red block" data-act="ptbuy" style="margin-top:14px">${L('Choose a coach', 'اختار كوتش')}</button></div></div>
-      ${cs.length ? h`<div class="sec"><div class="sec-h"><span class="lbl">${L('Coaches on your floor', 'الكوتشز في دورك')}</span></div><div class="list">${cs.map(u => h`<button class="li" data-act="ptbuy" data-arg="${u.id}">${av(u, 's')}<span class="grow"><span class="t1" style="display:block"><bdi>${u.name}</bdi></span><span class="t2" style="display:block"><bdi>${spN(u.sp)}</bdi></span></span>${chev}</button>`)}</div></div>` : ''}`);
+    N.set(el, h`${ptWait()}<div class="card tight"><img src="${IMG}coach.webp" alt="" style="width:100%;aspect-ratio:16/9;object-fit:cover"><div style="padding:16px"><div class="eb">${L('Personal training', 'برايفت')}</div><div class="h2" style="margin-top:8px">${L('One coach. Your plan.', 'كوتش واحد. خطة ليك إنت.')}</div><p class="small soft" style="margin-top:8px">${L('A program built for you, and every set tracked.', 'برنامج معمول ليك، وكل مجموعة متسجلة.')}</p><button class="btn red block" data-act="ptask" style="margin-top:14px" ${openReq('pt') ? raw('disabled') : ''}>${L('I want private training', 'عايز أحجز برايفت')}</button></div></div>
+      ${cs.length ? h`<div class="sec"><div class="sec-h"><span class="lbl">${L('Coaches on your floor', 'الكوتشز في دورك')}</span></div><div class="list">${cs.map(u => h`<button class="li" data-act="ptask" data-arg="${u.id}">${av(u, 's')}<span class="grow"><span class="t1" style="display:block"><bdi>${u.name}</bdi></span><span class="t2" style="display:block"><bdi>${spN(u.sp)}</bdi></span></span>${chev}</button>`)}</div></div>` : ''}`);
     return;
   }
-  const leftN = pack.n - (pack.u || 0), planned = ptPlanned(pack).length, canBook = leftN - planned > 0 && pack.e >= N.today();
-  N.set(el, h`<section class="pass" style="padding:16px"><div class="row"><div class="grow"><div class="lbl">${planN(R.plan(pack.p))}</div><div class="h3" style="margin-top:8px"><bdi>${coachN(pack.coach)}</bdi></div><div class="tiny mute" style="margin-top:4px">${L('Until ', 'لحد ')}${fDate(pack.e, true)}</div></div><div style="text-align:end"><b class="num" style="font:var(--t-large)">${leftN}</b><div class="tiny mute">${L('of ' + pack.n + ' left', 'فاضل من ' + pack.n)}</div></div></div></section>
-    <button class="btn red block xl" data-act="ptbook" style="margin-top:12px" ${canBook ? '' : raw('disabled')}>${L('Book a session', 'احجز حصة')}</button>
-    ${!canBook && leftN > 0 ? h`<p class="tiny mute" style="text-align:center;margin-top:8px">${L('All your sessions are booked.', 'كل حصصك محجوزة.')}</p>` : ''}
-    ${leftN <= 0 ? h`<button class="btn line block" data-act="ptbuy" data-arg="${pack.coach}" style="margin-top:8px">${L('Get more sessions', 'زوّد حصص')}</button>` : ''}
-    <div class="sec"><div class="sec-h"><span class="lbl">${L('Booked sessions', 'الحصص المحجوزة')}</span></div>${sess.length ? h`<div class="list">${sess.map(x => h`<div class="li"><span class="li-i">${ic('award', 's')}</span><div class="grow"><div class="t1">${fWhen(x.at)}</div><div class="t2"><bdi>${coachN(x.coach)}</bdi> · ${hour60()}</div></div><button class="btn sm line" data-ptcx="${x.id}">${L('Cancel', 'إلغاء')}</button></div>`)}</div>` : h`<div class="card">${empty('calendar', L('Nothing booked', 'مفيش حاجة محجوزة'), L('Pick a time that works for you.', 'اختار ميعاد يناسبك.'))}</div>`}</div>`);
-  el.onclick = async e => {
-    const c = e.target.closest('[data-ptcx]'); if (!c) return;
-    const x = S().pt.find(y => y.id === c.dataset.ptcx); if (!x) return;
-    if (x.at - N.now() < rules().lateCancel * N.HOUR) return toast(L('Too late to cancel. Talk to your coach.', 'فات وقت الإلغاء. كلّم الكوتش.'), 'warn');
-    if (!(await ask(L('Cancel session', 'إلغاء الحصة'), fWhen(x.at) + L(' with ', ' مع ') + coachN(x.coach) + L('. The session goes back to your package.', '. الحصة هترجع لباقتك.'), L('Cancel session', 'إلغاء الحصة'), true))) return;
-    N.tx(s => { const y = s.pt.find(q => q.id === x.id); y.st = 'cxl'; y.cxAt = N.now(); N.audit.add(s, 'pt.cancel', 'member', me.id, me.name + ' · ' + N.fdt(x.at)); });
-    toast(L('Session cancelled', 'الحصة اتلغت')); refresh();
-  };
-};
-const ptBookSheet = () => {
-  const pack = ptPack(); if (!pack) return;
-  const sh = sheet(L('Book a session', 'احجز حصة')); let di = 0, pick = null;
-  const days = [...Array(7).keys()].map(i => N.addD(N.dk(), i));
-  const busy = (ts) => S().pt.some(x => x.coach === pack.coach && x.st === 'plan' && Math.abs(x.at - ts) < N.HOUR) || R.slotsOn(N.today(ts), me.b).some(x => x.sl.coach === pack.coach && !x.cx && x.start < ts + N.HOUR && x.end > ts) || (R.ix().pt.get(me.id) || []).some(x => x.st === 'plan' && Math.abs(x.at - ts) < N.HOUR);
-  const paint = () => {
-    const dk = days[di], base = N.parse(dk);
-    const slots = [...Array(15).keys()].map(i => (i + 8) * 60).map(mn => ({ mn, ts: base + mn * N.MIN })).filter(x => x.ts > N.now() + 2 * N.HOUR && R.isOpen(me.b, x.ts));
-    sh.set(h`<div class="row"><span class="small soft grow">${L('With', 'مع')} <bdi>${coachN(pack.coach)}</bdi> · ${hour60()}</span></div>
-      <div class="chips">${days.map((d, i) => dayChip(d, i, i === di, 'data-d'))}</div>
-      ${slots.length ? h`<div class="pick" style="grid-template-columns:repeat(3,1fr)">${slots.map(x => { const b = busy(x.ts); return h`<button class="${pick === x.ts ? 'on' : ''}" data-t="${x.ts}" ${b ? raw('disabled style="opacity:.3"') : ''}>${fMin(x.mn)}</button>`; })}</div>` : empty('clock', L('No times left this day', 'مفيش مواعيد فاضلة اليوم ده'), L('Try another day.', 'جرّب يوم تاني.'))}
-      <button class="btn red block xl" data-go ${pick ? '' : raw('disabled')}>${pick ? L('Book ', 'احجز ') + relTs(pick) + comma() + fTs(pick) : L('Pick a time', 'اختار ميعاد')}</button>`);
-  };
-  paint();
-  sh.b.onclick = e => {
-    const d = e.target.closest('[data-d]'); if (d) { di = +d.dataset.d; pick = null; paint(); return; }
-    const t = e.target.closest('[data-t]'); if (t && !t.disabled) { pick = +t.dataset.t; paint(); return; }
-    if (e.target.closest('[data-go]') && pick) { R.ptBook(pack, pick); buzz(15); const at = pick; sh.close(() => { toast(L('Booked: ', 'اتحجز: ') + fWhen(at)); refresh(); }); }
-  };
-};
-const ptBuyPage = coachId => {
-  const st = { coach: coachId || null, plan: null };
-  const pg = openPage(L('Personal training', 'برايفت'), b => {
-    const cs = coachesHere(); const packs = S().plans.filter(p => p.on && p.k === 'pt');
-    if (!st.plan && packs.length) st.plan = packs[0].id;
-    N.set(b, h`<div class="lbl">1 · ${L('Your coach', 'الكوتش')}</div><div style="margin-top:10px">${cs.map(u => h`<button class="pm ${st.coach === u.id ? 'on' : ''}" data-c="${u.id}"><span class="radio"></span>${av(u, 's')}<span class="grow"><b style="display:block"><bdi>${u.name}</bdi></b><span class="tiny mute"><bdi>${spN(u.sp)}</bdi></span></span></button>`)}</div>
-      <div class="lbl" style="margin-top:24px">2 · ${L('Your package', 'الباقة')}</div><div style="margin-top:10px">${packs.map(p => planCard(p, st.plan === p.id))}</div>
-      <button class="btn red block xl" data-next style="margin-top:18px" ${st.coach && st.plan ? '' : raw('disabled')}>${L('Continue', 'كمّل')}</button>`);
-    b.onclick = e => { const c = e.target.closest('[data-c]'); if (c) { st.coach = c.dataset.c; pg.draw(); return; } const p = e.target.closest('[data-plan]'); if (p) { st.plan = p.dataset.plan; pg.draw(); return; } if (e.target.closest('[data-next]')) checkoutPage({ kind: 'pt', plan: st.plan, coach: st.coach }); };
-  });
+  const leftN = pack.n - (pack.u || 0);
+  N.set(el, h`${ptWait()}<section class="pass" style="padding:16px"><div class="row"><div class="grow"><div class="lbl">${planN(R.plan(pack.p))}</div><div class="h3" style="margin-top:8px"><bdi>${coachN(pack.coach)}</bdi></div><div class="tiny mute" style="margin-top:4px">${L('Until ', 'لحد ')}${fDate(pack.e, true)}</div></div><div style="text-align:end"><b class="num" style="font:var(--t-large)">${leftN}</b><div class="tiny mute">${L('of ' + pack.n + ' left', 'فاضل من ' + pack.n)}</div></div></div></section>
+    ${leftN <= 2 ? h`<button class="btn red block xl" data-act="ptask" data-arg="${pack.coach}" style="margin-top:12px" ${openReq('pt') ? raw('disabled') : ''}>${L('Ask for more sessions', 'اطلب حصص تاني')}</button>` : ''}
+    <div class="sec"><div class="sec-h"><span class="lbl">${L('Your next sessions', 'حصصك الجاية')}</span></div>${sess.length ? h`<div class="list">${sess.map(x => h`<div class="li"><span class="li-i">${ic('award', 's')}</span><div class="grow"><div class="t1">${fWhen(x.at)}</div><div class="t2"><bdi>${coachN(x.coach)}</bdi> · ${hour60()}</div></div></div>`)}</div><p class="tiny mute" style="text-align:center;margin-top:10px">${L('To change a time, talk to your coach.', 'عشان تغيّر ميعاد، كلّم الكوتش.')}</p>` : h`<div class="card">${empty('calendar', L('No sessions set yet', 'لسه مفيش مواعيد'), L('Agree on the time with your coach and it shows up here.', 'اتفق على الميعاد مع الكوتش وهيظهر هنا.'))}</div>`}</div>`);
 };
 const history_ = el => {
   const logs = (S().wlogs || []).filter(x => x.m === me.id).sort(N.by('at', -1)).slice(0, 40);
@@ -691,11 +652,12 @@ const account = v => {
   const lw = S().meas.filter(x => x.m === me.id && x.w).sort(N.by('at')).pop();
   const dark = THEME === 'dark';
   N.set(v, h`<div class="top"><div class="grow"><h1 class="h1">${L('Account', 'حسابي')}</h1></div></div>
-    <div class="list"><button class="li" data-act="profile">${av(me, 'l')}<span class="grow"><span class="h2" style="display:block"><bdi>${me.name}</bdi></span><span class="t2 num" style="display:block">#${me.no} · ${floorN(me)}</span></span>${chev}</button>
-      <button class="li" data-act="membership"><span class="grow"><span class="t1" style="display:block">${planN(p)}</span><span class="t2" style="display:block">${sub ? (st.k === 'future' ? L('Starts ', 'بيبدأ ') + fDate(sub.s, true) : (sub.e >= N.today() ? L('Until ', 'لحد ') : L('Ended ', 'خلص ')) + fDate(sub.e, true)) : L('Pick a plan to get started', 'اختار باقة وابدأ')}</span></span>${stChip(st)}${chev}</button></div>
+    <div class="list prof"><button class="li" data-act="profile">${av(me, 'l')}<span class="grow"><span class="h2" style="display:block"><bdi>${me.name}</bdi></span><span class="t2 num" style="display:block">#${me.no} · ${floorN(me)}</span></span>${chev}</button>
+      <button class="li" data-act="membership"><span class="grow"><span class="t1" style="display:block">${planN(p)}</span><span class="t2" style="display:block">${sub ? (st.k === 'future' ? L('Starts ', 'بيبدأ ') + fDate(sub.s, true) : (sub.e >= N.today() ? L('Until ', 'لحد ') : L('Ended ', 'خلص ')) + fDate(sub.e, true)) : L('Your first plan starts at reception', 'أول اشتراك من الاستقبال')}</span></span>${stChip(st)}${chev}</button></div>
     <div class="sec"><div class="list">${row({ i: 'chart', t: L('My progress', 'تقدّمي'), s: L(pl(visits, 'visit') + ' this month', pl(visits, 'visit') + ' الشهر ده') + (lw ? ' · ' + lw.w + ' ' + kg() : ''), act: 'progress' })}</div></div>
     <div class="sec"><div class="list">
-      ${row({ i: 'renew', t: L('Renew or change plan', 'جدّد أو غيّر باقتك'), act: 'renew' })}
+      ${canRenew() ? row({ i: 'renew', t: L('Renew your plan', 'جدّد اشتراكك'), act: 'renew' }) : ''}
+      ${row({ i: 'msg', t: L('My requests', 'طلباتي'), s: myReqs().some(r => r.src === 'app' && r.st === 'new') ? L('Waiting for reception', 'مستنية رد الاستقبال') : '', act: 'requests' })}
       ${bal.due ? row({ i: 'wallet', t: L('Pay balance', 'ادفع المتأخر'), s: bal.next ? L('Due ', 'مستحق ') + fDate(bal.next) : '', v: egp(bal.due), act: 'paydue' }) : ''}
       ${row({ i: 'receipt', t: L('Payments and receipts', 'المدفوعات والإيصالات'), s: pend ? L(pl(pend, 'payment') + ' waiting', pl(pend, 'payment') + ' مستنية تأكيد') : '', act: 'payments' })}
     </div></div>
@@ -712,7 +674,7 @@ const account = v => {
       ${!standalone() ? row({ i: 'download', t: L('Install the app', 'نزّل الأبلكيشن'), s: L('Add X2 to your home screen', 'حط X2 على الشاشة الرئيسية'), act: 'install' }) : ''}
       ${row({ i: 'out', t: L('Sign out', 'تسجيل الخروج'), act: 'signout', noChev: true, cls: 'danger' })}
     </div></div>
-    <div class="foot" style="margin-top:22px"><span class="badge">${L('Demo', 'ديمو')}</span> &nbsp;${L('Built by', 'تنفيذ')} <b>ATHR</b></div>`);
+    <div class="foot" style="margin-top:22px">${LIVE ? '' : h`<span class="badge">${L('Demo', 'ديمو')}</span> &nbsp;`}${L('Built by', 'تنفيذ')} <b>ATHR</b></div>`);
 };
 const membershipPage = () => openPage(L('My plan', 'اشتراكي'), b => {
   const st = R.status(me), sub = st.sub, p = sub && R.plan(sub.p), nx = sub && R.nextSub(me, sub);
@@ -725,26 +687,32 @@ const membershipPage = () => openPage(L('My plan', 'اشتراكي'), b => {
       ${p.guests ? h`<div class="r"><span>${L('Guest passes left', 'دعوات الضيوف الفاضلة')}</span><span>${sub.g || 0}</span></div>` : ''}
       <div class="r"><span>${L('Floor', 'الدور')}</span><span>${floorN(me)}</span></div></div></div>
     ${nx ? h`<div class="alert ok" style="margin-top:12px">${ic('calendar')}<span class="grow"><b>${L('Next: ', 'الجاي: ')}${planN(R.plan(nx.p))}</b><span>${L('Starts ', 'بيبدأ ')}${fDate(nx.s, true)}</span></span></div>` : ''}
-    <button class="btn red block xl" data-act="renew" style="margin-top:16px">${L('Renew', 'جدّد')}</button>`
-    : h`<div class="card">${empty('ticket', L('No plan yet', 'لسه مفيش اشتراك'), L('Pick a plan and pay from the app.', 'اختار باقة وادفع من الأبلكيشن.'), h`<button class="btn red" data-act="renew">${L('See plans', 'شوف الباقات')}</button>`)}</div>`);
+    ${canRenew() ? h`<button class="btn red block xl" data-act="renew" style="margin-top:16px">${L('Renew', 'جدّد')}</button>` : ''}`
+    : h`<div class="card">${empty('ticket', L('No plan yet', 'لسه مفيش اشتراك'), canRenew() ? L('Renew from here.', 'جدّد من هنا.') : L('Your first plan starts at reception.', 'أول اشتراك بيتعمل من الاستقبال.'), canRenew() ? h`<button class="btn red" data-act="renew">${L('Renew', 'جدّد')}</button>` : '')}</div>`);
 });
-const plansPage = filter => openPage(filter === 'cls' ? L('Class access', 'الكلاسات') : L('Plans', 'الباقات'), b => {
-  const st = R.status(me), sub = st.sub, live = sub && ['active', 'expiring', 'frozen', 'future'].includes(st.k);
-  const main = S().plans.filter(p => p.on && ['time', 'sess'].includes(p.k));
-  const list = filter === 'cls' ? main.filter(p => p.cls).concat(S().plans.filter(p => p.on && p.k === 'cls')) : main;
+const plansPage = filter => !canRenew() ? toast(me.ban ? L('Talk to reception.', 'كلّم الاستقبال.') : L('Your first plan starts at reception. After that you renew from here.', 'أول اشتراك من الاستقبال، وبعد كده بتجدّد من هنا.'), 'warn')
+  : pendingOrders().some(r => r.o && r.o.kind === 'plan') ? paymentsPage() : openPage(filter === 'cls' ? L('Class access', 'الكلاسات') : L('Plans', 'الباقات'), b => {
+  const st = R.status(me), sub = st.sub, from = R.startFor(me), live = from > N.dk(N.now());
+  const mine = p => p.on && (p.tag !== 'student' || R.isStudent(me));
+  const main = S().plans.filter(p => mine(p) && ['time', 'sess'].includes(p.k));
+  const list = filter === 'cls' ? main.filter(p => p.cls).concat(S().plans.filter(p => mine(p) && p.k === 'cls')) : main;
   N.set(b, h`${S().plans.some(p => p.demo) ? h`<div style="text-align:center;margin-bottom:8px"><span class="badge">${L('Demo prices', 'أسعار تجريبية')}</span></div>` : ''}
-    <p class="small soft" style="margin:0 4px 18px;text-align:center">${live ? L('Renewing? Your new plan starts the day after ' + fDate(sub.e) + '.', 'بتجدد؟ الباقة الجديدة بتبدأ من اليوم اللي بعد ' + fDate(sub.e) + '.') : L('Your plan starts once the payment is confirmed.', 'اشتراكك يبدأ أول ما الدفع يتأكد.')}</p>
+    <p class="small soft" style="margin:0 4px 18px;text-align:center">${live ? L('Your new plan starts ' + fDate(from) + ', right after this one.', 'الباقة الجديدة بتبدأ ' + fDate(from) + '، بعد الحالية على طول.') : L('Your plan starts the day reception confirms the payment.', 'اشتراكك يبدأ يوم ما الاستقبال يأكد الدفع.')}</p>
     ${list.map(p => planCard(p, sub && sub.p === p.id && live))}`);
   b.onclick = e => { const p = e.target.closest('[data-plan]'); if (p) checkoutPage({ kind: 'plan', plan: p.dataset.plan }); };
 });
 
 /* ================= CHECKOUT ================= */
+/* where the money goes: the numbers the owner wrote in Settings. A method without a number is not offered */
+const payTo = () => { const p = S().gym.pay || {}; return LIVE ? ['insta', 'vf'].filter(k => p[k]) : ['insta', 'vf']; };
 const checkoutPage = o => {
-  const c = { mt: 'insta', proof: null, sent: null };
+  const c = { mt: payTo()[0], proof: null, sent: null, busy: false };
   const pg = openPage(o.kind === 'due' ? L('Pay balance', 'ادفع المتأخر') : L('Checkout', 'الدفع'), b => {
     if (c.sent) return sentView(b, c.sent, o);
     me = R.mem(me.id) || me;
-    const st = R.status(me), sub = st.sub, live = sub && ['active', 'expiring', 'frozen'].includes(st.k) && o.kind === 'plan';
+    const ways = payTo(), num = (S().gym.pay || {})[c.mt], from = R.startFor(me);
+    if (!ways.length) { N.set(b, h`<div class="card">${empty('wallet', L('Pay at reception for now', 'الدفع من الاستقبال حاليًا'), L('Transfers from the app are not open yet.', 'التحويل من الأبلكيشن لسه ما اتفتحش.'))}</div>`); return; }
+    if (!ways.includes(c.mt)) c.mt = ways[0];
     const plan = o.plan && R.plan(o.plan);
     const isAccess = plan && ['time', 'sess'].includes(plan.k);
     let q, lines, startDk = null;
@@ -752,44 +720,46 @@ const checkoutPage = o => {
     else {
       q = R.quote({ plan: o.plan, m: me }); lines = q.lines;
       /* a renewal starts the day after the current (or already-queued) plan ends */
-      if (lines[0]) { if (o.coach) lines[0].coach = o.coach; if (o.kind === 'pt') lines[0].k = 'pt'; if (plan.k === 'cls') lines[0].k = 'cls'; if (live && isAccess) { startDk = N.addD((R.nextSub(me, sub) || sub).e, 1); lines[0].start = startDk; } }
+      if (lines[0]) { if (plan.k === 'cls') lines[0].k = 'cls'; else if (isAccess && from > N.dk(N.now())) { startDk = from; lines[0].start = startDk; } }
     }
-    const proofNeeded = ['insta', 'vf'].includes(c.mt);
-    N.set(b, h`${o.welcome ? h`<div class="dots"><i class="on"></i><i class="on"></i><i class="on"></i></div><h1 class="h1" style="margin:16px 0 6px">${L('Pay', 'ادفع')}</h1><p class="small soft" style="margin-bottom:16px">${L('Welcome to X2. Your member number is', 'أهلًا بيك في X2. رقم عضويتك')} <b class="num">#${me.no}</b>.</p>` : ''}
-      <div class="card"><div class="sum">${lines.map(l => h`<div class="r"><span>${lineN(l)}${l.q > 1 ? ' × ' + l.q : ''}</span><span class="num">${l.t < 0 ? neg(-l.t) : egp(l.t)}</span></div>`)}
+    N.set(b, h`<div class="card"><div class="sum">${lines.map(l => h`<div class="r"><span>${lineN(l)}${l.q > 1 ? ' × ' + l.q : ''}</span><span class="num">${l.t < 0 ? neg(-l.t) : egp(l.t)}</span></div>`)}
         <div class="r tot"><span>${L('Total', 'الإجمالي')}</span><span class="num">${egp(q.tot)}</span></div></div>
         ${startDk ? h`<div class="tiny mute" style="margin-top:10px">${L('Starts ', 'بيبدأ ')}${fDate(startDk, true)}</div>` : ''}</div>
-      <div class="field" style="margin-top:18px"><label>${L('Pay with', 'ادفع بـ')}</label><div>${['insta', 'vf', 'desk'].map(k => h`<button class="pm ${c.mt === k ? 'on' : ''}" data-mt="${k}"><span class="radio"></span>${ic(MT[k][1], 's')}<span class="grow"><b style="display:block">${mtN(k)}</b><span class="tiny mute">${k === 'desk' ? L('Cash or card on your next visit', 'كاش أو كارت في زيارتك الجاية') : L('Send, then attach the receipt', 'حوّل وبعدين ارفع الإيصال')}</span></span></button>`)}</div></div>
-      ${proofNeeded ? h`<div class="box" style="margin-top:12px"><div class="small">${L('Send', 'حوّل')} <b class="num">${egp(q.tot)}</b> ${L('to X2 GYM on ' + mtN(c.mt) + '.', 'لـ X2 GYM على ' + mtN(c.mt) + '.')}</div><div class="tiny mute" style="margin-top:6px"><span class="badge">${L('Demo', 'ديمو')}</span> ${L("The gym's " + mtN(c.mt) + ' details appear here.', 'بيانات ' + mtN(c.mt) + ' بتاعة الجيم هتظهر هنا.')}</div>
-        ${c.proof ? h`<div class="proof"><img src="${c.proof}" alt="${L('Receipt', 'الإيصال')}"><span class="grow small soft">${L('Receipt attached', 'الإيصال اترفع')}</span><button class="btn sm line" data-proof>${L('Change', 'غيّر')}</button></div>` : h`<button class="btn line block" data-proof style="margin-top:12px">${ic('camera', 's')} ${L('Attach receipt', 'ارفع الإيصال')}</button>`}</div>` : ''}
-      <button class="btn red block xl" data-pay style="margin-top:18px" ${(proofNeeded && !c.proof) || q.tot <= 0 ? raw('disabled') : ''}>${proofNeeded ? L("I've paid ", 'دفعت ') + egp(q.tot) : L('Place order', 'اطلب')}</button>
-      <p class="tiny mute" style="text-align:center;margin-top:10px">${o.kind === 'due' ? L('It shows once reception receives the payment.', 'بيظهر أول ما الدفع يوصل الاستقبال.') : L('Starts as soon as reception receives the payment.', 'بيبدأ أول ما الدفع يوصل الاستقبال.')}</p>`);
+      <div class="field" style="margin-top:18px"><label>${L('Pay with', 'ادفع بـ')}</label><div>${ways.map(k => h`<button class="pm ${c.mt === k ? 'on' : ''}" data-mt="${k}"><span class="radio"></span>${ic(MT[k][1], 's')}<span class="grow"><b style="display:block">${mtN(k)}</b><span class="tiny mute">${L('Send, then attach the receipt', 'حوّل وبعدين ارفع الإيصال')}</span></span></button>`)}</div></div>
+      ${h`<div class="box" style="margin-top:12px"><div class="small">${L('Send', 'حوّل')} <b class="num">${egp(q.tot)}</b> ${L('to X2 GYM on ' + mtN(c.mt) + '.', 'لـ X2 GYM على ' + mtN(c.mt) + '.')}</div>${num ? h`<div class="row" style="margin-top:10px"><b class="num grow" dir="ltr" style="font-size:20px;text-align:start;word-break:break-all" data-num>${num}</b><button class="btn sm line" data-copy>${L('Copy', 'انسخ')}</button></div>${c.mt === 'insta' && S().gym.pay.instaN ? h`<div class="tiny mute" style="margin-top:4px">${L('Name: ', 'الاسم: ')}<bdi>${S().gym.pay.instaN}</bdi></div>` : ''}` : h`<div class="tiny mute" style="margin-top:6px"><span class="badge">${L('Demo', 'ديمو')}</span> ${L("The gym's " + mtN(c.mt) + ' details appear here.', 'بيانات ' + mtN(c.mt) + ' بتاعة الجيم هتظهر هنا.')}</div>`}
+        ${c.proof ? h`<div class="proof"><img src="${c.proof}" alt="${L('Receipt', 'الإيصال')}"><span class="grow small soft">${L('Receipt attached', 'الإيصال اترفع')}</span><button class="btn sm line" data-proof>${L('Change', 'غيّر')}</button></div>` : h`<button class="btn line block" data-proof style="margin-top:12px">${ic('camera', 's')} ${L('Attach receipt', 'ارفع الإيصال')}</button>`}</div>`}
+      <button class="btn red block xl" data-pay style="margin-top:18px" ${!c.proof || q.tot <= 0 ? raw('disabled') : ''}>${L('Send to reception', 'ابعت للاستقبال')}</button>
+      <p class="tiny mute" style="text-align:center;margin-top:10px">${L('Reception checks the transfer, then it shows here.', 'الاستقبال بيراجع التحويل، وبعدها بيظهر هنا.')}</p>`);
     b.onclick = async e => {
       const m = e.target.closest('[data-mt]'); if (m) { c.mt = m.dataset.mt; pg.draw(); return; }
       if (e.target.closest('[data-proof]')) { const img = await pickImage(900, .7); if (img) { c.proof = img; pg.draw(); } return; }
+      if (e.target.closest('[data-copy]')) { try { await navigator.clipboard.writeText(num); toast(L('Copied', 'اتنسخ')); } catch (x) { const g = getSelection(), rg = document.createRange(); rg.selectNodeContents(b.querySelector('[data-num]')); g.removeAllRanges(); g.addRange(rg); } return; }
       if (e.target.closest('[data-pay]')) {
-        const order = { kind: o.kind, lines: lines.map(l => Object.assign({}, l)), tot: q.tot, sub: q.sub, mt: c.mt, proof: proofNeeded ? c.proof : null };
+        if (c.busy) return; if (pendingOrders().some(r => r.o && r.o.kind === o.kind)) return toast(L('You already sent a payment. Wait for reception.', 'إنت بعت دفع بالفعل. استنى رد الاستقبال.'), 'warn');
+        c.busy = true;
+        const order = { kind: o.kind, lines: lines.map(l => Object.assign({}, l)), tot: q.tot, sub: q.sub, mt: c.mt, proof: c.proof };
         const ar = (o.kind === 'due' ? 'سداد متأخرات' : order.lines.map(l => l.d + (l.q > 1 ? ' × ' + l.q : '')).join(' + ')) + ' · ' + N.mt(q.tot) + ' · ' + MT[c.mt][2];
-        req('pay', ar, order); buzz([20, 40, 20]);
-        c.sent = order; pg.draw(); pg.el.scrollTop = 0;
+        const r = req('pay', ar, order); buzz([20, 40, 20]);
+        c.sent = r; pg.draw(); pg.el.scrollTop = 0;
       }
     };
   });
   return pg;
 };
-const sentView = (b, order, o) => {
-  const desk = order.mt === 'desk';
-  N.set(b, h`<div class="done" style="padding-top:30px"><span class="done-i ${desk ? '' : 'wait'}">${ic(desk ? 'check' : 'clock')}</span><h1 class="h1">${desk ? L('Order placed', 'الطلب اتسجل') : L('Payment sent', 'الدفع اتبعت')}</h1><p class="soft">${desk ? L('Pay ' + egp(order.tot) + ' at reception on your next visit.', 'ادفع ' + egp(order.tot) + ' في الاستقبال في زيارتك الجاية.') : L('Reception is checking your transfer. You get a notification once it is confirmed.', 'الاستقبال بيراجع التحويل. هيجيلك إشعار أول ما يتأكد.')}</p></div>
+const sentView = (b, r0, o) => {
+  const order = r0.o, r = S().reqs.find(x => x.id === r0.id), there = r && sent(r), over = r && r.st !== 'new', yes = over && r.st === 'done';
+  if (!r) { N.set(b, h`<div class="done" style="padding-top:30px"><span class="done-i wait">${ic('alert')}</span><h1 class="h1">${L('Not sent', 'ما اتبعتش')}</h1><p class="soft">${L('It was not accepted. If you already sent the money, show the receipt at reception.', 'الطلب ما اتقبلش. لو حوّلت الفلوس، ورّي الإيصال للاستقبال.')}</p></div><button class="btn red block xl" data-home style="margin-top:18px">${L('Close', 'قفل')}</button>`); b.onclick = e => { if (e.target.closest('[data-home]')) backAll(() => goTab('home')); }; return; }
+  N.set(b, h`<div class="done" style="padding-top:30px" data-sent="${there ? 1 : 0}"><span class="done-i ${yes ? '' : 'wait'}">${ic(yes ? 'check' : over ? 'alert' : 'clock')}</span><h1 class="h1">${yes ? L('Confirmed', 'الدفع اتأكد') : over ? L('Declined', 'الدفع اترفض') : there ? L('Sent to reception', 'وصل للاستقبال') : L('Sending...', 'بيتبعت...')}</h1><p class="soft">${over ? reqAnswer(r) || (yes ? L('It is on your account now.', 'اتسجل على حسابك.') : L('Talk to reception.', 'كلّم الاستقبال.')) : there ? L('Reception is checking your transfer. The answer shows here in the app.', 'الاستقبال بيراجع التحويل. الرد هيظهر هنا في الأبلكيشن.') : L('Keep the app open for a moment. If the line drops, it goes up the next time you open the app.', 'سيب الأبلكيشن مفتوح لحظة. لو النت قطع، هيتبعت أول ما تفتحه تاني.')}</p></div>
     <div class="card" style="margin-top:18px"><div class="sum">${order.lines.map(l => h`<div class="r"><span>${lineN(l)}</span><span class="num">${l.t < 0 ? neg(-l.t) : egp(l.t)}</span></div>`)}<div class="r tot"><span>${L('Total', 'الإجمالي')}</span><span class="num">${egp(order.tot)}</span></div></div></div>
     <button class="btn red block xl" data-home style="margin-top:18px">${L('Done', 'تمام')}</button>`);
-  b.onclick = e => { if (e.target.closest('[data-home]')) backAll(() => goTab(o.kind === 'pt' ? 'train' : 'home')); };
+  b.onclick = e => { if (e.target.closest('[data-home]')) backAll(() => goTab('home')); };
 };
 
 /* ================= sheets & pages from the account ================= */
 const paymentsPage = () => openPage(L('Payments', 'المدفوعات'), b => {
   const invs = R.invsOf(me).filter(i => i.st !== 'void').slice().sort(N.by('at', -1));
   const pend = pendingOrders();
-  N.set(b, h`${pend.length ? h`<div class="lbl" style="margin-bottom:10px">${L('On the way to reception', 'في الطريق للاستقبال')}</div><div class="list" style="margin-bottom:22px">${pend.map(r => h`<div class="li" style="align-items:flex-start"><span class="li-i">${ic('clock', 's')}</span><div class="grow"><div class="t1">${orderTitle(r.o)}</div><div class="t2">${mtN(r.o.mt)} · ${ago(r.at)}</div><button class="btn sm ghost" data-wd="${r.id}" style="padding:0;margin-top:6px">${L('Cancel', 'إلغاء')}</button></div><span class="v num">${egp(r.o.tot)}</span></div>`)}</div>` : ''}
+  N.set(b, h`${pend.length ? h`<div class="lbl" style="margin-bottom:10px">${L('Waiting for reception', 'مستنية رد الاستقبال')}</div><div class="list" style="margin-bottom:22px">${pend.map(r => h`<div class="li" style="align-items:flex-start"><span class="li-i">${ic('clock', 's')}</span><div class="grow"><div class="t1">${orderTitle(r.o)}</div><div class="t2">${mtN(r.o.mt)} · ${sent(r) ? ago(r.at) : L('sending...', 'بيتبعت...')}</div><button class="btn sm ghost" data-wd="${r.id}" style="padding:0;margin-top:6px">${L('Cancel', 'إلغاء')}</button></div><span class="v num">${egp(r.o.tot)}</span></div>`)}</div>` : ''}
     <div class="lbl" style="margin-bottom:10px">${L('Receipts', 'الإيصالات')}</div>${invs.length ? h`<div class="list">${invs.map(i => { const due = R.due(i); return h`<button class="li" data-inv="${i.id}"><span class="li-i">${ic('receipt', 's')}</span><span class="grow"><span class="t1 ell" style="display:block">${i.lines.map(lineN).join(' + ')}</span><span class="t2" style="display:block">#${i.no} · ${fDate(i.at, true)}${due ? ' · ' + L(egp(due) + ' due', 'باقي ' + egp(due)) : ''}</span></span><span class="v num">${egp(i.tot)}</span></button>`; })}</div>` : h`<div class="card">${empty('receipt', L('No payments yet', 'لسه مفيش مدفوعات'))}</div>`}`);
   b.onclick = async e => {
     const w = e.target.closest('[data-wd]');
@@ -802,6 +772,11 @@ const paymentsPage = () => openPage(L('Payments', 'المدفوعات'), b => {
       ${due ? h`<button class="btn red block" data-pd>${L('Pay ', 'ادفع ')}${egp(due)}</button>` : ''}`);
     const pd = sh.b.querySelector('[data-pd]'); if (pd) pd.onclick = () => sh.close(() => payDue());
   };
+});
+const requestsPage = () => openPage(L('My requests', 'طلباتي'), b => {
+  const list = myReqs().filter(r => r.src === 'app').sort(N.by('at', -1)).slice(0, 40);
+  const stT = r => r.st === 'new' ? (sent(r) ? L('Waiting', 'مستني رد') : L('Sending', 'بيتبعت')) : r.by === 'app' ? L('Cancelled', 'اتلغى') : r.st === 'done' ? L('Done', 'خلص') : L('Declined', 'اترفض');
+  N.set(b, list.length ? h`<div class="list">${list.map(r => h`<div class="li" style="align-items:flex-start"><div class="grow"><div class="t1">${reqN(r.k)}</div><div class="t2">${r.k === 'pay' ? orderTitle(r.o) + ' · ' + egp(r.o.tot) : ago(r.at)}</div>${reqAnswer(r) && r.by !== 'app' ? h`<div class="small" style="margin-top:6px">${reqAnswer(r)}</div>` : ''}</div><span class="st ${r.st === 'new' ? 'warn' : r.st === 'done' ? 'ok' : r.by === 'app' ? '' : 'bad'}">${stT(r)}</span></div>`)}</div>` : h`<div class="card">${empty('msg', L('No requests yet', 'لسه مفيش طلبات'))}</div>`);
 });
 const payDue = () => { if (pendingOrders().some(r => r.o && r.o.kind === 'due')) return toast(L('Your payment is already with reception.', 'دفعتك عند الاستقبال بالفعل.'), 'warn'); if (!R.balance(me).due) return toast(L('Nothing due. You are all set.', 'مفيش عليك حاجة. كله تمام.')); checkoutPage({ kind: 'due' }); };
 const notifsPage = () => {
@@ -850,25 +825,24 @@ const issueSheet = () => {
   const sh = sheet(L('Report a problem', 'بلّغ عن مشكلة'));
   const paint = txt => {
     sh.set(h`<div class="pick">${types.map(x => h`<button type="button" class="${d.t === x[0] ? 'on' : ''}" data-t="${x[0]}">${L(x[1], x[2])}</button>`)}</div>
-      <div class="field"><label for="i-t">${L('What happened', 'إيه اللي حصل')}</label><textarea class="inp" id="i-t" placeholder="${L('A few words are enough', 'كلمتين كفاية')}" dir="auto">${txt || ''}</textarea></div><div class="err" data-err role="alert"></div><button class="btn red block xl" data-go>${L('Send', 'ابعت')}</button>`);
+      <div class="field"><label for="i-t">${L('What happened', 'إيه اللي حصل')}</label><textarea class="inp" id="i-t" placeholder="${L('A few words are enough', 'كلمتين كفاية')}" dir="auto">${txt || ''}</textarea>${d.t === 'staff' ? h`<p class="tiny mute" style="margin-top:8px">${L('Only the owner and the manager see this.', 'المالك والمدير بس اللي بيشوفوا ده.')}</p>` : ''}</div><div class="err" data-err role="alert"></div><button class="btn red block xl" data-go>${L('Send', 'ابعت')}</button>`);
   };
   paint();
   sh.b.onclick = e => {
     const t = e.target.closest('[data-t]'); if (t) { const txt = sh.b.querySelector('textarea').value; d.t = t.dataset.t; paint(txt); return; }
     if (e.target.closest('[data-go]')) {
       const txt = sh.b.querySelector('textarea').value.trim(); if (txt.length < 3) { sh.b.querySelector('[data-err]').textContent = L('Tell us a little about it.', 'قولنا تفاصيل بسيطة.'); return; }
-      req('issue', 'مشكلة · ' + ({ clean: 'نضافة', staff: 'موظفين', other: 'تانية' })[d.t] + (txt ? ' · ' + txt : ''));
-      sh.close(() => toast(L("Thanks. We're on it.", 'شكرًا. هنتابعها.')));
+      if (sh.sent) return; sh.sent = true;
+      req('issue', 'مشكلة · ' + ({ clean: 'نضافة', staff: 'موظفين', other: 'تانية' })[d.t] + (txt ? ' · ' + txt.slice(0, 400) : ''), null, { cat: d.t });
+      sh.close(() => toast(d.t === 'staff' ? L('Sent to the manager only. The answer shows in My requests.', 'اتبعت للمدير بس. الرد هيظهر في طلباتي.') : L('Sent. The answer shows in My requests.', 'اتبعت. الرد هيظهر في طلباتي.')));
     }
   };
 };
 const rulesPage = () => openPage(L('Gym rules', 'قوانين الجيم'), b => {
-  const r = rules();
   const items = [
-    ['qr', L('Your entry code', 'كود الدخول بتاعك'), L('It changes every ' + R.WIN + " seconds, so screenshots don't work. Your membership is for you only.", 'بيتغير كل ' + R.WIN + ' ثانية، فالسكرين شوت مش بتنفع. الاشتراك ليك إنت بس.')],
+    ['qr', L('Your entry code', 'كود الدخول بتاعك'), L('It changes every ' + R.WIN + " seconds, so screenshots don't work. Your membership is for you only and cannot be passed on.", 'بيتغير كل ' + R.WIN + ' ثانية، فالسكرين شوت مش بتنفع. الاشتراك ليك إنت بس ومش بيتنقل لحد.')],
     ['calendar', L('Classes', 'الكلاسات'), L('No booking. Check the timetable and come on time.', 'من غير حجز. شوف الجدول وتعالى في الميعاد.')],
     ['userplus', L('Guests', 'الضيوف'), L("Guests use your plan's guest passes and show an ID at reception.", 'الضيف بيدخل بدعوة من باقتك ولازم يوري بطاقته في الاستقبال.')],
-    ['swap', L('Transfers', 'التحويل'), L('At reception, you can pass the rest of your plan to a friend for ' + egp(r.transferFee) + '.', 'من الاستقبال تقدر تحوّل باقي اشتراكك لصاحبك بـ' + egp(r.transferFee) + '.')],
     ['shield', L("Ladies' floor", 'دور السيدات'), L('A private floor, just for ladies.', 'دور خاص للسيدات بس.')]];
   N.set(b, h`<div class="list">${items.map(x => h`<div class="li" style="align-items:flex-start"><span class="li-i">${ic(x[0], 's')}</span><div class="grow"><div class="t1">${x[1]}</div><div class="t2" style="line-height:1.6">${x[2]}</div></div></div>`)}</div>`);
 });
@@ -877,8 +851,8 @@ const ACT = {
   classes: () => goTab('classes'), workout: () => { trainSeg = 'workout'; goTab('train'); }, coach: () => { trainSeg = 'coach'; backAll(() => goTab('train')); },
   renew: arg => plansPage(arg), progress: progressPage, issue: issueSheet, rules: rulesPage, qr: qrSheet, notifs: notifsPage,
   paydue: payDue, payments: paymentsPage, membership: membershipPage, profile: profilePage,
-  gym: gymPage, logw: logWeight, ptbook: ptBookSheet, ptbuy: arg => ptBuyPage(arg),
-  askprog: () => { if (myReqs().some(r => r.k === 'program' && r.st === 'new')) return toast(L('You already asked. A coach will reach out.', 'إنت طلبت قبل كده. الكوتش هيكلمك.'), 'warn'); req('program', 'عايز برنامج تمرين' + (myProg() ? ' جديد' : '') + ' · هدفه: ' + (me.goal || '—')); toast(L('Sent. A coach will set up your program.', 'اتبعت. الكوتش هيجهز برنامجك.')); refresh(); },
+  gym: gymPage, logw: logWeight, ptask: arg => ptAsk(arg), requests: () => requestsPage(),
+  askprog: () => { if (myReqs().some(r => r.k === 'program' && r.st === 'new')) return toast(L('You already asked. Reception is assigning a coach.', 'إنت طلبت قبل كده. الاستقبال بيختارلك كوتش.'), 'warn'); req('program', 'عايز برنامج تمرين' + (myProg() ? ' جديد' : '') + ' · هدفه: ' + (me.goal || '—')); toast(L('Sent. Reception will assign a coach.', 'اتبعت. الاستقبال هيختارلك كوتش.')); refresh(); },
   install: async () => { if (installEvt) { installEvt.prompt(); installEvt = null; return; } const sh = sheet(L('Install the app', 'نزّل الأبلكيشن')); sh.set(AR() ? h`<p class="soft">على الآيفون: من Safari دوس <b>مشاركة</b> وبعدين <b>إضافة إلى الشاشة الرئيسية</b>. على الأندرويد: افتح قايمة المتصفح ودوس <b>تثبيت التطبيق</b>.</p>` : h`<p class="soft">On iPhone, tap <b>Share</b> in Safari, then <b>Add to Home Screen</b>. On Android, open the browser menu and tap <b>Install app</b>.</p>`); },
   signout: async () => { if (!(await ask(L('Sign out', 'تسجيل الخروج'), LIVE ? L('You can sign back in with your mobile and password.', 'تقدر تدخل تاني برقمك والباسورد.') : L('You can sign back in with your member number and mobile.', 'تقدر تدخل تاني برقم العضوية والموبايل.'), L('Sign out', 'خروج')))) return; if (LIVE) await N.cloud.memberSignOut().catch(() => { }); try { localStorage.removeItem(SK); } catch (e) { } location.replace('member.html'); },
 };
@@ -903,7 +877,7 @@ const entryOnly = (c, trying) => {
   const line = c.plan ? planN(c.plan) + (c.e ? ' · ' + (c.e < N.today() ? L('Ended ', 'خلص ') : L('Until ', 'لحد ')) + fDate(c.e, true) : '') : '';
   N.set(root, h`<div class="wel"><div class="wel-in"><div class="h3" style="margin-bottom:18px">${L('Entry code', 'كود الدخول')}</div><div class="qr-big" id="qroff"></div>
     <div class="h3" style="margin-top:18px"><bdi>${c.m.name}</bdi></div><div class="small mute num" style="margin-top:4px">#${c.m.no}</div>${line ? h`<div class="small soft" style="margin-top:6px">${line}</div>` : ''}
-    <p class="soft" style="margin-top:20px;max-width:300px">${trying ? L('Slow connection. Your code works while the app loads.', 'النت بطيء. الكود شغال لحد ما الأبلكيشن يفتح.') : L('No internet. Your code still works. Booking and payments need a connection.', 'مفيش نت. الكود شغال عادي، والحجز والدفع محتاجين نت.')}</p>
+    <p class="soft" style="margin-top:20px;max-width:300px">${trying ? L('Slow connection. Your code works while the app loads.', 'النت بطيء. الكود شغال لحد ما الأبلكيشن يفتح.') : L('No internet. Your code still works. Renewing needs a connection.', 'مفيش نت. الكود شغال عادي، والتجديد محتاج نت.')}</p>
     ${trying ? '' : h`<a class="btn red" href="member.html" style="margin-top:16px">${L('Try again', 'جرّب تاني')}</a>`}</div></div>`);
   const paint = async () => { const box = N.$('#qroff'); if (!box) return clearInterval(qrT); const code = await R.phoneCode(c.m); if (N.$('#qroff') === box) N.set(box, N.qrSvg(code, 'M')); };
   paint(); qrT = setInterval(paint, 1000);
@@ -923,7 +897,8 @@ const entryOnly = (c, trying) => {
     catch (e) { up = true; clearTimeout(wait); console.error(e); if (held && N.cloud.offline(e)) return entryOnly(held, false); N.set(root, h`<div class="wel"><div class="wel-in"><b class="h2">${L("Can't reach the gym", 'مش قادرين نوصل للجيم')}</b><p class="soft" style="margin-top:10px">${cloudErr(e)}</p><a class="btn red" href="member.html" style="margin-top:18px">${L('Try again', 'جرّب تاني')}</a></div></div>`); return; }
     if (who && who.kind === 'coach') { await N.cloud.card.del(); return toCoach(); }
     const m = who && who.kind === 'member' && R.mem(who.mid);
-    if (m && !m.arch) { me = m; save(); shell(); keepCard(); } else { N.cloud.card.del(); welcome(); }
+    watchOutbox();
+    if (m && !m.arch) { me = m; save(); shell(); keepCard(); resend(); } else { N.cloud.card.del(); welcome(); }
     ST.on('change', () => keepCard());
     ST.on('change', e => { if (!e || !e.remote || !me) return; const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return; refresh(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden && me && !N.$('.sh-wrap')) refresh(); });
@@ -931,7 +906,7 @@ const entryOnly = (c, trying) => {
   }
   let ok = await ST.init();
   if (!ok) {
-    try { await N.loadScript('assets/seed.js?v=5'); const S0 = await N.seed(() => { }); if (ST.mem) { ST.S = S0; ST.ver++; } else await ST.replace(S0, 'seed'); ok = true; }
+    try { await N.loadScript('assets/seed.js?v=13'); const S0 = await N.seed(() => { }); if (ST.mem) { ST.S = S0; ST.ver++; } else await ST.replace(S0, 'seed'); ok = true; }
     catch (e) { console.error(e); N.set(root, h`<div class="wel"><div class="wel-in"><b class="h2">${L('Something went wrong', 'حصلت مشكلة')}</b><p class="soft" style="margin-top:10px">${e.message}</p><a class="btn red" href="member.html" style="margin-top:18px">${L('Try again', 'جرّب تاني')}</a></div></div>`); return; }
   }
   let s = null; try { s = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (e) { }

@@ -80,6 +80,28 @@ function scan() {
   return out;
 }
 
+/* ---------- the same record changed here and on another device: keep both ----------
+   A plan, an invoice or a request is never simply overwritten: days added, freezes and classes are lists with ids, so they are joined;
+   a cancelled or closed state beats an open one; start and end follow the days that were added. */
+const joinBy = (a, b, k) => { const m = new Map(); (b || []).forEach(x => m.set(x[k], x)); (a || []).forEach(x => { const y = m.get(x[k]); m.set(x[k], y ? mergeItem(y, x) : x); }); return [...m.values()]; };
+const mergeItem = (srv, loc) => { const o = Object.assign({}, srv, loc); if (srv.x || loc.x) o.x = srv.x || loc.x; if (srv.off || loc.off) o.off = srv.off || loc.off; if (srv.days != null && loc.days != null) o.days = Math.min(srv.days, loc.days); if (srv.t && loc.t && srv.f === loc.f) o.t = srv.t < loc.t ? srv.t : loc.t; return o; };
+const addDk = (dk, d) => N.addD(dk, d);
+const MERGE = {
+  reqs: (loc, srv) => srv.st !== 'new' ? srv : null,   // closed on the other device first: that answer stands
+  invs: (loc, srv) => (srv.st === 'void') !== (loc.st === 'void') ? Object.assign({}, loc.st === 'void' ? srv : loc, loc.st === 'void' ? loc : srv) : null,
+  subs: (loc, srv) => {
+    if ((loc.fix || 0) !== (srv.fix || 0) && (loc.st === 'ok') === (srv.st === 'ok')) return (loc.fix || 0) > (srv.fix || 0) ? null : srv;   // the sale itself was corrected on one of them
+    const o = Object.assign({}, srv, loc);
+    if (srv.st !== 'ok' && loc.st === 'ok' && !(loc.re > ((srv.cx || {}).at || 0))) { o.st = srv.st; o.cx = srv.cx; }
+    ['exts', 'fz', 'cu', 'up'].forEach(k => { if (loc[k] || srv[k]) o[k] = joinBy(loc[k], srv[k], 'id'); });
+    /* the end date: what the server has, plus the days added here that it had not seen (and the reverse is already in it) */
+    const has = new Set((srv.exts || []).map(x => x.id)), mine = (loc.exts || []).filter(x => x.id && !has.has(x.id));
+    const zs = new Map((srv.fz || []).map(z => [z.id || z.f, z])), sum = a => a.reduce((n, x) => n + x, 0);
+    const fzd = sum((loc.fz || []).filter(z => !zs.has(z.id || z.f)).map(z => z.days || 0)) + sum((loc.fz || []).filter(z => zs.has(z.id || z.f)).map(z => Math.min(0, (z.days || 0) - (zs.get(z.id || z.f).days || 0))));
+    if (o.st === srv.st) { o.s = addDk(srv.s, sum(mine.filter(x => x.mv).map(x => x.d))); o.e = addDk(srv.e, sum(mine.map(x => x.d)) + fzd); }
+    return o;
+  },
+};
 /* ---------- what the server sent: work out the record changes, then apply them in one go ---------- */
 function plan(S, rows, force) {
   const ops = [], idx = {};
@@ -95,7 +117,11 @@ function plan(S, rows, force) {
     }
     if (mode !== 'staff' && !COLLS.includes(r.c)) continue;
     const loc = look(r.c).get(r.i), locJ = loc === undefined ? undefined : JSON.stringify(loc);
-    if (!force && locJ !== undefined && base.get(key) !== hash(locJ)) continue;
+    if (!force && locJ !== undefined && base.get(key) !== hash(locJ)) {
+      const mg = mode === 'staff' && !r.x && r.v !== N.device.id && base.has(key) && MERGE[r.c] && canon(loc) !== canon(r.d) && MERGE[r.c](loc, r.d);
+      if (mg) { const same = canon(mg) === canon(r.d); ops.push({ c: r.c, i: r.i, d: mg, keep: same ? null : hash(JSON.stringify(r.d)) }); }
+      continue;
+    }
     if (r.x) { if (loc !== undefined) ops.push({ c: r.c, i: r.i, x: true }); base.delete(key); continue; }
     if (locJ !== undefined && canon(loc) === canon(r.d)) { base.set(key, hash(locJ)); continue; }
     ops.push({ c: r.c, i: r.i, d: r.d });
@@ -123,14 +149,14 @@ function settle(S, ops) {   // after run(): remember what the server has
     if (op.x) { base.delete(key); continue; }
     if (op.c === '_') { base.set(key, hash(JSON.stringify(singOut(op.i, S[op.i])))); continue; }
     const x = (S[op.c] || []).find(y => y && keyOf(op.c, y) === op.i);
-    if (x) base.set(key, hash(JSON.stringify(x)));
+    if (x) base.set(key, op.keep || hash(JSON.stringify(x)));   // merged: what the server holds is still the other one, so ours goes up next
   }
 }
 function settleFast(S, ops) {
   const want = new Map(ops.map(o => [o.c + SEP + o.i, o]));
   for (const op of ops) if (op.x) base.delete(op.c + SEP + op.i);
   if (want.size > 200) {
-    for (const c of Object.keys(S)) if (Array.isArray(S[c])) for (const x of S[c]) { if (!x || typeof x !== 'object') continue; const key = c + SEP + keyOf(c, x); if (want.has(key)) base.set(key, hash(JSON.stringify(x))); }
+    for (const c of Object.keys(S)) if (Array.isArray(S[c])) for (const x of S[c]) { if (!x || typeof x !== 'object') continue; const key = c + SEP + keyOf(c, x); if (want.has(key)) base.set(key, want.get(key).keep || hash(JSON.stringify(x))); }
     for (const op of ops) if (op.c === '_') base.set(op.c + SEP + op.i, hash(JSON.stringify(singOut(op.i, S[op.i]))));
   } else settle(S, ops.filter(o => !o.x));
 }
@@ -149,13 +175,28 @@ async function push(list, onProg) {
   for (let n = 0; n < list.length;) {
     const batch = []; let bytes = 0;
     while (n < list.length && batch.length < 400 && (bytes < 800000 || !batch.length)) { const r = list[n++]; batch.push(r); bytes += r.j ? r.j.length : 60; }
-    const res = await rpc('x2_push', { p_rows: batch.map(r => r.x ? { c: r.c, i: r.i, x: true } : { c: r.c, i: r.i, d: JSON.parse(r.j) }), p_dv: N.device.id });
+    const res = await rpc('x2_push', { p_rows: batch.map(r => r.x ? { c: r.c, i: r.i, x: true } : { c: r.c, i: r.i, d: JSON.parse(r.j), s: cur }), p_dv: N.device.id });
     const bad = new Set((res.bad || []).map(b => b.c + SEP + b.i));
     for (const r of batch) if (!bad.has(r.key)) { if (r.x) base.delete(r.key); else base.set(r.key, r.hh); }
-    if (bad.size) { CL.refused = (CL.refused || 0) + bad.size; console.warn('cloud refused', res.bad); await refetch(batch.filter(r => bad.has(r.key))); }
+    const stale = new Set((res.bad || []).filter(b => b.why === 'stale').map(b => b.c + SEP + b.i));
+    if (stale.size) again = true;   // another device changed it a moment ago: the pull that follows joins the two, then it goes up
+    const no = batch.filter(r => bad.has(r.key) && !stale.has(r.key));
+    if (no.length) { console.warn('cloud refused', res.bad); await refetch(no); refused(no.filter(r => !(res.bad || []).some(b => b.c === r.c && b.i === r.i && b.why === 'count')), res.bad); }
     done += batch.length; CL.wait = list.length - done; if (onProg) onProg(done, list.length);
   }
 }
+/* a change the server did not accept is never dropped in silence */
+CL.bad = [];
+const WHAT = { invs: 'فاتورة', pays: 'دفعة', subs: 'اشتراك', members: 'عضو', reqs: 'طلب', ins: 'دخول', pt: 'حصة برايفت', progs: 'برنامج', meas: 'قياس', users: 'موظف', _: 'إعدادات' };
+function refused(list, why) {
+  const L = list.filter(r => r.c !== 'audit' && r.c !== 'logins'); if (!L.length) return;
+  L.forEach(r => CL.bad.push({ at: Date.now(), c: r.c, i: r.i, why: ((why || []).find(b => b.c === r.c && b.i === r.i) || {}).why }));
+  CL.bad = CL.bad.slice(-50);
+  ST.emit('refused', L.map(r => ({ c: r.c, i: r.i })));
+  if (mode !== 'member' && N.toast) N.toast('السيرفر ما قبلش: ' + [...new Set(L.map(r => WHAT[r.c] || r.c))].join('، ') + '. راجعها واعملها تاني', 'bad');
+}
+/* has the server got this record yet? The app says "sent" only after this is true */
+CL.has = (c, i) => base.has(c + SEP + i);
 async function refetch(list) {
   const keys = list.map(r => ({ c: r.c, i: r.i }));
   const res = await rpc('x2_pull', { p_keys: keys });
@@ -169,6 +210,7 @@ async function pull(onProg, into) {
     const r = await rpc('x2_pull', { p_since: cur, p_lim: into ? 2000 : 1000 });
     if (mode === 'staff' && !['admin', 'staff'].includes(r.kind)) { const e = new Error('not staff'); e.code = 'KICK'; throw e; }
     if (mode === 'staff') CL.kind = r.kind;
+    if (r.now) { const d = r.now - Date.now(); N.skew = Math.abs(d) > 8000 ? d : 0; }   // a phone whose clock is wrong still shows a good entry code
     if (r.rows.length) {
       if (into) { const ops = plan(into, r.rows); run(into, ops); settleFast(into, ops); }
       else commit(plan(ST.S, r.rows));
@@ -219,14 +261,16 @@ async function sync() {
   if (busy) { again = true; return; }
   busy = true;
   try {
-    const out = scan(); CL.wait = out.length;
+    let out = scan(); CL.wait = out.length;
     noNet();
     if (mode === 'staff') {   // never talk to the server without this device's own sign-in
       const { data, error } = await sb.auth.getSession();
       if (!data || !data.session) { const e = error && offline(error) ? error : new Error('signed out'); e.code = e.message === 'signed out' ? 'LOGIN' : e.code; throw e; }
     }
+    /* read first, so a change from another device is joined with ours instead of being written over */
+    if (mode === 'staff') { const n = await pull(); if (n) out = scan(); recount(); if (n) out = scan(); }
     if (out.length) { CL.state = 'saving'; status(); await push(out); }
-    await pull();
+    await pull(); recount();
     if (mode === 'staff') await refill();
     if (mode === 'coach' && coachGap()) await reloadCoach();
     CL.state = 'ok'; CL.at = Date.now(); CL.err = ''; CL.wait = scan().length;
@@ -240,6 +284,13 @@ async function sync() {
     busy = false; status();
     if (again) { again = false; soon(60); }
   }
+}
+/* sessions used are counted from the entries themselves, so two doors letting the same plan in both count */
+function recount() {
+  if (mode !== 'staff' || !ST.S || !N.R || !N.R.recount) return;
+  if (!N.R.recount(ST.S)) return;
+  ST.pend.push(s => N.R.recount(s)); ST.ver++; ST.emit('change', { remote: true, cloud: true });
+  clearTimeout(ST.t); ST.t = setTimeout(ST.flush, 40); soon(300);
 }
 function startLoop() {
   leader = true; CL.state = 'ok';
@@ -285,13 +336,26 @@ function panel() {
   const owner = N.me && N.me.role === 'owner';
   const box = sheet(`<h2>Cloud sync</h2><p class="ar">الجهاز ده مربوط بسيرفر الجيم. أي حاجة بتتعمل هنا بتوصل لباقي الأجهزة، واللي بيتعمل هناك بيوصل هنا.</p>
     <dl><dt>Status</dt><dd>${esc(CL.state)}${CL.wait ? ' · ' + CL.wait + ' waiting' : ''}</dd><dt>Last sync</dt><dd>${ago == null ? '—' : ago < 5 ? 'just now' : ago + 's ago'}</dd>
+    ${CL.bad.length ? `<dt>Not accepted</dt><dd>${CL.bad.slice(-5).map(b => esc((WHAT[b.c] || b.c) + ' · ' + new Date(b.at).toLocaleTimeString('en-GB').slice(0, 5))).join('<br>')}</dd>` : ''}
     <dt>Account</dt><dd dir="ltr">${esc(CL.email || '—')} · ${esc(CL.kind || '')}</dd><dt>Device</dt><dd dir="ltr">${esc(N.device.id)}</dd><dt>Opens offline</dt><dd>${window.X2_OFFLINE && window.X2_OFFLINE.ready ? 'Ready' : 'Not yet'}</dd>${CL.err ? `<dt>Last error</dt><dd dir="ltr">${esc(CL.err)}</dd>` : ''}</dl>
-    ${owner && CL.kind === 'admin' ? `<form data-add class="add"><label>Add a device account</label><p class="ar">لكل جهاز في الجيم (كمبيوتر الاستقبال، تابلت البوابة، موبايل المدير) اعمل له حساب في Supabase (Authentication ← Add user)، واكتب الإيميل بتاعه هنا مرة واحدة.</p><div class="row"><input name="e" type="email" dir="ltr" placeholder="desk@…" required><button class="x2c-btn">Add</button></div><div class="msg"></div></form>` : ''}
+    ${owner && CL.kind === 'admin' ? `<div class="add" data-devs></div><form data-add class="add"><label>Add a device account</label><p class="ar">لكل جهاز في الجيم (كمبيوتر الاستقبال، تابلت البوابة، موبايل المدير) اعمل له حساب في Supabase (Authentication ← Add user)، واكتب الإيميل بتاعه هنا مرة واحدة.</p><div class="row"><input name="e" type="email" dir="ltr" placeholder="desk@…" required><button class="x2c-btn">Add</button></div><div class="msg"></div></form>` : ''}
     <div class="row">${CL.state === 'login' ? '<button class="x2c-btn" data-k="login">Sign in again</button>' : '<button class="x2c-btn" data-k="now">Sync now</button>'}${owner ? '<button class="x2c-btn line" data-k="out">Disconnect this device</button>' : ''}<button class="x2c-btn ghost" data-k="close">Close</button></div>`);
+  const devs = box.querySelector('[data-devs]');
+  const drawDevs = async () => {
+    try {
+      const L = await rpc('x2_staff_list');
+      devs.innerHTML = '<label>Accounts</label>' + L.map(d => `<div class="dv"><span dir="ltr">${esc(d.email || '—')}</span>${d.kind === 'admin' ? '<small>Owner</small>' : `<button type="button" class="x2c-btn line" data-off="${esc(d.uid)}" data-e="${esc(d.email || '')}">Remove</button>`}</div>`).join('');
+    } catch (e) { devs.innerHTML = '<p class="ar">' + esc(errText(e)) + '</p>'; }
+  };
+  if (devs) { drawDevs(); devs.onclick = async e => {
+    const b = e.target.closest('[data-off]'); if (!b) return;
+    if (!confirm('تشيل ' + b.dataset.e + '؟ أي جهاز داخل بالحساب ده مش هيشوف بيانات الجيم تاني.')) return;
+    b.disabled = true; try { await rpc('x2_staff_off', { p_uid: b.dataset.off }); if (N.audit && N.tx) N.tx(s => N.audit.add(s, 'cloud.device', 'device', b.dataset.off, 'اتشال حساب ' + b.dataset.e)); } catch (x) { alert(errText(x)); } drawDevs();
+  }; }
   const add = box.querySelector('[data-add]');
   if (add) add.onsubmit = async e => {
     e.preventDefault(); const msg = add.querySelector('.msg'); msg.textContent = '…';
-    try { await CL.addDevice(add.e.value.trim()); msg.textContent = 'اتضاف. ادخل بيه من الجهاز التاني.'; add.e.value = ''; }
+    try { await CL.addDevice(add.e.value.trim()); msg.textContent = 'اتضاف. ادخل بيه من الجهاز التاني.'; add.e.value = ''; drawDevs(); }
     catch (x) { msg.textContent = /no account/i.test(x.message) ? 'مفيش حساب بالإيميل ده في Supabase لسه. اعمله الأول من Authentication ← Add user.' : errText(x); }
   };
   box.onclick = async e => {
@@ -336,6 +400,7 @@ const CSS = `
 .x2c-sheet h2{font:800 22px CG,sans-serif;margin:0 0 6px}.x2c-sheet dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px;margin:0 0 18px}.x2c-sheet dt{color:#7E7A70;font-weight:700}.x2c-sheet dd{margin:0;word-break:break-all}
 .x2c-sheet .row{display:flex;gap:8px;flex-wrap:wrap}
 .x2c-sheet .add{border-top:1px solid #EEEAE0;padding-top:14px;margin:0 0 16px}.x2c-sheet .add label{font:800 13px CG,sans-serif}.x2c-sheet .add .ar{font-size:13px;margin:4px 0 10px}
+.x2c-sheet .dv{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #F1EDE4;font:600 13px CG,sans-serif}.x2c-sheet .dv span{flex:1;min-width:0;word-break:break-all}.x2c-sheet .dv small{color:#7E7A70}.x2c-sheet .dv .x2c-btn{padding:7px 12px;font-size:12px}.x2c-sheet{max-height:calc(100vh - 40px);overflow:auto}
 .x2c-sheet .add input{flex:1;min-width:0;border:1.5px solid #DDD8CC;border-radius:10px;padding:10px 12px;font:600 14px CG,sans-serif}.x2c-sheet .add .x2c-btn{padding:10px 16px}.x2c-sheet .msg{font:600 13px ES,sans-serif;color:#5E5A52;margin-top:8px;direction:rtl}
 .x2c-live{cursor:pointer}.x2c-live.go .live-dot{background:#D99A00;box-shadow:none}.x2c-live.off .live-dot{background:#8A867C;box-shadow:none}.x2c-live.bad .live-dot{background:#E10606;box-shadow:none}.x2c-live.bad{color:#C40505}`;
 function css() { if (!document.getElementById('x2c-css')) { const s = document.createElement('style'); s.id = 'x2c-css'; s.textContent = CSS; document.head.appendChild(s); } }
@@ -447,7 +512,7 @@ function startStep(hasLocal) {
         let S;
         if (k.dataset.k === 'all') S = ST.S;
         else {
-          if (!N.cleanState) await N.loadScript('assets/seed.js?v=5');
+          if (!N.cleanState) await N.loadScript('assets/seed.js?v=13');
           const src = hasLocal && ST.S && ST.S.users && ST.S.users.length ? ST.S : await N.seed(() => { });
           S = N.cleanState(src);
         }
@@ -507,6 +572,14 @@ CL.boot = async () => {
   return true;
 };
 CL.addDevice = async email => rpc('x2_staff_add', { p_email: email });
+/* is this the gym's owner account? Asked with its own email and password, beside the device's sign-in and without touching it */
+CL.ownerCheck = async (email, pass) => {
+  noNet();
+  const c = window.supabase.createClient(CFG.url, CFG.key, { auth: { storageKey: 'x2-check-' + TAG, persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+  const { error } = await c.auth.signInWithPassword({ email, password: pass }); if (error) throw error;
+  const { data, error: e2 } = await c.rpc('x2_whoami'); await c.auth.signOut({ scope: 'local' }).catch(() => { }); if (e2) throw e2;
+  return !!data && data.kind === 'admin';
+};
 
 /* ---------- boot: member app (only its own rows, in memory) ---------- */
 CL.bootMember = async () => {
@@ -533,13 +606,10 @@ async function reloadMember() {
 }
 /* a wrong password or code comes back as an answer (null, or { err }), not an error, so the server can count every try */
 const must = (r, why) => { if (r == null) throw new Error(why); if (r && r.err) throw new Error(r.err); return r; };
-CL.memberSignIn = (phone, pass) => paused(async () => { must(await rpc('x2_member_login', { p_phone: phone, p_pass: pass }), 'wrong phone or password'); return reloadMember(); });
-CL.memberActivate = (phone, code, pass) => paused(async () => { must(await rpc('x2_member_claim', { p_phone: phone, p_code: code, p_pass: pass }), 'wrong code'); return reloadMember(); });
 /* the one sign-in screen of the X2 app: a member stays, a coach is sent on to the coach pages (this page stops syncing) */
 const memberOrCoach = r => { if (r.kind === 'coach') { leader = false; return r; } return reloadMember(); };
 CL.appSignIn = (phone, pass) => paused(async () => memberOrCoach(must(await rpc('x2_app_login', { p_phone: phone, p_pass: pass }), 'wrong phone or password')));
 CL.appActivate = (phone, code, pass) => paused(async () => memberOrCoach(must(await rpc('x2_app_claim', { p_phone: phone, p_code: code, p_pass: pass }), 'wrong code')));
-CL.memberJoin = (p, pass) => paused(async () => { must(await rpc('x2_member_join', { p, p_pass: pass }), 'join failed'); return reloadMember(); });
 /* what the phone has not sent yet goes up first, then the link to this member or coach is dropped */
 CL.memberSignOut = () => paused(async () => {
   try { const out = scan(); if (out.length) await push(out); } catch (e) { }
@@ -552,6 +622,12 @@ CL.card = {
   async put(o) { try { await N.db.put('card', await N.crypto.seal(await ST.deviceKey(), o)); } catch (e) { console.warn('card', e); } },
   async get() { try { const r = await N.db.get('card'); return r ? await N.crypto.open(await ST.deviceKey(), r) : null; } catch (e) { return null; } },
   async del() { try { await N.db.del('card'); } catch (e) { } },
+};
+/* a payment the member just sent, kept sealed on the phone until the server has it: closing the app does not lose it */
+CL.outbox = {
+  async put(o) { try { await N.db.put('outbox', await N.crypto.seal(await ST.deviceKey(), o)); } catch (e) { console.warn('outbox', e); } },
+  async get() { try { const r = await N.db.get('outbox'); return r ? await N.crypto.open(await ST.deviceKey(), r) : null; } catch (e) { return null; } },
+  async del() { try { await N.db.del('outbox'); } catch (e) { } },
 };
 CL.syncNow = () => soon(0);
 CL.errText = errText;
@@ -586,6 +662,7 @@ function coachGap() {
   const S = ST.S; if (!S || !CL.cid) return false;
   const have = new Set(S.members.map(m => m.id)), mine = new Set(S.sched.filter(x => x.coach === CL.cid).map(x => x.id)), miss = new Set();
   S.subs.forEach(x => { if (x.k === 'pt' && x.coach === CL.cid && x.m && !have.has(x.m)) miss.add(x.m); });
+  S.reqs.forEach(r => { if (r.to === CL.cid && r.m && !have.has(r.m)) miss.add(r.m); });
   S.bks.forEach(b => { if (mine.has(b.sl) && b.m && b.m !== '-' && !have.has(b.m)) miss.add(b.m); });
   const sig = [...miss].sort().join(',');
   if (!sig || sig === lastGap) return false;   // once per new name, so a record the server keeps back never loops
