@@ -260,7 +260,7 @@ N.approve = async (perm, what, opt = {}) => {
 
 /* ---------- QR ---------- */
 N.qrSvg = (text, ecl = 'M') => {
-  const q = qrcode(0, ecl); q.addData(text); q.make();
+  const q = qrcode(0, ecl); q.addData(text, /^[0-9A-Z $%*+\-./:]+$/.test(text) ? 'Alphanumeric' : 'Byte'); q.make();   // capitals and digits pack tighter
   const n = q.getModuleCount(); let d = '';
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;
   return N.raw(`<svg viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg"><rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/><path d="${d}" fill="#141413"/></svg>`);
@@ -314,7 +314,7 @@ N.scanCam = (onCode) => {
   const v = m.body.querySelector('video'), msg = m.body.querySelector('[data-m]');
   (async () => {
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } });
       v.srcObject = stream; await v.play();
       if ('BarcodeDetector' in window) { try { det = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { det = null; } }
       if (!det) await N.loadScript('assets/vendor/jsQR.js');
@@ -512,7 +512,7 @@ N.NAV = [
   ['Today', [['home', 'Overview', 'نظرة عامة', 'home', 'reports'], ['desk', 'Front desk', 'الاستقبال', 'desk', 'checkin'], ['coach', 'My day', 'يومي', 'calendar', '@coach']]],
   ['People', [['members', 'Members', 'الأعضاء', 'users', null], ['requests', 'App requests', 'الطلبات', 'phone', 'checkin']]],
   ['Training', [['classes', 'Classes', 'الكلاسات', 'zap', null], ['pt', 'Personal training', 'البرايفت', 'award', null]]],
-  ['Money', [['money', 'Payments', 'الفلوس والدرج', 'wallet', 'sell'], ['plans', 'Plans', 'الباقات والعروض', 'tag', null]]],
+  ['Money', [['money', 'Payments', 'الفلوس والدرج', 'wallet', 'sell'], ['spa', 'Sauna & Jacuzzi', 'الساونا والجاكوزي', 'steam', 'sell'], ['plans', 'Plans', 'الباقات والعروض', 'tag', null]]],
   ['Gym', [['messages', 'Messages', 'رسايل واتساب', 'wa', 'messages'], ['staff', 'Team', 'الفريق', 'idcard', null]]],
   ['Control', [['payroll', 'Payroll', 'المرتبات', 'wallet', 'staff'], ['activity', 'Activity', 'سجل الحركة', 'history', 'security'], ['reports', 'Reports', 'التقارير', 'bars', 'reports'], ['security', 'Security', 'الأمان', 'shield', 'security'], ['settings', 'Settings', 'الإعدادات', 'settings', 'settings']]],
 ];
@@ -631,6 +631,7 @@ N.cmdk = () => {
   const acts = [
     { t: 'عضو جديد', icon: 'userplus', k: 'F2', fn: () => N.join && N.join() },
     { t: 'تذكرة يوم واحد', icon: 'ticket', k: 'F3', fn: () => N.dayPass && N.dayPass() },
+    { t: 'بيع ساونا أو جاكوزي', icon: 'steam', k: 'F4', fn: () => N.svcSale && N.svcSale() },
     { t: 'الدرج', icon: 'cash', fn: () => N.go('#/money/drawer') },
     { t: 'اقفل الشاشة', icon: 'lock', k: 'Ctrl L', fn: () => N.lock('manual') },
     { t: 'الشرح والجولات', icon: 'guide', fn: () => N.guide() },
@@ -667,6 +668,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) && !N.overlayOpen()) { e.preventDefault(); N.cmdk(); }
   else if (e.key === 'F2' && !N.overlayOpen()) { e.preventDefault(); N.join && N.join(); }
   else if (e.key === 'F3' && !N.overlayOpen()) { e.preventDefault(); N.dayPass && N.dayPass(); }
+  else if (e.key === 'F4' && !e.altKey && !N.overlayOpen()) { e.preventDefault(); N.svcSale && N.svcSale(); }
 });
 
 /* ---------- guided tours ---------- */

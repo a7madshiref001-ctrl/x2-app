@@ -4,9 +4,9 @@ Full system for **X2 GYM** in Beni Suef: men's floor upstairs, ladies' floor on 
 
 - `index.html` — overview page
 - `app.html` — staff system (one front desk for both floors, members, money and the drawer, classes, PT, messages, team, activity log, reports, security, settings)
-- `coach.html` — coach app (today, clients with programs and logged sets, program builder, earnings)
+- `coach.html` — coach app (today, clients with programs and logged sets, program builder, earnings, sauna points). Reception and managers who sign in on their phone get their attendance QR only
 - `member.html` — member app, kept to the essentials (rotating QR entry card, plan status, renew and pay, classes, workout from the coach, progress)
-- `gate.html` — check-in screen for each floor entrance (paired with a manager PIN)
+- `gate.html` — check-in screen for each floor entrance (paired with a manager PIN). The always-on camera window also signs staff in and out with the QR in their own app
 
 Demo PINs (the public demo only): owner `1234` · manager `1111` · reception `2222` or `3333` · coach `6001` · ladies' coach `6006`.
 On the real gym these PINs do not survive: anyone who signs in with an easy or demo PIN must choose a new one on the spot, and easy PINs are refused.

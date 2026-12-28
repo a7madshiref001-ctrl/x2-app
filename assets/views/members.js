@@ -77,6 +77,7 @@ const invMenu = (anchor, inv) => {
     m ? { l: 'ابعت على واتساب', icon: 'wa', fn: () => N.sendWa(m, R.fill(S().tpls.find(t => t.k === 'receipt').t, m, { inv: '#' + inv.no, total: N.mt(inv.tot) }), 'receipt') } : null,
     '-',
     R.canFix(inv) && !R.fixWhy(inv) ? { l: 'تعديل البيعة', icon: 'edit', fn: () => N.fixSale(inv) } : null,
+    R.canCoach(inv) ? { l: 'تغيير الكابتن', icon: 'award', fn: () => N.svcCoach(inv) } : null,
     R.can('refund') ? { l: 'استرجاع فلوس', icon: 'receipt', dis: inv.st === 'void', fn: () => N.refundFlow(inv) } : null,
     R.canFix(inv) ? { l: 'إلغاء الفاتورة', icon: 'trash', tone: 'bad', fn: () => N.voidFlow(inv) } : null,
   ].filter(Boolean));

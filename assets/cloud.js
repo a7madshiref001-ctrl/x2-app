@@ -14,7 +14,7 @@ if (!CL.on) return;
 const SEP = '\u0001';
 const SING = ['gym', 'settings', 'perms', 'meta', 'v'];
 const LOCAL_META = ['seq', 'maxTs', 'cloud', 'demo'];
-const COLLS = ['branches', 'users', 'plans', 'promos', 'members', 'subs', 'ins', 'invs', 'pays', 'exps', 'shifts', 'moves', 'classes', 'sched', 'bks', 'cxl', 'pt', 'meas', 'progs', 'leads', 'prods', 'stock', 'lockers', 'eq', 'maint', 'tpls', 'sent', 'reqs', 'tasks', 'att', 'adv', 'audit', 'logins', 'exlib', 'ptpl', 'wlogs'];
+const COLLS = ['branches', 'users', 'plans', 'promos', 'members', 'subs', 'ins', 'invs', 'pays', 'exps', 'shifts', 'moves', 'classes', 'sched', 'bks', 'cxl', 'pt', 'meas', 'progs', 'leads', 'prods', 'stock', 'lockers', 'eq', 'maint', 'tpls', 'sent', 'reqs', 'tasks', 'att', 'adv', 'audit', 'logins', 'exlib', 'ptpl', 'wlogs', 'svcs', 'pts'];
 const TAG = CFG.url.replace(/^https?:\/\//, '').replace(/[^a-z0-9]/gi, '').slice(0, 32);
 const MK = 'cloud:' + TAG;                 // IndexedDB: { uid, cur, base } for staff devices
 const PK = 'x2.pool.' + TAG;               // localStorage: reserved member / invoice numbers for this device
@@ -512,10 +512,11 @@ function startStep(hasLocal) {
         let S;
         if (k.dataset.k === 'all') S = ST.S;
         else {
-          if (!N.cleanState) await N.loadScript('assets/seed.js?v=13');
+          if (!N.cleanState) await N.loadScript('assets/seed.js?v=14');
           const src = hasLocal && ST.S && ST.S.users && ST.S.users.length ? ST.S : await N.seed(() => { });
           S = N.cleanState(src);
         }
+        S.users.forEach(u => { if (!u.qs) u.qs = N.crypto.hex(N.crypto.rand(16)); });   // everyone on the team starts with their attendance code
         S.meta.cloud = TAG; delete S.meta.demo;
         await ST.replace(S, 'cloud-start');
         base = new Map(); cur = 0;
@@ -607,7 +608,7 @@ async function reloadMember() {
 /* a wrong password or code comes back as an answer (null, or { err }), not an error, so the server can count every try */
 const must = (r, why) => { if (r == null) throw new Error(why); if (r && r.err) throw new Error(r.err); return r; };
 /* the one sign-in screen of the X2 app: a member stays, a coach is sent on to the coach pages (this page stops syncing) */
-const memberOrCoach = r => { if (r.kind === 'coach') { leader = false; return r; } return reloadMember(); };
+const memberOrCoach = r => { if (r.kind !== 'member') { leader = false; return r; } return reloadMember(); };
 CL.appSignIn = (phone, pass) => paused(async () => memberOrCoach(must(await rpc('x2_app_login', { p_phone: phone, p_pass: pass }), 'wrong phone or password')));
 CL.appActivate = (phone, code, pass) => paused(async () => memberOrCoach(must(await rpc('x2_app_claim', { p_phone: phone, p_code: code, p_pass: pass }), 'wrong code')));
 /* what the phone has not sent yet goes up first, then the link to this member or coach is dropped */
@@ -643,7 +644,7 @@ CL.bootCoach = async () => {
   if (error && offline(error)) throw error;
   if (!data || !data.session) return { kind: 'none' };
   const who = await reloadCoach();
-  if (who.kind !== 'coach') return who;
+  if (!['coach', 'crew'].includes(who.kind)) return who;   // crew: reception and managers, who get their attendance code only
   leader = true; startLoop();
   return who;
 };
@@ -682,7 +683,7 @@ CL.makeAppCode = async m => {
 CL.makeCoachCode = async (u, ph) => {
   const code = String(100000 + (N.crypto.rand(4).reduce((a, b) => a * 256 + b, 0) % 900000));
   const hsh = await N.crypto.sha(u.id + '|' + code);
-  N.tx(s => { const x = s.users.find(y => y.id === u.id); if (!x) return; if (ph) x.ph = ph; x.act = { h: hsh, exp: N.now() + CODE_LIFE }; N.audit.add(s, 'staff.appcode', 'user', u.id, x.name + ' · كود أبلكيشن الكابتن'); });
+  N.tx(s => { const x = s.users.find(y => y.id === u.id); if (!x) return; if (ph) x.ph = ph; x.act = { h: hsh, exp: N.now() + CODE_LIFE }; N.audit.add(s, 'staff.appcode', 'user', u.id, x.name + ' · كود أبلكيشن'); });
   soon(50);
   return code;
 };

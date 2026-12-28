@@ -116,6 +116,7 @@ const lineN = l => {
   if (l.k === 'fee') return /تحويل/.test(l.d) ? L('Transfer fee', 'رسوم التحويل') : L('Registration fee', 'رسوم الاشتراك');
   if (l.k === 'credit') return L('Unused value of current plan', 'الباقي من اشتراكك الحالي');
   if (l.k === 'prod') return l.d;
+  if (l.k === 'svc') return L(l.en || l.d, l.d) + (l.q > 1 ? ' × ' + l.q : '');
   if (l.k === 'locker') { const x = /(\d+)/.exec(l.d); return L('Locker', 'لوكر') + (x ? ' ' + x[1] : ''); }
   if (l.k === 'due') return L('Balance', 'متأخرات');
   return AR() ? l.d : (l.en || l.d);
@@ -275,7 +276,7 @@ const signInSheet = () => {
 };
 /* live: mobile + password; the first time, the one-time code from reception */
 const pwField = (id, label, auto) => h`<div class="field"><label for="${id}">${label}</label><input class="inp" id="${id}" name="pw" type="password" autocomplete="${auto}" dir="ltr"></div>`;
-/* a coach signs in on the same screen and gets the coach pages */
+/* coaches, reception and managers sign in on the same screen and get the team's pages */
 const toCoach = () => location.replace('coach.html?app=1');
 const signInLive = () => {
   const sh = sheet(L('Sign in', 'تسجيل الدخول'));
@@ -292,7 +293,7 @@ const signInLive = () => {
     const ph = N.normPhone(digits(f.ph.value)), pw = f.pw.value;
     if (!N.okPhone(ph) || !pw) { err.textContent = L('Write your mobile and password.', 'اكتب رقمك والباسورد.'); return; }
     btn.disabled = true;
-    try { const who = await N.cloud.appSignIn(ph, pw); if (who.kind === 'coach') return toCoach(); const m = R.mem(who.mid); if (!m) throw new Error('no member'); signIn(m); }
+    try { const who = await N.cloud.appSignIn(ph, pw); if (who.kind !== 'member') return toCoach(); const m = R.mem(who.mid); if (!m) throw new Error('no member'); signIn(m); }
     catch (x) { err.textContent = cloudErr(x); btn.disabled = false; }
   };
 };
@@ -312,7 +313,7 @@ const activateLive = () => {
     if (code.length !== 6) { err.textContent = L('The code is 6 digits.', 'الكود 6 أرقام.'); return; }
     if (pw.length < 6) { err.textContent = L('Choose a password of at least 6 characters.', 'اختار باسورد 6 حروف أو أرقام على الأقل.'); return; }
     btn.disabled = true;
-    try { const who = await N.cloud.appActivate(ph, code, pw); if (who.kind === 'coach') return toCoach(); const m = R.mem(who.mid); if (!m) throw new Error('no member'); signIn(m); toast(L('Your app is ready', 'الأبلكيشن جاهز')); }
+    try { const who = await N.cloud.appActivate(ph, code, pw); if (who.kind !== 'member') return toCoach(); const m = R.mem(who.mid); if (!m) throw new Error('no member'); signIn(m); toast(L('Your app is ready', 'الأبلكيشن جاهز')); }
     catch (x) { err.textContent = cloudErr(x); btn.disabled = false; }
   };
 };
@@ -474,19 +475,24 @@ const home = v => {
     <div class="sec"><div class="sec-h"><span class="lbl">${L('My progress', 'تقدّمي')}</span><button class="more" data-act="progress">${L('See all', 'الكل')}${chev}</button></div>${visitStats(va)}${visitHeat(va)}</div>`);
   paintQr();
 };
+/* the code only changes every 30 seconds, so the picture is drawn again only then */
+const drawQr = async (box, m) => { const code = await R.phoneCode(m); if (box.dataset.c !== code) { box.dataset.c = code; N.set(box, N.qrSvg(code, 'M')); } };
+/* a phone that dims or sleeps in front of the camera cannot be read */
+let wake = null;
+const stayOn = async on => { try { if (on) wake = wake || await navigator.wakeLock.request('screen'); else if (wake) { const w = wake; wake = null; await w.release(); } } catch (e) { wake = null; } };
 const paintQr = () => {
   clearInterval(qrT);
   const paint = async () => {
     const box = N.$('#qr'); if (!box || !me) return clearInterval(qrT);
-    const code = await R.phoneCode(me); N.set(box, N.qrSvg(code, 'M'));
+    await drawQr(box, me);
     const leftS = R.WIN - (Math.floor(Date.now() / 1000) % R.WIN); const bar = N.$('#qrbar'); if (bar) bar.style.transform = `scaleX(${leftS / R.WIN})`;
   };
   paint(); qrT = setInterval(paint, 1000);
 };
 const qrSheet = () => {
-  const sh = sheet(L('Entry code', 'كود الدخول'));
+  const sh = sheet(L('Entry code', 'كود الدخول'), { onClose: () => stayOn(false) }); stayOn(true);
   sh.set(h`<div class="qr-big" id="qrbig"></div><div style="text-align:center"><div class="h3"><bdi>${me.name}</bdi></div><div class="small mute num" style="margin-top:4px">#${me.no} · ${floorN(me)}</div></div><div class="bar"><i id="qrbig-bar" style="width:100%"></i></div><p class="tiny mute" style="text-align:center">${L('The code changes every ' + R.WIN + " seconds, so screenshots won't work. Turn your brightness up.", 'الكود بيتغير كل ' + R.WIN + ' ثانية، فالسكرين شوت مش هتنفع. علّي إضاءة الشاشة.')}</p>`);
-  const paint = async () => { if (!sh.open) return; const code = await R.phoneCode(me); N.set(sh.b.querySelector('#qrbig'), N.qrSvg(code, 'M')); sh.b.querySelector('#qrbig-bar').style.width = ((R.WIN - (Math.floor(Date.now() / 1000) % R.WIN)) / R.WIN * 100) + '%'; };
+  const paint = async () => { if (!sh.open) return; await drawQr(sh.b.querySelector('#qrbig'), me); sh.b.querySelector('#qrbig-bar').style.width = ((R.WIN - (Math.floor(Date.now() / 1000) % R.WIN)) / R.WIN * 100) + '%'; };
   paint(); sh.t = setInterval(paint, 1000);
 };
 
@@ -876,8 +882,8 @@ const entryOnly = (c, trying) => {
     <div class="h3" style="margin-top:18px"><bdi>${c.m.name}</bdi></div><div class="small mute num" style="margin-top:4px">#${c.m.no}</div>${line ? h`<div class="small soft" style="margin-top:6px">${line}</div>` : ''}
     <p class="soft" style="margin-top:20px;max-width:300px">${trying ? L('Slow connection. Your code works while the app loads.', 'النت بطيء. الكود شغال لحد ما الأبلكيشن يفتح.') : L('No internet. Your code still works. Renewing needs a connection.', 'مفيش نت. الكود شغال عادي، والتجديد محتاج نت.')}</p>
     ${trying ? '' : h`<a class="btn red" href="member.html" style="margin-top:16px">${L('Try again', 'جرّب تاني')}</a>`}</div></div>`);
-  const paint = async () => { const box = N.$('#qroff'); if (!box) return clearInterval(qrT); const code = await R.phoneCode(c.m); if (N.$('#qroff') === box) N.set(box, N.qrSvg(code, 'M')); };
-  paint(); qrT = setInterval(paint, 1000);
+  const paint = async () => { const box = N.$('#qroff'); if (!box) return clearInterval(qrT); await drawQr(box, c.m); };
+  stayOn(true); paint(); qrT = setInterval(paint, 1000);
   if (!trying) addEventListener('online', () => location.reload(), { once: true });
 };
 
@@ -892,7 +898,7 @@ const entryOnly = (c, trying) => {
     const wait = held ? setTimeout(() => { if (!up) entryOnly(held, true); }, navigator.onLine ? 4000 : 0) : 0;
     try { who = await N.cloud.bootMember(); up = true; clearTimeout(wait); clearInterval(qrT); }
     catch (e) { up = true; clearTimeout(wait); console.error(e); if (held && N.cloud.offline(e)) return entryOnly(held, false); N.set(root, h`<div class="wel"><div class="wel-in"><b class="h2">${L("Can't reach the gym", 'مش قادرين نوصل للجيم')}</b><p class="soft" style="margin-top:10px">${cloudErr(e)}</p><a class="btn red" href="member.html" style="margin-top:18px">${L('Try again', 'جرّب تاني')}</a></div></div>`); return; }
-    if (who && who.kind === 'coach') { await N.cloud.card.del(); return toCoach(); }
+    if (who && ['coach', 'crew'].includes(who.kind)) { await N.cloud.card.del(); return toCoach(); }
     const m = who && who.kind === 'member' && R.mem(who.mid);
     watchOutbox();
     if (m && !m.arch) { me = m; save(); shell(); keepCard(); resend(); } else { N.cloud.card.del(); welcome(); }

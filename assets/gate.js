@@ -35,8 +35,9 @@ const pairing = () => {
 };
 
 const tickHtml = () => {
-  const L = S().ins.filter(x => x.b === pair.b && x.by === 'gate' && x.m && (!pair.fl || pair.fl === 'all' || R.floorOf(R.mem(x.m) || {}) === pair.fl)).slice(-8).reverse();
-  return L.map(x => { const m = R.mem(x.m); return h`<div class="li">${N.av(m, 's')}<div><div class="t1">${m.name.split(' ')[0]}</div><div class="t2">${N.ft(x.t)}</div></div></div>`; });
+  const L = S().ins.filter(x => x.b === pair.b && x.by === 'gate' && x.m && (!pair.fl || pair.fl === 'all' || R.floorOf(R.mem(x.m) || {}) === pair.fl)).slice(-8).map(x => ({ t: x.t, p: R.mem(x.m) }));
+  S().att.filter(a => a.b === pair.b && (a.ci || a.co) && R.user(a.u)).slice(-8).forEach(a => { const p = R.user(a.u); if (a.ci) L.push({ t: a.i, p, w: 'حضور موظف' }); if (a.co && a.o) L.push({ t: a.o, p, w: 'انصراف موظف' }); });
+  return L.filter(x => x.p).sort((a, b) => b.t - a.t).slice(0, 8).map(x => h`<div class="li">${N.av(x.p, 's')}<div><div class="t1">${x.p.name.split(' ')[0]}</div><div class="t2">${x.w ? x.w + ' · ' : ''}${N.ft(x.t)}</div></div></div>`);
 };
 const clock = () => { const el = N.$('#clk'); if (el) el.textContent = N.ft(N.now()); const p = N.$('#per'); if (p) p.textContent = (pair.fl && pair.fl !== 'all' ? R.floor(pair.fl).ar + ' · ' + R.floor(pair.fl).loc : 'الدورين') + ' · ' + (R.isOpen(pair.b) ? 'فاتح' : 'مقفول'); };
 
@@ -66,11 +67,11 @@ const main = () => {
   };
 };
 
-const show = (tone, m, title, sub) => {
+const show = (tone, m, title, sub, said) => {
   N.$$('.gate-res').forEach(x => x.remove());
   /* a window opened by script may not be allowed sound until someone clicks in it: then the system's own page plays it */
   const heard = N.sound.play(tone);
-  if (DESK) ST.say({ t: 'gate', tone, beep: !heard, m: m ? m.id : null, text: tone === 'deny' ? (m ? m.name + ': ' : '') + sub : m.name + ' دخل' + (sub ? ' · ' + sub : '') });
+  if (DESK) ST.say({ t: 'gate', tone, beep: !heard, m: m ? m.id : null, text: tone === 'deny' ? (m ? m.name + ': ' : '') + sub : said || m.name + ' دخل' + (sub ? ' · ' + sub : '') });
   const el = N.el(String(h`<div class="gate-res ${tone}" role="alert"><div class="inr">${m ? N.av(m, '') : h`<span class="av" style="background:rgba(255,255,255,.18)">${ic(tone === 'deny' ? 'x' : 'check', 'xl')}</span>`}<b>${title}</b>${sub ? h`<span>${sub}</span>` : ''}</div></div>`));
   document.body.appendChild(el);
   if (navigator.vibrate) try { navigator.vibrate(tone === 'deny' ? [90, 60, 90] : 40); } catch (e) { }
@@ -88,6 +89,12 @@ const handle = async code => {
   /* and nobody can type someone else's number at an unattended door */
   const r = !/^HD1\./.test(code) ? { err: 'امسح الكود من الأبلكيشن أو الكارت. لو مش معاك، كلّم الاستقبال' } : await R.readCode(code);
   if (r.err) { again('c' + code, 20000); N.tx(s => N.audit.add(s, 'scan.reject', 'member', r.m ? r.m.id : null, 'البوابة: ' + r.err + (r.m ? ' · ' + r.m.name : ''), { code: String(code).slice(0, 24) })); return show('deny', null, 'الكود مرفوض', r.err); }
+  if (r.u) {   // someone on the team: this is their attendance, not an entry
+    const u = r.u; if (again('u' + u.id)) { busy = false; return; }
+    const x = R.staffScan(u, { b: pair.b, door: !DESK && !!pair.fl && pair.fl !== 'all' }), nm = u.name.split(' ')[0];
+    again('u' + u.id, x.k === 'still' ? 8000 : 60000);
+    return show('ok', u, x.k === 'out' ? 'مع السلامة يا ' + nm : 'أهلًا يا ' + nm, R.staffScanText(x), u.name + ': ' + (x.k === 'in' ? 'حضور ' : x.k === 'out' ? 'انصراف ' : 'متسجل من ') + N.ft(x.at));
+  }
   if (again('m' + r.m.id)) { busy = false; return; }
   /* reception already let them in today and they are on their way up: the floor door opens once, without using another session */
   const li = R.lastIn(r.m);
@@ -116,12 +123,13 @@ const startCam = async () => {
   stopCam();
   const box = N.$('#cam');
   try {
-    const want = localStorage.getItem(CAMID), size = { width: { ideal: 1280 }, height: { ideal: 720 } };
+    const want = localStorage.getItem(CAMID), size = { width: { ideal: 1920 }, height: { ideal: 1080 } };
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ video: want ? { deviceId: { exact: want }, ...size } : { facingMode: 'user', ...size } }); }
     catch (e) { if (!want || e.name === 'NotAllowedError') throw e; stream = await navigator.mediaDevices.getUserMedia({ video: size }); }   // the chosen camera is unplugged: use any other
     const track = stream.getVideoTracks()[0];
-    const me = cam = { stream, stop: false, grab: null, work: false };
+    const me = cam = { stream, stop: false, grab: null, work: false, n: 0 };
+    try { const cap = track.getCapabilities ? track.getCapabilities() : {}; if ((cap.focusMode || []).includes('continuous')) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => { }); } catch (e) { }
     try { if ('ImageCapture' in window) me.grab = new ImageCapture(track); } catch (e) { }
     N.set(box, h`<video playsinline muted></video><div class="gate-frame"></div>`);
     const v = box.querySelector('video'); v.srcObject = stream; await v.play().catch(() => { });
@@ -137,7 +145,11 @@ const startCam = async () => {
         if (document.hidden && me.grab) { bmp = await Promise.race([me.grab.grabFrame(), new Promise((_, no) => setTimeout(() => no(new Error('slow frame')), 1500))]); src = bmp; w = bmp.width; hh = bmp.height; }
         let code = null;
         if (det) { const r = await det.detect(src); if (r[0]) code = r[0].rawValue; }
-        else if (w) { const k = Math.min(1, 800 / w); c.width = Math.round(w * k); c.height = Math.round(hh * k); cx.drawImage(src, 0, 0, c.width, c.height); const d = cx.getImageData(0, 0, c.width, c.height); const r = window.jsQR(d.data, c.width, c.height, { inversionAttempts: 'dontInvert' }); if (r && r.data) code = r.data; }
+        else if (w) {
+          /* one look at the whole picture, then one at the middle in full detail: a phone held further away is small in the picture */
+          const whole = me.n++ % 2 === 0, side = Math.min(hh, 900), sw = whole ? w : Math.min(w, side), sh = whole ? hh : side, k = whole ? Math.min(1, 960 / w) : 1;
+          c.width = Math.round(sw * k); c.height = Math.round(sh * k); cx.drawImage(src, (w - sw) / 2, (hh - sh) / 2, sw, sh, 0, 0, c.width, c.height); const d = cx.getImageData(0, 0, c.width, c.height); const r = window.jsQR(d.data, c.width, c.height, { inversionAttempts: 'dontInvert' }); if (r && r.data) code = r.data;
+        }
         if (code) await handle(code);
       } catch (e) { }
       if (bmp && bmp.close) bmp.close();
@@ -170,7 +182,7 @@ const deskMain = () => {
   N.set(root, h`<div class="camw"><div class="camw-h"><img src="assets/img/x2-logo.webp" alt="${S().gym.name}"><b>كاميرا الدخول</b><span class="sp"></span><span id="camst">بنشغّل الكاميرا</span></div>
     <div class="gate-cam mir" id="cam"></div>
     <button class="btn block" id="snd" hidden>${ic('bell', 's')} دوس هنا مرة عشان الصوت يشتغل</button>
-    <div class="mut small" style="text-align:center">سيب النافذة دي مفتوحة. وري الكود للكاميرا والدخول بيتسجل لوحده</div>
+    <div class="mut small" style="text-align:center">سيب النافذة دي مفتوحة. الأعضاء والموظفين يورّوا الكود للكاميرا والتسجيل بيتعمل لوحده</div>
     <div class="camw-l" id="tick">${tickHtml()}</div>
     <div class="row"><select class="inp" id="camsel" hidden aria-label="الكاميرا"></select><span class="sp"></span><button class="btn ghost sm" data-try>جرّب الصوت</button><button class="btn ghost sm" data-bye>اقفل الكاميرا</button></div></div>`);
   const hb = () => { if (cam && !cam.stop && !starting) localStorage.setItem(N.cam.HB, Date.now()); const b = N.$('#snd'); if (b) b.hidden = N.sound.ready; };
@@ -198,6 +210,7 @@ const demo = async () => {
     frz && ['frz', 'عضو متجمّد', frz, async () => R.phoneCode(frz)],
     ok && ['shot', 'سكرين شوت قديم من دقيقتين', ok, async () => R.phoneCode(ok, Date.now() - 120000)],
     ok && ['fake', 'كارت متزوّر', ok, async () => (await R.cardCode(ok)).slice(0, -4) + 'beef'],
+    (() => { const u = S().users.find(x => x.on && x.role === 'reception' && x.qs); return u && ['staff', 'موظف بيسجّل حضور أو انصراف', u, async () => R.staffCode(u)]; })(),
     pair.fl && pair.fl !== 'all' && (() => { const o = S().members.find(m => R.floorOf(m) !== pair.fl && R.status(m).k === 'active'); return o ? ['wrong', pair.fl === 'f' ? 'راجل على مدخل السيدات' : 'عضوة على مدخل الرجالة', o, async () => R.phoneCode(o)] : null; })(),
   ].filter(Boolean);
   sh.set(h`<div class="col" style="gap:8px">${cases.map(c => h`<button class="qa" data-c="${c[0]}">${N.av(c[2], 's')}<span class="bi"><b style="direction:rtl">${c[1]}</b><small>${c[2].name}</small></span></button>`)}</div>`);

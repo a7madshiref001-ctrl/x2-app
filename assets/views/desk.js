@@ -91,6 +91,7 @@ const handleCode = async raw => {
     if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
     return;
   }
+  if (r.u) { const x = R.staffScan(r.u, { b: N.branchId }); N.sound.play('ok'); N.toast(r.u.name + ' · ' + R.staffScanText(x), 'ok'); return; }   // the team's attendance
   N.deskOpen(r.m, { auto: S().settings.rules.autoScan });
   if (cur.ev.v === 'deny') N.sound.play('deny'); else if (S().settings.rules.autoScan) N.sound.play('ok');
 };
@@ -172,7 +173,7 @@ N.views.desk = {
       <div id="vbox"></div>
       <div id="today">
         <div class="quick" id="quick">
-          ${[['join', 'New member', 'عضو جديد', 'userplus', 'F2'], ['day', 'Day pass', 'تذكرة يوم', 'ticket', 'F3'], ['members', 'Members', 'المشتركين', 'users', '']].map(q => h`<button class="qa" data-q="${q[0]}"><span class="qi">${ic(q[3])}</span>${N.bi(q[1], q[2])}${q[4] ? h`<span class="kbd">${q[4]}</span>` : ''}</button>`)}
+          ${[['join', 'New member', 'عضو جديد', 'userplus', 'F2'], ['day', 'Day pass', 'تذكرة يوم', 'ticket', 'F3'], ['spa', 'Sauna & Jacuzzi', 'ساونا وجاكوزي', 'steam', 'F4'], ['members', 'Members', 'المشتركين', 'users', '']].map(q => h`<button class="qa" data-q="${q[0]}"><span class="qi">${ic(q[3])}</span>${N.bi(q[1], q[2])}${q[4] ? h`<span class="kbd">${q[4]}</span>` : ''}</button>`)}
         </div>
         <div class="alerts" id="alerts" style="margin-top:14px"></div>
         <div id="kpis" style="margin-top:14px"></div>
@@ -215,7 +216,7 @@ N.views.desk = {
       if (t2.closest('[data-camwin]')) return N.cam.open();
       if (t2.closest('[data-dayclose]')) return N.dayPeek();
       const q = t2.closest('[data-q]');
-      if (q) { const k = q.dataset.q; if (k === 'join') N.join(); if (k === 'day') N.dayPass(); if (k === 'members') N.go('#/members?find=1'); return; }
+      if (q) { const k = q.dataset.q; if (k === 'join') N.join(); if (k === 'day') N.dayPass(); if (k === 'spa') N.svcSale(); if (k === 'members') N.go('#/members?find=1'); return; }
       const un = t2.closest('[data-unin]');
       if (un) { const x = R.ix() && S().ins.find(i => i.id === un.dataset.unin), m = x && x.m && R.mem(x.m); if (x && await N.confirm({ title: 'Undo entry', icon: 'in', text: 'نلغي دخول ' + (m ? m.name : x.gn) + ' الساعة ' + N.ft(x.t) + '؟' + (x.s ? ' لو اتخصمت حصة هترجع.' : ''), ok: 'الغي الدخول' })) undo(x.id); return; }
       const op = t2.closest('[data-open]'); if (op) { N.deskOpen(R.mem(op.dataset.open)); scrollTo({ top: 0, behavior: 'smooth' }); return; }

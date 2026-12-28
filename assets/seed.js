@@ -59,7 +59,7 @@ N.seed = async (onProg = () => { }) => {
   ];
   for (let i = 0; i < U.length; i++) {
     const [id, name, role, b, pin, photo, g, sal, sp, fl] = U[i];
-    S.users.push({ id, name, role, b, fl, pin: await N.crypto.hashPin(pin), photo, g, sal, ptPct: role === 'coach' ? 50 : 0, salePct: role === 'reception' ? 2 : 0, sp: sp || '', on: true, ph: '010' + String(10000000 + i * 734521).slice(0, 8), since: N.addD(TODAY, -ri(90, 900)) });
+    S.users.push({ id, name, role, b, fl, pin: await N.crypto.hashPin(pin), photo, g, sal, ptPct: role === 'coach' ? 50 : 0, salePct: role === 'reception' ? 2 : 0, sp: sp || '', on: true, qs: hex(16), ph: '010' + String(10000000 + i * 734521).slice(0, 8), since: N.addD(TODAY, -ri(90, 900)) });
     onProg(.05 + i * .02, 'بنأمّن أكواد الموظفين');
   }
   const coachesB = b => S.users.filter(u => u.role === 'coach' && u.b === b);
@@ -383,7 +383,7 @@ N.seed = async (onProg = () => { }) => {
     { id: 'tp3', name: 'نزول وزن 3 أيام', by: 'c4', days: [{ n: 'جسم كامل', ex: [['سكوات', 3, '15'], ['بوش أب', 3, '12'], ['رو بالدمبل', 3, '12'], ['روينج', 1, '10 د']] }, { n: 'كارديو وبطن', ex: [['تريدميل', 1, '25 د'], ['بايك', 1, '15 د'], ['دد باج', 3, '12'], ['بلانك', 3, '45 ث']] }, { n: 'دواير', ex: [['لانجز', 3, '12'], ['أوفرهيد برس', 3, '12'], ['رشن تويست', 3, '20'], ['نط حبل', 5, '1 د']] }] },
     { id: 'tp4', name: 'سيدات · تنشيف وشد 3 أيام', by: 'c6', days: [{ n: 'جلوت ورجل', ex: [['هيب ثرست', 4, '12'], ['رومانيان ديدليفت', 3, '12'], ['أبدكتور', 3, '15'], ['لانجز', 3, '10']] }, { n: 'جزء علوي وبطن', ex: [['لات بول داون', 3, '12'], ['سيتد رو', 3, '12'], ['لاترال ريز', 3, '15'], ['بلانك', 3, '30 ث']] }, { n: 'كارديو', ex: [['ستير ماستر', 1, '15 د'], ['إليبتيكال', 1, '20 د'], ['كرانش', 3, '20'], ['ليج ريز', 3, '12']] }] },
   ];
-  S.wlogs = [];
+  S.wlogs = []; S.svcs = []; S.pts = [];
   S.progs.forEach(pg => {
     if (S.members.find(m => m.id === pg.m).g === 'f') { pg.name = S.ptpl[3].name; pg.days = JSON.parse(JSON.stringify(S.ptpl[3].days)); }
     const done = S.pt.filter(x => x.m === pg.m && x.st === 'done').slice(-5);
@@ -441,7 +441,7 @@ N.cleanState = (S0) => {
   const keep = ['gym', 'branches', 'users', 'perms', 'plans', 'promos', 'classes', 'sched', 'tpls', 'settings', 'exlib', 'ptpl'];
   const S = { v: 1, meta: { created: N.now(), seq: { mem: 1000, inv: 0 }, gk: S0.meta.gk, maxTs: N.now() } };
   keep.forEach(k => S[k] = JSON.parse(JSON.stringify(S0[k])));
-  ['members', 'subs', 'ins', 'invs', 'pays', 'exps', 'shifts', 'moves', 'bks', 'cxl', 'pt', 'meas', 'progs', 'leads', 'prods', 'stock', 'lockers', 'eq', 'maint', 'sent', 'reqs', 'tasks', 'att', 'adv', 'audit', 'logins', 'wlogs'].forEach(k => S[k] = []);
+  ['members', 'subs', 'ins', 'invs', 'pays', 'exps', 'shifts', 'moves', 'bks', 'cxl', 'pt', 'meas', 'progs', 'leads', 'prods', 'stock', 'lockers', 'eq', 'maint', 'sent', 'reqs', 'tasks', 'att', 'adv', 'audit', 'logins', 'wlogs', 'pts'].forEach(k => S[k] = []);
   S.promos.forEach(p => p.used = 0);
   return S;
 };

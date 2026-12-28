@@ -157,14 +157,14 @@ N.checkout = (o) => {
       ${q.disc ? h`<div class="r" style="color:var(--ok)"><span>${disc.val().name || 'خصم يدوي'}</span><span class="v">-${N.fmt(q.disc)}</span></div>` : ''}
       <div class="r tot"><span>الإجمالي</span><span class="v">${N.fmt(q.tot)} ج.م</span></div></div>`);
   };
-  const payLabel = (paid, due) => { const b = sh.foot && sh.foot.querySelector('[data-pay] span'); if (!b || !q) return; b.textContent = o.full && due ? 'لازم يتدفع كامل' : !q.tot ? 'سجّل الاشتراك' : !due ? 'ادفع ' + N.mt(q.tot) : paid ? 'ادفع ' + N.mt(paid) + ' · الباقي ' + N.mt(due) : 'سجّل ' + N.mt(due) + ' متأخرات'; };
+  const payLabel = (paid, due) => { const b = sh.foot && sh.foot.querySelector('[data-pay] span'); if (!b || !q) return; b.textContent = o.full && due ? 'لازم يتدفع كامل' : !q.tot ? (o.zero || 'سجّل الاشتراك') : !due ? 'ادفع ' + N.mt(q.tot) : paid ? 'ادفع ' + N.mt(paid) + ' · الباقي ' + N.mt(due) : 'سجّل ' + N.mt(due) + ' متأخرات'; };
   const pay = N.payPanel(payH, () => q ? q.tot : 0, { onChange: payLabel });
   const recalc = () => {
     q = quote();
     disc.st.prErr = q.promo && q.promo.err ? q.promo.err : '';
     if (o.top) N.set(topH, o.top());
     drawSum(); disc.draw(q); pay.redraw();
-    N.set(sh.foot, h`<button class="btn ghost" data-x2>إلغاء</button><span class="sp"></span><button class="btn pri lg" data-pay ${q.lines.length ? '' : N.raw('disabled')}>${ic('check')}<span>${q.tot ? 'ادفع ' + N.mt(q.tot) : 'سجّل الاشتراك'}</span></button>`);
+    N.set(sh.foot, h`<button class="btn ghost" data-x2>إلغاء</button><span class="sp"></span><button class="btn pri lg" data-pay ${q.lines.length ? '' : N.raw('disabled')}>${ic('check')}<span>${q.tot ? 'ادفع ' + N.mt(q.tot) : (o.zero || 'سجّل الاشتراك')}</span></button>`);
     sh.foot.querySelector('[data-x2]').onclick = () => sh.close();
     sh.foot.querySelector('[data-pay]').onclick = go;
     const now = pay.get(); payLabel(now.paid, now.due);

@@ -62,12 +62,18 @@ create or replace function public.x2_cid() returns text language sql stable secu
   select l.mid from x2_links l join x2_rows r on r.coll = 'users' and r.id = l.mid and not r.del
   where l.uid = auth.uid() and l.k = 'c' and r.data->>'role' = 'coach' and coalesce((r.data->>'on')::boolean, true)
 $$;
+-- reception and managers in the app: their own attendance code and hours, nothing else
+create or replace function public.x2_sid() returns text language sql stable security definer set search_path = public as $$
+  select l.mid from x2_links l join x2_rows r on r.coll = 'users' and r.id = l.mid and not r.del
+  where l.uid = auth.uid() and l.k = 'c' and r.data->>'role' in ('reception', 'manager') and coalesce((r.data->>'on')::boolean, true)
+$$;
 create or replace function public.x2_kind() returns text language sql stable security definer set search_path = public as $$
   select case
     when auth.uid() is null then 'anon'
     when exists (select 1 from x2_staff where uid = auth.uid()) then (select kind from x2_staff where uid = auth.uid())
     when exists (select 1 from x2_links where uid = auth.uid() and k = 'm') then 'member'
     when x2_cid() is not null then 'coach'
+    when x2_sid() is not null then 'crew'
     else 'none' end
 $$;
 create or replace function public.x2_mid() returns text language sql stable security definer set search_path = public as $$
@@ -192,8 +198,9 @@ grant usage on schema x2_private to authenticated;
 create or replace function x2_private.is_staff() returns boolean language sql stable security definer set search_path = public as $$ select public.x2_is_staff() $$;
 create or replace function x2_private.mid() returns text language sql stable security definer set search_path = public as $$ select public.x2_mid() $$;
 create or replace function x2_private.cid() returns text language sql stable security definer set search_path = public as $$ select public.x2_cid() $$;
-revoke all on function x2_private.is_staff(), x2_private.mid(), x2_private.cid() from public, anon;
-grant execute on function x2_private.is_staff(), x2_private.mid(), x2_private.cid() to authenticated;
+create or replace function x2_private.tid() returns text language sql stable security definer set search_path = public as $$ select coalesce(public.x2_cid(), public.x2_sid()) $$;
+revoke all on function x2_private.is_staff(), x2_private.mid(), x2_private.cid(), x2_private.tid() from public, anon;
+grant execute on function x2_private.is_staff(), x2_private.mid(), x2_private.cid(), x2_private.tid() to authenticated;
 grant select on public.x2_rows to authenticated;
 drop policy if exists x2_rows_staff on public.x2_rows;
 create policy x2_rows_staff on public.x2_rows for select to authenticated using ((select x2_private.is_staff()));
@@ -201,12 +208,19 @@ drop policy if exists x2_rows_member on public.x2_rows;
 create policy x2_rows_member on public.x2_rows for select to authenticated using (m is not null and coll not in ('members', 'pays') and m = (select x2_private.mid()));
 drop policy if exists x2_rows_coach on public.x2_rows;
 create policy x2_rows_coach on public.x2_rows for select to authenticated using (coll in ('pt', 'subs', 'sched') and data->>'coach' = (select x2_private.cid()));
+-- anyone on the team hears at once that the camera signed them in or out
+drop policy if exists x2_rows_att on public.x2_rows;
+create policy x2_rows_att on public.x2_rows for select to authenticated using (coll = 'att' and data->>'u' = (select x2_private.tid()));
 
 -- the one place rows are written. Writes are taken one at a time, so a reader never skips a change.
 create or replace function public.x2_put(c text, i text, d jsonb, x boolean, v text) returns bigint language plpgsql security definer set search_path = public as $$
 declare r bigint; mm text; od jsonb; nd jsonb; df jsonb;
 begin
   perform pg_advisory_xact_lock(42420);
+  -- everyone on the team always has a secret for their attendance QR, and saving their record never loses it
+  if c = 'users' and not x and length(coalesce(d->>'qs', '')) < 16 then
+    d := d || jsonb_build_object('qs', coalesce((select data->>'qs' from x2_rows where coll = c and id = i and length(coalesce(data->>'qs', '')) >= 16), replace(gen_random_uuid()::text, '-', '')));
+  end if;
   -- a staff device changing money, prices, promos, staff or settings, or deleting anything, goes on the watch list
   if v is not null and v not in ('server', 'web') and v not like 'app:%' and v not like 'coach:%'
      and (x or c in ('invs', 'pays', 'plans', 'promos', 'prods', 'users', 'subs', '_')) then
@@ -242,7 +256,7 @@ end $$;
 create or replace function public.x2_whoami() returns jsonb language plpgsql stable security definer set search_path = public as $$
 declare k text := x2_kind();
 begin
-  return jsonb_build_object('kind', k, 'mid', x2_mid(), 'cid', x2_cid(), 'hasAdmin', exists (select 1 from x2_staff where kind = 'admin'),
+  return jsonb_build_object('kind', k, 'mid', x2_mid(), 'cid', coalesce(x2_cid(), x2_sid()), 'hasAdmin', exists (select 1 from x2_staff where kind = 'admin'),
     'rev', case when k in ('admin', 'staff') then (select coalesce(max(rev), 0) from x2_rows) end,
     'rows', case when k in ('admin', 'staff') then (select count(*) from x2_rows where not del) end,
     'now', x2_ms());
@@ -301,6 +315,7 @@ declare k text := x2_kind(); mid text := x2_mid(); res jsonb; mx bigint; n int; 
 begin
   if k = 'anon' then raise exception 'sign in first' using errcode = '42501'; end if;
   if k = 'coach' then return x2_pull_coach(p_since, p_lim, p_keys); end if;
+  if k = 'crew' then return x2_pull_crew(p_since, p_lim, p_keys); end if;
   p_lim := least(greatest(coalesce(p_lim, 1000), 1), 2000);
   select coalesce(max(rev), 0) into top from x2_rows;
   with keys as (
@@ -365,7 +380,7 @@ begin
       case
         when b.del then '{}'::jsonb
         when b.coll = 'users' then jsonb_strip_nulls(jsonb_build_object('id', b.data->'id', 'name', b.data->'name', 'role', b.data->'role', 'g', b.data->'g', 'photo', b.data->'photo', 'sp', b.data->'sp', 'fl', b.data->'fl', 'b', b.data->'b', 'on', b.data->'on')
-          || case when b.id = cid then jsonb_strip_nulls(jsonb_build_object('ptPct', b.data->'ptPct', 'ph', b.data->'ph', 'app', b.data->'app')) else '{}'::jsonb end)
+          || case when b.id = cid then jsonb_strip_nulls(jsonb_build_object('ptPct', b.data->'ptPct', 'ph', b.data->'ph', 'app', b.data->'app', 'qs', b.data->'qs')) else '{}'::jsonb end)
         when b.coll = 'lockers' then jsonb_build_object('id', b.id, 'no', b.data->'no', 'z', b.data->'z', 'b', b.data->'b', 'st', case when b.data->>'st' in ('free', 'broken') then b.data->'st' else '"busy"'::jsonb end)
         when b.coll = 'members' and b.id = any (cl) then
           (b.data - 'act' - 'qs' - 'nid' - 'ban' - case when priv and b.data->>'g' = 'f' then array['photo', 'med'] else array[]::text[] end)
@@ -374,6 +389,7 @@ begin
         when b.coll = 'members' then jsonb_strip_nulls(jsonb_build_object('id', b.id, 'no', b.data->'no', 'name', b.data->'name', 'g', b.data->'g', 'b', b.data->'b',
           'photo', case when priv and b.data->>'g' = 'f' then null else b.data->'photo' end))
         when b.coll = 'pays' then jsonb_strip_nulls(jsonb_build_object('id', b.id, 'at', b.data->'at', 'mt', b.data->'mt', 'b', b.data->'b', 'cu', b.data->'cu', 'cs', b.data->'cs', 'ca', b.data->'ca', 'a', 0, 'kind', b.data->'kind'))   -- their half only
+        when b.coll = 'pts' then jsonb_strip_nulls(jsonb_build_object('id', b.id, 'u', case when b.data->>'u' = cid then b.data->'u' end, 'at', b.data->'at', 'd', b.data->'d', 'q', b.data->'q', 'x', b.data->'x'))   -- a sauna or jacuzzi point: no money, no client
         when b.coll = 'reqs' then jsonb_strip_nulls(jsonb_build_object('id', b.id, 'm', b.data->'m', 'k', b.data->'k', 'd', b.data->'d', 'at', b.data->'at', 'at2', b.data->'at2', 'st', b.data->'st', 'to', b.data->'to'))
         when b.coll = 'subs' and b.data->>'coach' is distinct from cid then b.data - 'price' - 'list' - 'inv' - 'by' - 'credit'
         else b.data end as data
@@ -384,6 +400,7 @@ begin
        or (b.coll = 'subs' and (b.data->>'coach' = cid or b.m = any (cl)))
        or (b.coll = 'pt' and b.data->>'coach' = cid)
        or (b.coll = 'pays' and b.data->>'cu' = cid)
+       or (b.coll = 'pts' and (b.data->>'u' = cid or coalesce(b.data->'w' ? cid, false)))
        or (b.coll = 'reqs' and b.data->>'k' = 'program' and b.data->>'to' = cid)
        or (b.coll in ('progs', 'meas', 'wlogs') and b.m = any (cl))
        or (b.coll = 'ins' and b.m = any (cl) and (b.data->>'t') ~ '^\d{1,15}$' and (b.data->>'t')::bigint > ins_from)
@@ -397,6 +414,32 @@ begin
     into res, mx, n from vis;
   return jsonb_build_object('rows', res, 'rev', case when p_keys is not null then null when n >= p_lim then mx else greatest(top, coalesce(p_since, 0)) end,
     'more', n >= p_lim, 'kind', 'coach', 'cid', cid, 'now', x2_ms());
+end $$;
+
+-- reception or a manager in the app: the gym's name and settings, their own record (no PIN, no salary) and their own attendance
+create or replace function public.x2_pull_crew(p_since bigint, p_lim int, p_keys jsonb) returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare me text := x2_sid(); res jsonb; mx bigint; n int; top bigint; att_from bigint := x2_ms() - 62 * 86400000::bigint;
+begin
+  if me is null then raise exception 'not on the team' using errcode = '42501'; end if;
+  p_lim := least(greatest(coalesce(p_lim, 1000), 1), 2000);
+  select coalesce(max(rev), 0) into top from x2_rows;
+  with keys as (
+    select e->>'c' as c, e->>'i' as i from jsonb_array_elements(coalesce(p_keys, '[]'::jsonb)) e
+  ), vis as (
+    select b.coll, b.id, b.rev, b.del,
+      case when b.coll = 'users' then jsonb_strip_nulls(jsonb_build_object('id', b.data->'id', 'name', b.data->'name', 'role', b.data->'role', 'g', b.data->'g', 'photo', b.data->'photo',
+        'sp', b.data->'sp', 'fl', b.data->'fl', 'b', b.data->'b', 'on', b.data->'on', 'ph', b.data->'ph', 'app', b.data->'app', 'qs', b.data->'qs')) else b.data end as data
+    from x2_rows b
+    where ((p_keys is null and b.rev > coalesce(p_since, 0)) or (p_keys is not null and (b.coll, b.id) in (select c, i from keys)))
+      and (b.coll = 'branches' or (b.coll = '_' and b.id in ('gym', 'settings', 'v')) or (b.coll = 'users' and b.id = me)
+        or (b.coll = 'att' and b.data->>'u' = me and (b.data->>'i') ~ '^\d{1,15}$' and (b.data->>'i')::bigint > att_from))
+    order by b.rev
+    limit p_lim
+  )
+  select coalesce(jsonb_agg(jsonb_build_object('c', coll, 'i', id, 'r', rev, 'x', del, 'd', data) order by rev), '[]'::jsonb), max(rev), count(*)
+    into res, mx, n from vis;
+  return jsonb_build_object('rows', res, 'rev', case when p_keys is not null then null when n >= p_lim then mx else greatest(top, coalesce(p_since, 0)) end,
+    'more', n >= p_lim, 'kind', 'crew', 'cid', me, 'now', x2_ms());
 end $$;
 
 -- classes are a timetable only: nobody books a seat, so the old booking functions go
@@ -594,9 +637,9 @@ $$;
 -- nobody makes a new membership from the app: the first plan is always sold at reception, and reception gives the app code
 drop function if exists public.x2_member_join(jsonb, text);
 
--- ---------- one app for members and coaches: sign in with mobile + password, or activate with reception's code ----------
--- reception gives a coach a one-time code from the Team page; the staff app stores its hash on the coach as act.h.
--- A coach's password is kept under 'c:' + their user id, so it never mixes with a member's.
+-- ---------- one app for members and the team: sign in with mobile + password, or activate with reception's code ----------
+-- a coach, a receptionist or a manager gets a one-time code from the Team page; the staff app stores its hash on them as act.h (the owner has none).
+-- A team password is kept under 'c:' + their user id, so it never mixes with a member's.
 -- Wrong answers and the limits come back as {err}, so every try is counted and noted (an error would undo the count).
 create or replace function public.x2_app_claim(p_phone text, p_code text, p_pass text) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare ph text := x2_norm_phone(p_phone); cd text := regexp_replace(coalesce(p_code, ''), '\D', '', 'g'); rw record;
@@ -618,23 +661,30 @@ begin
     if exists (select 1 from x2_rows o join x2_pw w on w.mid = o.id where o.coll = 'members' and not o.del and o.id <> rw.id and o.data->>'ph' = ph and w.h = crypt(p_pass, w.h)) then
       return jsonb_build_object('err', 'password used by family');
     end if;
+    if exists (select 1 from x2_rows o join x2_pw w on w.mid = 'c:' || o.id where o.coll = 'users' and not o.del and x2_norm_phone(o.data->>'ph') = ph and w.h = crypt(p_pass, w.h)) then
+      return jsonb_build_object('err', 'password used by family');
+    end if;
     insert into x2_pw (mid, h, at) values (rw.id, crypt(p_pass, gen_salt('bf', 10)), now()) on conflict (mid) do update set h = excluded.h, at = now();
     delete from x2_links where uid = auth.uid() or (mid = rw.id and k = 'm');   -- a new code signs every other phone out
     insert into x2_links (uid, mid, k) values (auth.uid(), rw.id, 'm');
     perform x2_put('members', rw.id, (rw.data - 'act') || jsonb_build_object('app', x2_ms()), false, 'server');
     return jsonb_build_object('kind', 'member', 'id', rw.id);
   end if;
-  select * into rw from x2_rows where coll = 'users' and not del and data->>'role' = 'coach' and coalesce((data->>'on')::boolean, true)
+  select * into rw from x2_rows where coll = 'users' and not del and data->>'role' in ('coach', 'reception', 'manager') and coalesce((data->>'on')::boolean, true)
     and x2_norm_phone(data->>'ph') = ph
     and data->'act'->>'h' = encode(sha256(convert_to(id || '|' || cd, 'UTF8')), 'hex')
     and (data->'act'->>'exp') ~ '^\d{1,15}$' and (data->'act'->>'exp')::bigint > x2_ms()
   limit 1;
   if found then
+    -- someone on the team may be a member too, on the same mobile: here too the password tells the two apart
+    if exists (select 1 from x2_rows o join x2_pw w on w.mid = o.id where o.coll = 'members' and not o.del and o.data->>'ph' = ph and w.h = crypt(p_pass, w.h)) then
+      return jsonb_build_object('err', 'password used by family');
+    end if;
     insert into x2_pw (mid, h, at) values ('c:' || rw.id, crypt(p_pass, gen_salt('bf', 10)), now()) on conflict (mid) do update set h = excluded.h, at = now();
     delete from x2_links where uid = auth.uid() or (mid = rw.id and k = 'c');
     insert into x2_links (uid, mid, k) values (auth.uid(), rw.id, 'c');
     perform x2_put('users', rw.id, (rw.data - 'act') || jsonb_build_object('app', x2_ms()), false, 'server');
-    return jsonb_build_object('kind', 'coach', 'id', rw.id);
+    return jsonb_build_object('kind', case when rw.data->>'role' = 'coach' then 'coach' else 'crew' end, 'id', rw.id);
   end if;
   perform x2_note('code.fail', ph, '{}'::jsonb);
   return jsonb_build_object('err', 'wrong code');
@@ -658,13 +708,13 @@ begin
       return jsonb_build_object('kind', 'member', 'id', rw.id);
     end if;
   end loop;
-  for rw in select id from x2_rows where coll = 'users' and not del and data->>'role' = 'coach' and coalesce((data->>'on')::boolean, true) and x2_norm_phone(data->>'ph') = ph loop
+  for rw in select id, data from x2_rows where coll = 'users' and not del and data->>'role' in ('coach', 'reception', 'manager') and coalesce((data->>'on')::boolean, true) and x2_norm_phone(data->>'ph') = ph loop
     select h into pw from x2_pw where mid = 'c:' || rw.id;
     if pw is not null and pw = crypt(coalesce(p_pass, ''), pw) then
       if split_part(pw, '$', 3) <> '10' then update x2_pw set h = crypt(p_pass, gen_salt('bf', 10)), at = now() where mid = 'c:' || rw.id; end if;
       delete from x2_links where uid = auth.uid();
       insert into x2_links (uid, mid, k) values (auth.uid(), rw.id, 'c');
-      return jsonb_build_object('kind', 'coach', 'id', rw.id);
+      return jsonb_build_object('kind', case when rw.data->>'role' = 'coach' then 'coach' else 'crew' end, 'id', rw.id);
     end if;
   end loop;
   perform x2_note('login.fail', ph, '{}'::jsonb);
@@ -729,6 +779,13 @@ do $$ begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
     begin alter publication supabase_realtime add table public.x2_rows; exception when duplicate_object then null; end;
   end if;
+end $$;
+
+-- staff saved before attendance codes existed get their secret now (x2_put adds it)
+do $$ declare u record; begin
+  for u in select id, data from x2_rows where coll = 'users' and not del and length(coalesce(data->>'qs', '')) < 16 loop
+    perform x2_put('users', u.id, u.data, false, 'server');
+  end loop;
 end $$;
 
 -- the setup code the first device asks for:

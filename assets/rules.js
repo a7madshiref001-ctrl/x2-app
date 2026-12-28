@@ -439,6 +439,75 @@ R.discs = all => (S().settings.discs || R.DISCS).filter(d => all || d.on);
 R.discText = d => d.pct ? d.v + '%' : N.mt(d.v);
 R.setDiscs = (L, what, ok) => { if (!N.me || N.me.role !== 'owner') return false; N.tx(s => { s.settings.discs = L; A(s, 'discount.set', 'settings', null, what, null, ok); }); return true; };
 
+/* ---------- sauna, jacuzzi and the like ----------
+   svcs = the list with its prices and the coach's cut. pts = one row per sold line: which coach sent the client (u) and the cut of
+   that day. Both live apart from the invoice, because the member's app reads their invoices and must not see any of this. */
+const SVC0 = [{ id: 'sauna', en: 'Sauna', ar: 'ساونا', price: null, on: true }, { id: 'jacuzzi', en: 'Jacuzzi', ar: 'جاكوزي', price: null, on: true }];
+R.svcs = all => { const L = S().svcs || []; return SVC0.map(x => L.find(y => y.id === x.id) || x).concat(L.filter(x => !SVC0.some(y => y.id === x.id))).filter(x => all || x.on); };
+R.svc = id => R.svcs(true).find(x => x.id === id) || null;
+R.svcOk = x => !!x && x.on && x.price > 0;   // no price yet: it is not for sale
+R.svcSet = (d, ok) => N.tx(s => {
+  const L = s.svcs = s.svcs || [], old = R.svc(d.id), x = Object.assign({ id: d.id || N.uid('sv') }, old, d.id ? d : Object.assign({}, d, { id: undefined })); if (!x.id) x.id = N.uid('sv');
+  const n = L.findIndex(y => y.id === x.id); if (n < 0) L.push(x); else L[n] = x;
+  const cut = y => !y || y.cv == null ? 'من غير نصيب' : y.cp ? y.cv + '% للكابتن' : N.mt(y.cv) + ' للكابتن', t = y => !y ? '' : (y.price > 0 ? N.mt(y.price) : 'من غير سعر') + ' · ' + cut(y) + (y.on ? '' : ' · مقفولة');
+  A(s, 'svc.set', 'settings', x.id, x.ar + ': ' + (old ? t(old) + ' ← ' : '') + t(x), null, ok); return x;
+});
+const ptId = (inv, n) => 'k' + inv.id + '-' + n;
+const addPoints = (s, inv) => inv.lines.forEach((l, n) => {
+  if (l.k !== 'svc') return; const u = l.coach || null; delete l.coach; if (!u) return;
+  const v = R.svc(l.ref) || {}, x = { id: ptId(inv, n), inv: inv.id, n, sv: l.ref, d: l.d, q: l.q || 1, u, at: inv.at, by: inv.by };
+  if (v.cv != null) { x.cv = v.cv; x.cp = !!v.cp; }
+  (s.pts = s.pts || []).push(x);
+});
+const dropPoints = (s, id) => (s.pts || []).forEach(x => { if (x.inv === id) x.x = 1; });
+let PM = null, PMv = -1;
+const ptMap = () => { if (PMv !== ST.ver || !PM) { PM = new Map((S().pts || []).map(x => [x.id, x])); PMv = ST.ver; } return PM; };
+/* every sold line in these days: its coach, and what was really paid for it in the same days (less what went back) */
+R.svcRows = (from, to = Infinity, b) => {
+  const out = [], pm = ptMap();
+  S().invs.forEach(i => {
+    if ((b && (i.b || 'b1') !== b) || !i.lines.some(l => l.k === 'svc')) return;
+    const all = R.paysOf(i), here = N.sum(all.filter(p => p.at >= from && p.at < to), p => p.a), sold = i.at >= from && i.at < to;
+    if (!sold && !here) return;
+    const back = i.st === 'void' || (i.tot > 0 && all.some(p => p.a < 0) && N.sum(all, p => p.a) <= 0);
+    i.lines.forEach((l, n) => {
+      if (l.k !== 'svc') return;
+      const pt = pm.get(ptId(i, n)), u = (pt && pt.u) || null, v = R.svc(l.ref) || {}, cut = pt && pt.cv != null ? pt : v, q = l.q || 1;
+      const share = i.sub > 0 ? l.t / i.sub : 0, paid = here * share, full = i.tot * share;
+      out.push({ i, l, n, u, q: sold && !back ? q : 0, paid, back, cut: !u || cut.cv == null || !full ? 0 : cut.cp ? paid * cut.cv / 100 : q * cut.cv * paid / full, unset: !!u && cut.cv == null });
+    });
+  });
+  return out;
+};
+/* a coach's points: one for each one sold to someone they sent */
+R.points = (rows, uid) => { const L = rows.filter(x => x.u === uid); return { n: N.sum(L, x => x.q), sales: Math.round(N.sum(L, x => x.paid)), cut: Math.round(N.sum(L, x => x.cut)), unset: L.some(x => x.unset && x.q) }; };
+R.ptsText = n => n === 1 ? 'نقطة' : n === 2 ? 'نقطتين' : N.fmt(n) + (n >= 3 && n <= 10 ? ' نقط' : ' نقطة');
+/* whose client it was: reception on the same day only, the manager and the owner any day */
+R.canCoach = (inv, u = N.me) => !!u && !!inv && inv.st !== 'void' && inv.lines.some(l => l.k === 'svc') && (R.boss(u) || (u.role === 'reception' && R.can('sell', u) && N.dk(inv.at) === N.dk(N.now())));
+R.svcCoach = inv => { const n = inv.lines.findIndex(l => l.k === 'svc'), x = n < 0 ? null : ptMap().get(ptId(inv, n)); return (x && x.u) || null; };
+/* a salary that already counted this sale keeps its numbers */
+const inSlip = (inv, uid) => !!uid && R.paysOf(inv).some(p => { const mo = R.payMo(p.at), a = R.slipOf(uid, mo); return !!a && (a.at >= p.at || !!R.slipOf(uid, R.addMo(mo, 1))); });
+R.coachWhy = (inv, uid, u = N.me) => {
+  if (!R.canCoach(inv, u)) return inv.st === 'void' ? 'الفاتورة دي ملغية' : 'تغيير الكابتن للاستقبال في نفس يوم البيع بس. قول للمدير';
+  const paid = [R.svcCoach(inv), uid].find(x => inSlip(inv, x)); return paid ? 'مرتب ' + R.uname(paid) + ' اتصرف والبيعة دي محسوبة فيه. الغي صرف المرتب الأول' : '';
+};
+R.setSvcCoach = (inv, uid) => {
+  const now = R.ix().inv.get(inv.id), was = now && R.svcCoach(now); if (!now) return 'الفاتورة مش موجودة'; uid = uid || null;
+  if (was === uid) return ''; const why = R.coachWhy(now, uid); if (why) return why;
+  if (uid && (R.user(uid) || {}).role !== 'coach') return 'اختار كابتن';
+  N.tx(s => {
+    s.pts = s.pts || [];
+    now.lines.forEach((l, n) => {
+      if (l.k !== 'svc') return; let x = s.pts.find(y => y.id === ptId(now, n));
+      if (!x) { const v = R.svc(l.ref) || {}; x = { id: ptId(now, n), inv: now.id, n, sv: l.ref, d: l.d, q: l.q || 1, u: null, at: now.at, by: N.me.id }; if (v.cv != null) { x.cv = v.cv; x.cp = !!v.cp; } s.pts.push(x); }
+      else if (x.u && !(x.w || []).includes(x.u)) x.w = (x.w || []).concat(x.u);   // who had it before: their phone must hear that it moved
+      x.u = uid;
+    });
+    A(s, 'svc.coach', 'invoice', now.id, '#' + now.no + ' · ' + now.lines.filter(l => l.k === 'svc').map(l => l.d).join(' + ') + ' · ' + (was ? R.uname(was) : 'من غير كابتن') + ' ← ' + (uid ? R.uname(uid) : 'من غير كابتن'));
+  });
+  return '';
+};
+
 /* the one place money comes in. o.key makes the ids: the same app request confirmed on two devices is one invoice, not two */
 R.sell = o => N.tx(s => {
   const dk = N.dk(N.now());
@@ -449,6 +518,7 @@ R.sell = o => N.tx(s => {
   if (inv.disc && o.dw) inv.dw = o.dw;   // why, when it was typed by hand
   if (o.ok) inv.ok = o.ok;
   if (o.req) inv.req = o.req;
+  addPoints(s, inv);
   if (inv.lines.some(l => l.k === 'pt')) inv.sh = 1;   // the coach's half is worked out payment by payment
   s.invs.push(inv);
   const paidNow = N.sum(o.pays || [], p => p.a);
@@ -493,12 +563,14 @@ R.builtOn = inv => { const s = S(); for (const l of inv.lines) { const x = l.sub
 R.refund = (inv, amount, mt, why, ok) => N.tx(s => {
   const net = N.sum(invPays(s, inv.id), p => p.a), a = Math.min(Math.round(amount), net); if (a <= 0) return 0;
   pushPay(s, inv, { a: -a, mt, kind: 'refund', why, ok });
+  if (a >= net) dropPoints(s, inv.id);
   A(s, 'refund', 'invoice', inv.id, '#' + inv.no + ' · ' + N.mt(a) + ' · ' + why, { mt }, ok);
   return a;
 });
 const dropPt = (s, id) => s.pt.forEach(t => { if (t.sub === id && t.st === 'plan') t.st = 'cxl'; });
 R.voidInv = (inv, why, ok) => N.tx(s => {
   const v = s.invs.find(x => x.id === inv.id); if (!v || v.st === 'void') return;
+  dropPoints(s, v.id);
   v.st = 'void'; v.vd = { at: N.now(), by: N.me && N.me.id, why, ok };
   v.lines.forEach(l => {
     if (l.sub) {
@@ -674,7 +746,7 @@ R.coachPay = (inv, u, mt) => N.tx(s => {
   A(s, 'expense', 'expense', id, R.EXP.coach + ' · ' + R.uname(u) + ' · ' + N.mt(a) + ' · فاتورة #' + i.no); return a;
 });
 /* money that came in, split by what it was paid for. It always adds up to the money itself */
-R.TYPE = { sub: 'اشتراكات', fee: 'رسوم تسجيل', prod: 'منتجات', day: 'تذاكر يوم', pt: 'برايفت', cls: 'كلاسات', locker: 'لوكرات', xfer: 'رسوم نقل' };
+R.TYPE = { sub: 'اشتراكات', fee: 'رسوم تسجيل', prod: 'منتجات', day: 'تذاكر يوم', pt: 'برايفت', cls: 'كلاسات', locker: 'لوكرات', xfer: 'رسوم نقل', svc: 'ساونا وجاكوزي' };
 R.byType = pays => { const out = {}; pays.forEach(p => { const i = R.ix().inv.get(p.inv), L = i ? i.lines.filter(l => l.t > 0) : [], t = N.sum(L, l => l.t), a = R.gymA(p); if (!t) { out['أخرى'] = (out['أخرى'] || 0) + a; return; } const as = R.aside(p); L.forEach(l => { const k = R.TYPE[l.k] || 'أخرى'; out[k] = (out[k] || 0) + (a + as) * l.t / t - (l.k === 'pt' ? as : 0); }); }); Object.keys(out).forEach(k => { out[k] = Math.round(out[k]); if (!out[k]) delete out[k]; }); return out; };
 /* transfers and card payments of the last two weeks that the owner has not found in the bank yet */
 R.toCheck = b => { const from = N.now() - 14 * N.DAY; return S().pays.filter(p => p.a > 0 && p.mt !== 'cash' && !p.bk && p.at >= from && (p.b || 'b1') === b && (R.ix().inv.get(p.inv) || {}).st !== 'void').sort(N.by('at')); };
@@ -699,7 +771,7 @@ R.payItems = (uid, mo) => S().adv.filter(x => x.u === uid && !x.x && (x.mo || R.
 R.workDays = (uid, mo) => new Set(S().att.filter(a => a.u === uid).map(a => N.today(a.i)).filter(d => d.startsWith(mo))).size;
 R.payRow = (u, mo) => {
   const slip = R.slipOf(u.id, mo), items = R.payItems(u.id, mo);
-  if (slip) return Object.assign({ u, mo, slip, items }, slip.slip);
+  if (slip) return Object.assign({ u, mo, slip, items, pts: 0, ptsN: 0, ptsSales: 0 }, slip.slip);
   /* a month paid before it ended leaves the rest of its commissions to the next one */
   const prev = R.slipOf(u.id, R.addMo(mo, -1)), a = N.parse(mo + '-01'), from = prev && prev.at < a ? prev.at + 1 : a, to = N.parse(R.addMo(mo, 1) + '-01');
   const mine = S().pays.filter(p => p.at >= from && p.at < to);
@@ -709,8 +781,10 @@ R.payRow = (u, mo) => {
   const pt = Math.round(old), ptCash = N.sum(mine.filter(p => p.cu === u.id), R.aside) + N.sum(S().exps.filter(e => e.cat === 'coach' && e.pu === u.id && !e.x && e.at >= from && e.at < to), e => e.a);
   /* sales commission: on money that really came in (less what went back), at the rate of that day */
   const sales = Math.round(N.sum(mine, p => { const i = R.ix().inv.get(p.inv); if (!i || i.by !== u.id) return 0; const r = p.sp ?? u.salePct ?? 0; return R.gymA(p) * r / 100; }));
+  /* sauna and jacuzzi: a point for each one sold to a client they sent, and their cut of what was paid for it */
+  const P = R.points(R.svcRows(from, to), u.id), pts = P.cut, ptsN = P.n, ptsSales = P.sales;
   const of = k => N.sum(items.filter(x => (x.k || 'adv') === k), x => x.a), base = Math.round(u.sal || 0), bonus = of('bonus'), ded = of('ded'), adv = of('adv');
-  return { u, mo, slip: null, items, base, ptPct: u.ptPct || 0, salePct: u.salePct || 0, pt, ptCash, sales, bonus, ded, adv, net: Math.round(base + pt + sales + bonus - ded - adv) };
+  return { u, mo, slip: null, items, base, ptPct: u.ptPct || 0, salePct: u.salePct || 0, pt, ptCash, sales, pts, ptsN, ptsSales, ptsUnset: P.unset, bonus, ded, adv, net: Math.round(base + pt + sales + pts + bonus - ded - adv) };
 };
 /* everyone who is owed something that month: who works here, and who was stopped but still has a line in it */
 R.payroll = mo => S().users.filter(u => u.role !== 'owner' && (!u.since || String(u.since).slice(0, 7) <= mo) && (u.on || (u.offAt && u.offAt.slice(0, 7) >= mo) || R.slipOf(u.id, mo) || R.payItems(u.id, mo).length)).map(u => R.payRow(u, mo));
@@ -736,8 +810,8 @@ R.payOut = (u, mo, mt, ok) => {
   if (x.net < 0 && R.slipOf(u.id, nx)) return 'مرتب الشهر اللي بعده اتصرف، فمينفعش يترحّل عليه حاجة';
   N.tx(s => {
     const n = s.exps.filter(e => e.slip && e.pu === u.id && e.mo === mo).length, id = 'sl' + u.id + '-' + mo + (n ? '-' + n : ''), v = Math.max(0, x.net);
-    const { base, ptPct, salePct, pt, ptCash, sales, bonus, ded, adv } = x;
-    payExp(s, u, v, mt, 'مرتب ' + R.uname(u.id) + ' · ' + mo, ok, { id, mo, slip: { base, ptPct, salePct, pt, ptCash, sales, bonus, ded, adv, net: v } });
+    const { base, ptPct, salePct, pt, ptCash, sales, pts, ptsN, ptsSales, bonus, ded, adv } = x;
+    payExp(s, u, v, mt, 'مرتب ' + R.uname(u.id) + ' · ' + mo, ok, { id, mo, slip: { base, ptPct, salePct, pt, ptCash, sales, pts, ptsN, ptsSales, bonus, ded, adv, net: v } });
     if (x.net < 0) s.adv.push({ id: 'ad' + id, k: 'adv', u: u.id, at: N.now(), a: -x.net, why: 'مرحّل من شهر ' + mo, mo: nx, by: N.me.id, slip: id });
     A(s, 'payroll.pay', 'user', u.id, R.uname(u.id) + ' · مرتب ' + mo + ' · ' + N.mt(v) + ' · ' + R.PAY_FROM[mt], null, ok);
   });
@@ -916,10 +990,13 @@ R.search = (q, lim = 8) => {
   return res.sort((a, b) => b[0] - a[0]).slice(0, lim).map(x => x[1]);
 };
 
-/* QR codes: card (static, signed, serial) + phone (rotating every 30 s) */
-R.cardCode = async m => { const sig = (await N.crypto.hmac(S().meta.gk, 'C|' + m.no + '|' + (m.card || 1))).slice(0, 10); return 'HD1.C.' + m.no + '.' + (m.card || 1) + '.' + sig; };
+/* QR codes: card (static, signed, serial) + phone (rotating every 30 s) + staff phone (rotating too).
+   Written in capitals and digits only: the QR then needs fewer, bigger squares, so a camera reads it from further away. */
+R.cardCode = async m => { const sig = (await N.crypto.hmac(S().meta.gk, 'C|' + m.no + '|' + (m.card || 1))).slice(0, 10); return 'HD1.C.' + m.no + '.' + (m.card || 1) + '.' + sig.toUpperCase(); };
 R.WIN = 30;
-R.phoneCode = async (m, t = N.now() + (N.skew || 0)) => { const w = Math.floor(t / 1000 / R.WIN); const sig = (await N.crypto.hmac(m.qs, 'P|' + m.no + '|' + w)).slice(0, 10); return 'HD1.P.' + m.no + '.' + w + '.' + sig; };
+R.phoneCode = async (m, t = N.now() + (N.skew || 0)) => { const w = Math.floor(t / 1000 / R.WIN); const sig = (await N.crypto.hmac(m.qs, 'P|' + m.no + '|' + w)).slice(0, 10); return 'HD1.P.' + m.no + '.' + w + '.' + sig.toUpperCase(); };
+const staffSig = async (u, w) => (await N.crypto.hmac(u.qs, 'S|' + u.id + '|' + w)).slice(0, 10).toUpperCase();
+R.staffCode = async (u, t = N.now() + (N.skew || 0)) => { const w = Math.floor(t / 1000 / R.WIN); return 'HD1.S.' + u.id.toUpperCase() + '.' + w % 1000 + '.' + await staffSig(u, w); };
 R.readCode = async (code, t = N.now() + (N.skew || 0)) => {
   const raw = String(code || '').trim();
   const p = raw.split('.');
@@ -927,10 +1004,18 @@ R.readCode = async (code, t = N.now() + (N.skew || 0)) => {
     if (/^\d{3,6}$/.test(raw)) { const m = R.byNo(raw); return m ? { m, kind: 'no' } : { err: 'رقم عضوية مش موجود' }; }
     return { err: 'الكود ده مش بتاع الجيم' };
   }
+  const got = String(p[4] || '').toLowerCase();
+  if (p[1] === 'S') {
+    const u = S().users.find(x => x.id.toUpperCase() === p[2]);
+    if (!u || !u.on || !u.qs) return { err: 'الموظف ده مش موجود أو حسابه موقوف', bad: true };
+    const now = Math.floor(t / 1000 / R.WIN), w = [now, now - 1, now + 1].find(x => x % 1000 === +p[3]);
+    if (w == null) return { err: 'الكود قديم. افتح الأبلكيشن تاني، ولو اتكرر خلّي ساعة الموبايل أوتوماتيك', bad: true };
+    return await staffSig(u, w) === got.toUpperCase() ? { u, kind: 'staff' } : { err: 'كود مش سليم', bad: true };
+  }
   const m = R.byNo(p[2]); if (!m) return { err: 'العضو مش موجود' };
   if (p[1] === 'C') {
     const sig = (await N.crypto.hmac(S().meta.gk, 'C|' + m.no + '|' + p[3])).slice(0, 10);
-    if (sig !== p[4]) return { err: 'كارت مزوّر', m, bad: true };
+    if (sig !== got) return { err: 'كارت مزوّر', m, bad: true };
     if (+p[3] !== (m.card || 1)) return { err: 'كارت قديم اتلغى (اتعمل بدل فاقد)', m, bad: true };
     return { m, kind: 'card' };
   }
@@ -938,11 +1023,28 @@ R.readCode = async (code, t = N.now() + (N.skew || 0)) => {
     const w = Math.floor(t / 1000 / R.WIN), cw = +p[3];
     if (Math.abs(w - cw) > 1) return { err: 'الكود قديم. افتح الأبلكيشن تاني، ولو اتكرر خلّي ساعة الموبايل أوتوماتيك', m, bad: true };
     const sig = (await N.crypto.hmac(m.qs, 'P|' + m.no + '|' + cw)).slice(0, 10);
-    if (sig !== p[4]) return { err: 'كود مش سليم', m, bad: true };
+    if (sig !== got) return { err: 'كود مش سليم', m, bad: true };
     return { m, kind: 'phone' };
   }
   return { err: 'كود مش معروف' };
 };
+
+/* staff attendance by QR: the first scan of the day is "in", the next one is "out".
+   Two scans close together never sign anyone out, and a floor door (door = true) only ever signs in: people pass it all day. */
+R.STAFF_GAP = 15;
+R.onDuty = uid => S().att.filter(a => a.u === uid && !a.o && N.today(a.i) === N.today()).pop();
+R.staffScan = (u, { b, door } = {}) => {
+  const a = R.onDuty(u.id), now = N.now();
+  if (a && (door || now - a.i < R.STAFF_GAP * N.MIN)) return { k: 'still', at: a.i };
+  if (a) {
+    N.tx(s => { const x = s.att.find(y => y.id === a.id); if (x) { x.o = now; x.co = 1; } N.audit.add(s, 'clock.out', 'user', u.id, u.name + ' · بالكاميرا'); });
+    return { k: 'out', at: now, ms: now - a.i };
+  }
+  N.tx(s => { s.att.push({ id: N.uid('a'), u: u.id, i: now, o: null, b: b || u.b || 'b1', ci: 1 }); N.audit.add(s, 'clock.in', 'user', u.id, u.name + ' · بالكاميرا'); });
+  return { k: 'in', at: now };
+};
+R.staffScanText = r => r.k === 'in' ? 'اتسجل حضورك ' + N.ft(r.at) : r.k === 'out' ? 'اتسجل انصرافك ' + N.ft(r.at) + ' · ' + R.span(r.ms) : 'حضورك متسجل من ' + N.ft(r.at);
+R.span = ms => { const t = Math.max(0, Math.round(ms / N.MIN)), hh = Math.floor(t / 60), mm = t % 60; return [hh ? N.hrs(hh) : '', mm || !hh ? N.pl(mm, 'دقيقة', 'دقيقتين', 'دقايق', 'دقيقة') : ''].filter(Boolean).join(' و'); };
 
 /* alerts — the list of things that need a human today */
 R.alerts = (b = N.branchId) => {

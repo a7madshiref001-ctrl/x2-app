@@ -1,4 +1,5 @@
-/* X2 coach app — today, clients, programs, me */
+/* X2 coach app — today, clients, programs, me.
+   Reception and managers use the same page for one thing: their attendance code (crew below). */
 (() => {
 'use strict';
 const N = window.N, R = N.R, ST = N.store, h = N.h, ic = N.icon;
@@ -7,6 +8,7 @@ const root = document.getElementById('cp');
 const SK = 'x2.coach' + N.NS;
 /* two ways in: on a gym device that is connected to the server (pick your name + PIN), or in the X2 app on the
    coach's own phone (signed in with their mobile + password on member.html, which sends coaches here with ?app=1) */
+const isCrew = u => ['reception', 'manager'].includes(u.role);
 const APP = !!(N.cloud && N.cloud.on && /[?&]app=1(&|$)/.test(location.search));
 let tab = 'today';
 
@@ -28,13 +30,14 @@ const saveSess = () => { try { sessionStorage.setItem(SK, JSON.stringify({ u: N.
 /* ---------- sign in ---------- */
 const login = pre => {
   N.locked = true;
-  const coaches = S().users.filter(u => u.on && u.role === 'coach');
-  let sel = pre && pre.role === 'coach' ? pre : null, pad;
-  N.set(root, h`<div class="mp-login"><div class="mp-hero"><img src="assets/img/ph/coach.webp" alt=""><div class="mp-hero-t"><img class="mk" src="assets/img/x2-logo-white.webp" alt="X2 GYM"><div><b>Coach</b><span>${S().gym.name} · تطبيق الكباتن</span></div></div></div>
+  const coaches = S().users.filter(u => u.on && u.role === 'coach'), crewL = S().users.filter(u => u.on && isCrew(u));
+  let sel = pre && pre.role !== 'owner' ? pre : null, pad;
+  N.set(root, h`<div class="mp-login"><div class="mp-hero"><img src="assets/img/ph/coach.webp" alt=""><div class="mp-hero-t"><img class="mk" src="assets/img/x2-logo-white.webp" alt="X2 GYM"><div><b>Team</b><span>${S().gym.name} · تطبيق الموظفين</span></div></div></div>
     <div class="mp-card col" style="gap:14px"><div><div style="font:400 32px var(--fd)">Sign in</div><div class="mut">اختار اسمك واكتب الـ PIN</div></div>
       ${['m', 'f'].map(fl => h`<div class="lbl">${N.flp(fl)}</div><div class="chips">${coaches.filter(c => c.fl === fl).map(c => h`<button class="chip ${sel && sel.id === c.id ? 'on' : ''}" data-u="${c.id}">${N.av(c, 's')}${c.name}</button>`)}</div>`)}
+      ${crewL.length ? h`<div class="lbl">الاستقبال والإدارة</div><div class="chips">${crewL.map(c => h`<button class="chip ${sel && sel.id === c.id ? 'on' : ''}" data-u="${c.id}">${N.av(c, 's')}${c.name}</button>`)}</div>` : ''}
       <div data-box ${sel ? '' : N.raw('hidden')}><div class="mut small" style="text-align:center;min-height:20px" data-msg>${sel ? 'PIN ' + R.uname(sel.id) : ''}</div><div data-pad></div></div>
-      ${N.isDemo() ? h`<div class="tiny mut">PIN التجربة: كابتن عمر 6001 · كابتنة سلمى 6006</div>` : ''}</div>
+      ${N.isDemo() ? h`<div class="tiny mut">PIN التجربة: كابتن عمر 6001 · كابتنة سلمى 6006 · يوسف استقبال 2222</div>` : ''}</div>
     <div class="mp-foot">${N.isDemo() ? h`<span class="demo-tag">DEMO</span> ` : ''}Built by ATHR</div></div>`);
   const box = root.querySelector('[data-box]'), msg = root.querySelector('[data-msg]');
   root.onclick = e => { const b = e.target.closest('[data-u]'); if (!b) return; sel = R.user(b.dataset.u); N.$$('[data-u]', root).forEach(x => x.classList.toggle('on', x === b)); box.hidden = false; msg.textContent = 'PIN ' + R.uname(sel.id); msg.style.color = ''; pad.reset(); box.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
@@ -51,20 +54,59 @@ const login = pre => {
   });
 };
 
+/* ---------- attendance code: the same camera that checks members in reads it ---------- */
+let codeT = null, wake = null;
+const stayOn = async on => { try { if (on) wake = wake || await navigator.wakeLock.request('screen'); else if (wake) { const w = wake; wake = null; await w.release(); } } catch (e) { wake = null; } };
+const codeHtml = () => h`<div class="code-card"><div class="code-qr" data-qr></div><div class="code-bar"><i data-bar></i></div><b class="code-st" data-st></b><div class="small mut">وري الكود لكاميرا الاستقبال. أول مرة حضور، وآخر اليوم انصراف</div></div>`;
+const paintCode = el => {
+  clearInterval(codeT);
+  if (!N.me.qs && N.isDemo()) N.tx(s => { const u = s.users.find(x => x.id === N.me.id); if (u && !u.qs) u.qs = N.crypto.hex(N.crypto.rand(16)); });   // a demo opened before this version
+  const step = async () => {
+    const box = el.querySelector('[data-qr]'); if (!box || !el.isConnected || !N.me || N.locked) return clearInterval(codeT);
+    const u = R.user(N.me.id) || N.me, a = R.onDuty(u.id), st = el.querySelector('[data-st]'), t = a ? 'موجود من ' + N.ft(a.i) : 'لسه ما سجّلتش حضور';
+    if (st.textContent !== t) { st.textContent = t; st.classList.toggle('on', !!a); }
+    if (!u.qs) { box.textContent = 'الكود لسه بيتجهز. اقفل الأبلكيشن وافتحه تاني'; return; }
+    const code = await R.staffCode(u); if (box.dataset.c !== code) { box.dataset.c = code; N.set(box, N.qrSvg(code, 'M')); }
+    el.querySelector('[data-bar]').style.width = (R.WIN - Math.floor(Date.now() / 1000) % R.WIN) / R.WIN * 100 + '%';
+  };
+  step(); codeT = setInterval(step, 1000);
+};
+const codeModal = () => {
+  const m = N.modal({ body: h`<div class="row" style="margin-bottom:12px"><h3 class="grow">كود الحضور</h3><button class="btn ghost icon" data-x aria-label="اقفل">${ic('x')}</button></div>${codeHtml()}`, onClose: () => { clearInterval(codeT); stayOn(false); } });
+  m.body.querySelector('[data-x]').onclick = () => m.close();
+  stayOn(true); paintCode(m.body);
+};
+/* reception and managers: the code, and their last two weeks */
+const crew = v => {
+  const u = N.me, A = S().att.filter(a => a.u === u.id), days = [...Array(14).keys()].map(i => N.addD(N.today(), -i));
+  const L = days.map(d => { const D = A.filter(a => N.today(a.i) === d).sort(N.by('i')); return D.length ? { d, i: D[0].i, o: D[D.length - 1].o, ms: N.sum(D, a => a.o ? a.o - a.i : 0) } : null; }).filter(Boolean);
+  N.set(v, h`${codeHtml()}<div class="sec-t">آخر 14 يوم</div><div class="card">${L.length ? L.map(x => h`<div class="li"><b style="width:86px">${N.WD[N.wd(x.d)]} ${+x.d.slice(8)}</b><div class="grow small">${N.ft(x.i)} ← ${x.o ? N.ft(x.o) : x.d === N.today() ? 'لسه موجود' : 'ما سجّلش انصراف'}</div><span class="small mut">${x.ms ? R.span(x.ms) : ''}</span></div>`) : h`<div class="card-b mut small">مفيش حضور متسجل لسه</div>`}</div>
+    <button class="btn ghost block" data-out style="margin:16px 0 30px">${ic('out', 's')} خروج</button>`);
+  v.onclick = e => { if (e.target.closest('[data-out]')) signOut(); };
+  paintCode(v);
+};
+const signOut = () => {
+  if (APP) { if (!confirm('تسجيل الخروج؟ تقدر تدخل تاني برقمك والباسورد.')) return; N.cloud.memberSignOut().catch(() => { }).then(() => location.replace('member.html')); return; }
+  const u = N.me; N.tx(s => N.audit.add(s, 'logout', 'user', u.id, R.uname(u.id))); sessionStorage.removeItem(SK); N.me = null; login(null);
+};
+
 /* ---------- shell ---------- */
 const app = () => {
-  N.set(root, h`<div class="mp"><header class="mp-top"><img class="mk" src="assets/img/x2-logo.webp" alt="X2 GYM"><div class="grow"><b>${R.uname(N.me.id)}</b><div class="tiny mut">${N.me.sp} · ${R.floor(R.myFl()).ar}</div></div>${APP ? '' : h`<button class="btn ghost icon" data-lock aria-label="اقفل">${ic('lock')}</button>`}${N.av(N.me, 's')}</header><main id="cv"></main>
-    <nav class="mp-tabs">${[['today', 'calendar', 'النهارده'], ['clients', 'users', 'عملائي'], ['programs', 'list', 'البرامج'], ['me', 'user', 'أنا']].map(t => h`<button data-t="${t[0]}" class="${tab === t[0] ? 'on' : ''}">${ic(t[1])}<span>${t[2]}</span></button>`)}</nav></div>`);
+  const cr = isCrew(N.me);
+  N.set(root, h`<div class="mp"><header class="mp-top"><img class="mk" src="assets/img/x2-logo.webp" alt="X2 GYM"><div class="grow"><b>${R.uname(N.me.id)}</b><div class="tiny mut">${cr ? R.ROLES[N.me.role].ar : h`${N.me.sp} · ${R.floor(R.myFl()).ar}`}</div></div>${cr ? '' : h`<button class="btn sm code-btn" data-code>${ic('qr', 's')} كودي</button>`}${APP ? '' : h`<button class="btn ghost icon" data-lock aria-label="اقفل">${ic('lock')}</button>`}${N.av(N.me, 's')}</header><main id="cv"></main>
+    ${cr ? '' : h`<nav class="mp-tabs">${[['today', 'calendar', 'النهارده'], ['clients', 'users', 'عملائي'], ['programs', 'list', 'البرامج'], ['me', 'user', 'أنا']].map(t => h`<button data-t="${t[0]}" class="${tab === t[0] ? 'on' : ''}">${ic(t[1])}<span>${t[2]}</span></button>`)}</nav>`}</div>`);
   root.onclick = e => {
     const b = e.target.closest('[data-t]'); if (b) { tab = b.dataset.t; N.$$('.mp-tabs button').forEach(x => x.classList.toggle('on', x === b)); draw(); scrollTo({ top: 0 }); return; }
+    if (e.target.closest('[data-code]')) return codeModal();
     if (e.target.closest('[data-lock]')) { N.tx(s => N.audit.add(s, 'lock', 'user', N.me.id, R.uname(N.me.id))); login(N.me); }
   };
+  if (cr) stayOn(true);
   draw();
 };
 const draw = () => {
   const v = N.$('#cv'); if (!v) return;
   v.classList.remove('view-enter'); void v.offsetWidth; v.classList.add('view-enter');
-  ({ today, clients, programs, me })[tab](v);
+  (isCrew(N.me) ? crew : { today, clients, programs, me }[tab])(v);
   N.count(v); N.animRings(v);
 };
 
@@ -246,18 +288,17 @@ const me = v => {
   const mine = S().pays.filter(p => p.cu === u.id && p.at >= mo && p.at < N.parse(N.addD(N.dk(mo), 32).slice(0, 8) + '01')), earn = Math.round(N.sum(mine, p => p.cs || 0));
   const week = [...Array(7).keys()].map(i => N.addD(N.today(), i)).map(d => ({ d, cls: R.slotsOn(d, u.b).filter(x => x.sl.coach === u.id && !x.cx) }));
   const att = S().att.find(a => a.u === u.id && !a.o && N.today(a.i) === N.today());
+  const pts = (S().pts || []).filter(x => x.u === u.id && !x.x && x.at >= mo).sort(N.by('at', -1)), ptN = N.sum(pts, x => x.q || 1);
   N.set(v, h`<h2 class="mp-h">Me <small>${N.MON[new Date().getMonth()]}</small></h2>
     <section class="mp-pass"><div class="tiny" style="opacity:.7;font-family:CG;font-weight:700">THIS MONTH</div><div class="row" style="margin-top:8px"><div class="grow"><div class="num" style="font:800 34px CG" data-count="${earn}">${N.fmt(earn)}</div><div class="small" style="opacity:.8">ج.م نصيبك من البرايفت (النص)</div><div class="tiny" style="opacity:.7;margin-top:4px">بتستلمه من الاستقبال</div></div><div style="text-align:center"><div class="num" style="font:800 26px CG">${done.length}</div><div class="tiny" style="opacity:.7">حصة</div></div></div></section>
     <div class="grid g3" style="gap:8px;margin-top:12px">${[[nos.length, 'غياب برايفت'], [N.sum(week, w => w.cls.length), 'كلاس في الأسبوع'], [myClients().length, 'عميل']].map(x => h`<div class="card pad" style="text-align:center"><div class="num xb" style="font-size:22px">${x[0]}</div><div class="tiny mut">${x[1]}</div></div>`)}</div>
-    <div class="card pad" style="margin-top:12px"><div class="row"><div class="grow"><b>${att ? 'موجود من ' + N.ft(att.i) : 'مش مسجّل حضور'}</b><div class="tiny mut">حضور وانصراف الكباتن</div></div><button class="btn ${att ? '' : 'pri'}" data-clock>${att ? 'انصراف' : 'حضور'}</button></div></div>
+    <div class="card pad" style="margin-top:12px"><div class="row"><div class="grow"><b>${att ? 'موجود من ' + N.ft(att.i) : 'مش مسجّل حضور'}</b><div class="tiny mut">حضور وانصراف الكباتن</div></div><button class="btn" data-code>${ic('qr', 's')} الكود</button><button class="btn ${att ? '' : 'pri'}" data-clock>${att ? 'انصراف' : 'حضور'}</button></div></div>
+    ${pts.length ? h`<div class="sec-t">SAUNA & JACUZZI · نقطك الشهر ده</div><div class="card" data-pts><div class="li"><div class="grow small">نقطة على كل ساونا أو جاكوزي لعميل جه من عندك. حسابها مع المرتب.</div><b class="num" style="font-size:22px">${N.fmt(ptN)}</b></div>${pts.slice(0, 10).map(x => h`<div class="li"><div class="grow t1">${x.d}${x.q > 1 ? ' × ' + x.q : ''}</div><span class="small mut">${N.fdt(x.at)}</span></div>`)}</div>` : ''}
     <div class="sec-t">THIS WEEK · كلاساتك</div><div class="card">${week.filter(w => w.cls.length).map(w => h`<div class="li"><b style="width:70px">${N.WD[N.wd(w.d)]}</b><div class="grow small">${w.cls.map(x => x.cls.ar + ' ' + N.fmin(x.sl.tm)).join(' · ')}</div></div>`)}${!week.some(w => w.cls.length) ? h`<div class="card-b mut small">مفيش كلاسات الأسبوع ده</div>` : ''}</div>
     <button class="btn ghost block" data-out style="margin:16px 0 30px">${ic('out', 's')} خروج</button>`);
   v.onclick = e => {
     if (e.target.closest('[data-clock]')) { N.tx(s => { const a = s.att.find(x => x.u === u.id && !x.o && N.today(x.i) === N.today()); if (a) { a.o = N.now(); N.audit.add(s, 'clock.out', 'user', u.id, R.uname(u.id)); } else { s.att.push({ id: N.uid('a'), u: u.id, i: N.now(), o: null, b: u.b }); N.audit.add(s, 'clock.in', 'user', u.id, R.uname(u.id)); } }); draw(); }
-    if (e.target.closest('[data-out]')) {
-      if (APP) { if (!confirm('تسجيل الخروج؟ تقدر تدخل تاني برقمك والباسورد.')) return; N.cloud.memberSignOut().catch(() => { }).then(() => location.replace('member.html')); return; }
-      N.tx(s => N.audit.add(s, 'logout', 'user', u.id, R.uname(u.id))); sessionStorage.removeItem(SK); N.me = null; login(null);
-    }
+    if (e.target.closest('[data-out]')) signOut();
   };
 };
 
@@ -267,11 +308,11 @@ const bootApp = async () => {
   let who;
   try { who = await N.cloud.bootCoach(); }
   catch (e) { console.error(e); N.set(root, h`<div class="mp-login"><div class="mp-card" style="margin-top:30vh;text-align:center"><b>Can't reach the gym</b><p class="mut">مش قادرين نوصل للجيم. اتأكد من النت وجرّب تاني.</p><a class="btn pri" href="coach.html?app=1">جرّب تاني</a></div></div>`); return; }
-  const u = who && who.kind === 'coach' && R.user(who.cid);
+  const u = who && ['coach', 'crew'].includes(who.kind) && R.user(who.cid);
   if (!u || !u.on) { location.replace('member.html'); return; }
   N.me = u; N.branchId = u.b || 'b1'; N.locked = false; app();
   ST.on('change', e => { if (!e || !e.remote || !N.me) return; const u2 = R.user(N.me.id); if (!u2 || !u2.on) { location.replace('member.html'); return; } N.me = u2; if (!N.overlayOpen()) draw(); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && N.cloud.syncNow) N.cloud.syncNow(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (N.cloud.syncNow) N.cloud.syncNow(); if (N.me && isCrew(N.me)) { wake = null; stayOn(true); } });   // the phone drops the lock whenever the app is left
 };
 (async () => {
   if (APP) return bootApp();
@@ -279,7 +320,7 @@ const bootApp = async () => {
   if (!ok) { N.set(root, h`<div class="mp-login"><div class="mp-card" style="margin-top:30vh;text-align:center"><b>افتح السيستم الأول</b><p class="mut">تطبيق الكباتن التجريبي بيقرا بيانات الجيم من نفس الجهاز.</p><a class="btn pri" href="app.html">افتح السيستم</a></div></div>`); return; }
   let s = null; try { s = JSON.parse(sessionStorage.getItem(SK) || 'null'); } catch (e) { }
   const u = s && R.user(s.u);
-  if (u && u.role === 'coach' && !N.wasLocked() && Date.now() - s.t < S().settings.rules.lockMin * 60000) { N.me = u; N.branchId = u.b || 'b1'; N.locked = false; app(); } else login(u);
+  if (u && u.on && u.role !== 'owner' && !N.wasLocked() && Date.now() - s.t < S().settings.rules.lockMin * 60000) { N.me = u; N.branchId = u.b || 'b1'; N.locked = false; app(); } else login(u);
   ST.on('change', e => { if (e && e.remote && N.me && !N.locked && !N.overlayOpen()) draw(); });
   ['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, () => { if (N.me && !N.locked) saveSess(); }, { passive: true }));
 })();
